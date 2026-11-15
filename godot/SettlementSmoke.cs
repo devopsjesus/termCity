@@ -418,6 +418,22 @@ internal static class SettlementSmoke
         }
     }
 
+    internal static async Task FocusWindow(Main host)
+    {
+        if (DisplayServer.GetName() == "headless") return;
+        var window = host.GetWindow();
+        window.GrabFocus();
+        var timeout = System.Diagnostics.Stopwatch.StartNew();
+        while (!window.HasFocus())
+        {
+            Require(timeout.Elapsed.TotalSeconds < 2,
+                $"The native diagnostic window did not receive focus: {host.HeroDiagnosticStatus}");
+            await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+        await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+        await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+    }
+
     internal static async Task Frames(Main host)
     {
         host.Map.Perspective?.RequestRender();

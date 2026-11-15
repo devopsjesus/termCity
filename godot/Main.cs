@@ -57,7 +57,17 @@ public partial class Main : Control
             DebugStarterSetup? starter = null;
             Pos? settlementFocus = null;
             int regeneratedMaps = 0;
-            if (_options.DebugSettlement || _options.DebugSiege)
+            if (_options.HeroPlayground && !_options.Load)
+            {
+                game = _options.QuaterniusHouseTrial ? HeroPlayground.CreateQuaterniusHouseTrial(
+                    _options.Config.Seed, _options.QuaterniusHousePopulated)
+                    : _options.HeroPerformanceTest
+                    ? (await Task.Run(() => SettlementDebugSetup.Create(_options.Config, true))).Game
+                    : _options.HeroLadderSmokeTest ? HeroPlayground.CreateLadderCourse(_options.Config.Seed)
+                    : HeroPlayground.Create(_options.Config.Seed);
+                settlementFocus = new((int)game.Hero!.X, (int)game.Hero.Z);
+            }
+            else if (_options.DebugSettlement || _options.DebugSiege)
             {
                 var cancellation = _debugStartupCancellation.Token;
                 string title = GetWindow().Title;
@@ -85,6 +95,9 @@ public partial class Main : Control
                 game.Touch();
             }
             string savePath = ProjectSettings.GlobalizePath(
+                _options.QuaterniusHouseTrial ? "user://quaternius-house-trial/quicksave.json" :
+                _options.HeroPlayground && _options.SmokeTest ? "user://smoke/hero/quicksave.json" :
+                _options.HeroPlayground ? "user://hero-playground/quicksave.json" :
                 _options.SmokeTest ? "user://smoke/quicksave.json" : "user://quicksave.json");
             Session = new GameSession(game, savePath,
                 showGuide: !_options.Load && !_options.SmokeTest && !_options.DumpMap && !_options.DebugStarter && settlementFocus is null,
@@ -105,6 +118,8 @@ public partial class Main : Control
             {
                 throw new IOException(Session.Message);
             }
+            if (_options.HeroPlayground && _options.Load && Session.Game.Hero is null)
+                throw new IOException("The hero playground can only restore an existing hero-enabled settlement.");
             if (!_options.Load && !_options.SmokeTest && !_options.DumpMap)
                 Session.SetZoom(settlementFocus is null ? 1 : -1);
             if (_options.DumpMap)
@@ -123,7 +138,7 @@ public partial class Main : Control
             LoadPreferences();
             ApplyFontSize();
 #if DEBUG
-            if (!_options.SmokeTest && DisplayServer.GetName() != "headless")
+            if (!_options.SmokeTest && !_options.QuaterniusHouseTrial && DisplayServer.GetName() != "headless")
                 GetWindow().Mode = Window.ModeEnum.Maximized;
 #endif
             var font = LoadBundledFont();
@@ -135,10 +150,15 @@ public partial class Main : Control
                 OverviewLodEnabled = _options.OverviewLod,
                 PersistentResidencyEnabled = _options.PersistentResidency,
                 RenderQuality = _options.RenderQuality,
+                BakedBuildingMeshes = _options.BakedBuildingMeshes,
+                TimberDetails = _options.TimberDetails,
+                QuaterniusHouseTrial = _options.QuaterniusHouseTrial,
+                QuaterniusHouseMode = _options.QuaterniusHouseMode,
             };
             Map.VerifyGlyphs(Session.Game.Map.Content);
             CreateEffects();
             CreateLayout(font);
+            CreateHeroHud(font);
             if (!_options.SmokeTest)
             {
                 Map.SetPerspective(true);
@@ -153,6 +173,7 @@ public partial class Main : Control
             Session.PresentationChanged += OnPresentationChanged;
             Session.SelectionChanged += OnSelectionChanged;
             Session.QuitRequested += Quit;
+            Session.HeroGeometryChanged += RefreshHeroCollision;
             GetTree().AutoAcceptQuit = false;
             GetWindow().FocusEntered += OnFocusEntered;
             GetWindow().FocusExited += OnFocusExited;
@@ -172,6 +193,29 @@ public partial class Main : Control
             {
                 Callable.From(RunSmokeTest).CallDeferred();
             }
+            else if (_options.QuaterniusHouseTrial)
+            {
+                Map.SetPerspective(true);
+                Session.SelectHero();
+                Session.SetZoom(0);
+                Map.RefreshCells();
+                Map.Perspective!.Sync(Session, Map.Size);
+                await Map.Perspective.AwaitFootpathMesh();
+                Session.SetHeroCollision(Map.Perspective.CaptureHeroCollision(Session, game.Hero!.Position));
+                if (!Session.ToggleHeroControl())
+                    throw new InvalidOperationException("The imported-house trial could not enter hero mode.");
+                game.Paused = false;
+                Session.SetMessage("Pack-native houses: timber hall ahead; stone family house southwest; deep merchant house south. WASD/mouse, F4 command view.");
+                var preparation = System.Diagnostics.Stopwatch.StartNew();
+                do
+                {
+                    if (preparation.Elapsed.TotalSeconds > 30)
+                        throw new InvalidOperationException("The imported-house hero preview did not become ready.");
+                    await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                }
+                while (_heroPreparing || !Map.Perspective.HeroCameraActive);
+                GD.Print("TERMCITY_QUATERNIUS_TRIAL_READY hero=True save=isolated");
+            }
         }
         catch (OperationCanceledException) when (_debugStartupCancellation.IsCancellationRequested)
         {
@@ -185,15 +229,28 @@ public partial class Main : Control
     }
 
     internal double CameraSimulationMilliseconds { get; private set; }
+    internal double HeroPreparationMilliseconds, HeroSimulationHostMilliseconds, HeroAnimationMilliseconds, HeroUiMilliseconds;
     internal double CameraHudMilliseconds { get; private set; }
     internal double CameraInspectorMilliseconds, CameraPeasantMilliseconds, CameraPanelMilliseconds;
     private bool _updatingSimulation, _simulationUiDirty;
+    private bool _quaterniusPreviewMouseMoved;
 
     public override void _Process(double delta)
     {
         if (!_started)
         {
             return;
+        }
+        if (_options.QuaterniusHouseTrial && Session.Game.Config.HeroPracticeCourse && !Session.BackgroundSimulationPending &&
+            Session.Game.Settlement is { NextWaveSeconds: < 5 })
+        {
+            var reset = Session.Game.DebugRemoveGoblins();
+            if (!reset.Success)
+            {
+                GD.PushError($"Asset-trial wave reset failed: {reset.Message}");
+                Session.SetMessage(reset.Message, MessageKind.Error);
+                Session.Game.Paused = true;
+            }
         }
         if (_musicPump is { IsFaulted: true } && !_musicStopped)
         {
@@ -208,8 +265,16 @@ public partial class Main : Control
             CameraInspectorMilliseconds = CameraPeasantMilliseconds = CameraPanelMilliseconds = 0;
         }
         bool simulationFocused = _focused || _options.CameraPerformanceTest || _options.MinimapTraversalTest;
+        long heroProfile = _options.HeroPerformanceTest ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        PrepareHeroFrame();
+        if (_options.HeroPerformanceTest)
+        {
+            HeroPreparationMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(heroProfile).TotalMilliseconds;
+            HeroSimulationHostMilliseconds = HeroAnimationMilliseconds = HeroUiMilliseconds = 0;
+            heroProfile = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
         bool advanceClock = simulationFocused && (!_editingName || !Session.Game.Paused);
-        if (advanceClock || Session.BackgroundPresentationPending || Session.BackgroundSimulationPending ||
+        if (advanceClock || _heroPreparing || Session.BackgroundPresentationPending || Session.BackgroundSimulationPending ||
             Session.PendingSimulationSeconds > 0)
         {
             long started = _options.CameraPerformanceTest ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -226,15 +291,26 @@ public partial class Main : Control
             {
                 GD.PushError(error.ToString());
                 Session.SetMessage(error.Message, MessageKind.Error);
-                if (_options.SmokeTest) GetTree().Quit(1);
+                if (_options.SmokeTest) _ = QuitAfterAudio(1);
             }
             finally { _updatingSimulation = false; }
             if (_options.CameraPerformanceTest)
                 CameraSimulationMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            if (advanceClock) EdgeScroll(delta);
+            if (advanceClock && !Session.HeroControlled) EdgeScroll(delta);
+        }
+        if (_options.HeroPerformanceTest)
+        {
+            HeroSimulationHostMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(heroProfile).TotalMilliseconds;
+            heroProfile = System.Diagnostics.Stopwatch.GetTimestamp();
         }
         UpdateEffects(delta);
         Map.AdvanceAnimation(delta, simulationFocused);
+        FinishHeroFrame(delta);
+        if (_options.HeroPerformanceTest)
+        {
+            HeroAnimationMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(heroProfile).TotalMilliseconds;
+            heroProfile = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
         _hudElapsed += delta;
         if (_simulationUiDirty || _hudElapsed >= 0.1)
         {
@@ -243,6 +319,8 @@ public partial class Main : Control
             _hudElapsed = 0;
             UpdateUi(force);
         }
+        if (_options.HeroPerformanceTest)
+            HeroUiMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(heroProfile).TotalMilliseconds;
     }
 
     private void OnChanged()
@@ -275,12 +353,17 @@ public partial class Main : Control
     private void OnFocusEntered()
     {
         _focused = true;
+        if (_options.SmokeTest && OS.IsStdOutVerbose())
+            GD.Print($"TERMCITY_HERO_FOCUS entered {HeroDiagnosticStatus}");
         _music.StreamPaused = !MusicEnabled || MusicVolume == 0;
     }
 
     private void OnFocusExited()
     {
         _focused = false;
+        if (_options.SmokeTest && OS.IsStdOutVerbose())
+            GD.Print($"TERMCITY_HERO_FOCUS exited {HeroDiagnosticStatus}");
+        ClearHeroInput();
         _music.StreamPaused = true;
         StopSoundEffects();
         if (_options.CameraPerformanceTest) return;
@@ -328,7 +411,7 @@ public partial class Main : Control
         }
         if (_options.CameraPerformanceTest)
             GD.Print($"TERMCITY_QUIT_COMPLETE backlog-discarded={backlog:0.000}s shutdown={shutdown.Elapsed.TotalMilliseconds:0.0}ms");
-        GetTree().Quit();
+        await QuitAfterAudio();
     }
 
     public override void _ExitTree()
@@ -346,11 +429,14 @@ public partial class Main : Control
         Session.PresentationChanged -= OnPresentationChanged;
         Session.SelectionChanged -= OnSelectionChanged;
         Session.QuitRequested -= Quit;
+        Session.HeroGeometryChanged -= RefreshHeroCollision;
         Session.RequestSimulationStop();
+        RenderingServer.FramePostDraw -= SampleHeroRenderedInput;
         Director?.Dispose();
         GetWindow().FocusEntered -= OnFocusEntered;
         GetWindow().FocusExited -= OnFocusExited;
         StopMusic();
+        _musicPlayback.Dispose();
         DisposeSoundEffects();
     }
 
@@ -362,6 +448,80 @@ public partial class Main : Control
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             bool headless = DisplayServer.GetName() == "headless";
+            await SettlementSmoke.FocusWindow(this);
+            if (_options.HeroWalkingSmokeTest)
+            {
+                await HeroWalkingSmoke.Run(this, _options.CapturePath);
+                GD.Print("TERMCITY_HERO_WALKING_SMOKE_OK");
+                await QuitAfterAudio();
+                return;
+            }
+            if (_options.QuaterniusHouseSmokeTest)
+            {
+                await QuaterniusHouseSmoke.Run(this, _options.CapturePath);
+                GD.Print("TERMCITY_QUATERNIUS_HOUSE_SMOKE_OK");
+                await QuitAfterAudio();
+                return;
+            }
+            if (_options.StandardHousingSmokeTest)
+            {
+                await StandardHousingSmoke.Run(this, _options.CapturePath);
+                GD.Print("TERMCITY_STANDARD_HOUSING_SMOKE_OK");
+                await QuitAfterAudio();
+                return;
+            }
+            if (_options.BuildingMeshSmokeTest)
+            {
+                await BuildingMeshSmoke.Run(this, _options.CapturePath);
+                GD.Print("TERMCITY_BUILDING_MESH_SMOKE_OK");
+                await QuitAfterAudio();
+                return;
+            }
+            if (_options.HeroRangedSmokeTest)
+            {
+                await HeroRangedSmoke.Run(this, _options.CapturePath);
+                GD.Print("TERMCITY_HERO_RANGED_SMOKE_OK");
+                await QuitAfterAudio();
+                return;
+            }
+            if (_options.HeroLadderSmokeTest)
+            {
+                await HeroLadderSmoke.Run(this, _options.CapturePath);
+                GD.Print("TERMCITY_HERO_LADDER_SMOKE_OK");
+                await QuitAfterAudio();
+                return;
+            }
+            if (_options.HeroPerformanceTest)
+            {
+                await HeroPerformanceSmoke.Run(this, _options.CapturePath, requireSiege: !_options.HeroPeacetimePerformanceTest,
+                    exerciseLoadouts: _options.HeroRangedLoadouts);
+                Map.Perspective!.PrintBuildingMeshProfile("HeroComplete");
+                GD.Print("TERMCITY_HERO_PERFORMANCE_OK");
+                await QuitAfterAudio();
+                return;
+            }
+            if (_options.CivicArtworkSmokeTest)
+            {
+                await CivicArtworkSmoke.Run(this, _options.CapturePath);
+                GD.Print("TERMCITY_CIVIC_ART_SMOKE_OK");
+                await QuitAfterAudio();
+                return;
+            }
+            if (_options.ResidenceSmokeTest)
+            {
+                await ResidenceSmoke.Run(this, _options.CapturePath);
+                GD.Print("TERMCITY_RESIDENCE_SMOKE_OK");
+                await QuitAfterAudio();
+                return;
+            }
+            if (_options.HeroSmokeTest)
+            {
+                if (_options.Load) await HeroSmoke.RunLoadedRecovery(this);
+                else await HeroSmoke.Run(this, _options.CapturePath);
+                GD.Print("TERMCITY_HERO_SMOKE_OK");
+                await QuitAfterAudio();
+                return;
+            }
             if (_options.MediumCheckpointsPath is { } checkpointDirectory)
             {
                 if (!headless) throw new InvalidOperationException("Checkpoint generation requires --headless; it does not benchmark rendered frames.");
@@ -369,15 +529,8 @@ public partial class Main : Control
                     checkpointDirectory, report: GD.Print, resumePath: _options.LoadPath));
                 GD.Print($"TERMCITY_MEDIUM_CHECKPOINTS complete={result.Complete} peak={result.PeakPopulation} " +
                     $"days={result.Days:0} output={Path.GetFullPath(checkpointDirectory)} limit={result.Limit}");
-                StopMusic();
-                GetTree().Quit(result.Complete ? 0 : 2);
+                await QuitAfterAudio(result.Complete ? 0 : 2);
                 return;
-            }
-            if (!headless)
-            {
-                GetWindow().GrabFocus();
-                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
             if (_options.PersistentResidencyTest)
             {
@@ -387,32 +540,28 @@ public partial class Main : Control
                     throw new InvalidOperationException("Persistent residency validation stopped progressing within its watchdog.");
                 await verification;
                 GD.Print("TERMCITY_PERSISTENT_RESIDENCY_OK");
-                StopMusic();
-                GetTree().Quit();
+                await QuitAfterAudio();
                 return;
             }
             if (_options.FootpathArtworkSmokeTest)
             {
                 await FootpathArtworkSmoke.Run(this, _options.CapturePath);
                 GD.Print("TERMCITY_FOOTPATH_ART_SMOKE_OK");
-                StopMusic();
-                GetTree().Quit();
+                await QuitAfterAudio();
                 return;
             }
             if (_options.InterfaceSmokeTest)
             {
                 await GodotSmoke.VerifyInterface(this, _options.CapturePath);
                 GD.Print("TERMCITY_INTERFACE_SMOKE_OK");
-                StopMusic();
-                GetTree().Quit();
+                await QuitAfterAudio();
                 return;
             }
             if (_options.GarrisonSmokeTest)
             {
                 await GarrisonSmoke.Run(this, _options.CapturePath);
                 GD.Print("TERMCITY_GARRISON_SMOKE_OK");
-                StopMusic();
-                GetTree().Quit();
+                await QuitAfterAudio();
                 return;
             }
             if (_options.CameraPerformanceTest)
@@ -420,16 +569,14 @@ public partial class Main : Control
                 await CameraPerformanceSmoke.Run(this, _options.CapturePath, _options.Load, _options.CameraProfileSeconds,
                     _options.BenchmarkSpeed, _options.CameraQuitTest);
                 GD.Print("TERMCITY_CAMERA_PERFORMANCE_OK");
-                StopMusic();
-                GetTree().Quit();
+                await QuitAfterAudio();
                 return;
             }
             if (_options.WholeMapCacheTest)
             {
                 await WholeMapCacheSmoke.Run(this, _options.CapturePath);
                 GD.Print("TERMCITY_WHOLE_MAP_CACHE_OK");
-                StopMusic();
-                GetTree().Quit();
+                await QuitAfterAudio();
                 return;
             }
             if (_options.RecentRegionTest)
@@ -440,7 +587,7 @@ public partial class Main : Control
                 await RecentRegionSmoke.Run(this, _options.CacheExperiment == CacheExperiment.Current
                     ? CacheExperiment.Tuned : _options.CacheExperiment, _options.CapturePath, _options.BenchmarkZoom);
                 GD.Print("TERMCITY_RECENT_REGION_OK");
-                StopMusic(); GetTree().Quit(); return;
+                await QuitAfterAudio(); return;
             }
             if (_options.HaloScrollTest)
             {
@@ -449,8 +596,7 @@ public partial class Main : Control
                 view.ConfigureCacheExperiment(_options.CacheExperiment == CacheExperiment.Current
                     ? CacheExperiment.Tuned : _options.CacheExperiment);
                 await TerrainHaloScrollSmoke.Run(this, _options.CapturePath);
-                StopMusic();
-                GetTree().Quit();
+                await QuitAfterAudio();
                 return;
             }
             if (_options.MinimapTraversalTest)
@@ -462,41 +608,35 @@ public partial class Main : Control
                     () => view.PresentedTexture, () => (view.CpuRetirementMilliseconds, view.GpuRetirementMilliseconds),
                     _options.BenchmarkZoom, _options.BenchmarkSpeed);
                 GD.Print("TERMCITY_MINIMAP_TRAVERSAL_OK");
-                StopMusic();
-                GetTree().Quit();
+                await QuitAfterAudio();
                 return;
             }
             if (_options.MinimapJumpTest)
             {
                 await MinimapJumpSmoke.Run(this, _options.CapturePath);
                 GD.Print("TERMCITY_MINIMAP_JUMP_OK");
-                StopMusic();
-                GetTree().Quit();
+                await QuitAfterAudio();
                 return;
             }
             if (_options.WallNetworkSmokeTest)
             {
                 await WallNetworkSmoke.Run(this, _options.CapturePath);
                 GD.Print("TERMCITY_WALL_NETWORK_SMOKE_OK");
-                StopMusic();
-                GetTree().Quit();
+                await QuitAfterAudio();
                 return;
             }
             if (_options.WorldScaleSmokeTest)
             {
                 await WorldScaleSmoke.Run(this, _options.CapturePath);
                 GD.Print("TERMCITY_WORLD_SCALE_SMOKE_OK");
-                StopMusic();
-                GetTree().Quit();
+                await QuitAfterAudio();
                 return;
             }
             if (_options.SettlementSmokeTest)
             {
                 await SettlementSmoke.Run(this, _options.CapturePath);
                 GD.Print("TERMCITY_SETTLEMENT_SMOKE_OK");
-                StopMusic();
-                await ToSignal(GetTree().CreateTimer(0.1), SceneTreeTimer.SignalName.Timeout);
-                GetTree().Quit();
+                await QuitAfterAudio();
                 return;
             }
             var window = GetWindow();
@@ -511,14 +651,14 @@ public partial class Main : Control
             }
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-            if (!_options.BuildingSmokeTest)
+            if (!_options.BuildingSmokeTest && !_options.PerspectivePerformanceTest)
             {
                 GodotSmoke.Run(this);
                 await GodotSmoke.RunNativeInput(this);
             }
             if (_options.MilestoneSmokeTest)
                 await GodotSmoke.VerifyReachedMilestoneDialog(this, _options.CapturePath);
-            else await GodotSmoke.VerifyBuildingRendering(this);
+            else if (!_options.PerspectivePerformanceTest) await GodotSmoke.VerifyBuildingRendering(this);
             if (_options.WoodlotSmokeTest)
             {
                 await GodotSmoke.VerifyWoodlotArtwork(this, _options.CapturePath);
@@ -527,7 +667,7 @@ public partial class Main : Control
             if (_options.PlacementSmokeTest && !_options.PerspectiveSmokeTest)
                 await GodotSmoke.VerifyPlacementMapNavigation(this, _options.CapturePath);
             if (_options.PerspectiveSmokeTest) await GodotSmoke.VerifyPerspectiveRendering(this, _options.CapturePath);
-            if (_options.PerspectivePerformanceTest) await PerspectivePerformanceSmoke.Run(this);
+            if (_options.PerspectivePerformanceTest) await PerspectivePerformanceSmoke.Run(this, _options.CapturePath);
             if (headless)
             {
                 window.ContentScaleSize = initialSize;
@@ -591,15 +731,13 @@ public partial class Main : Control
                 }
             }
             GD.Print("TERMCITY_GODOT_SMOKE_OK");
-            StopMusic();
-            await ToSignal(GetTree().CreateTimer(0.1), SceneTreeTimer.SignalName.Timeout);
-            GetTree().Quit();
+            await QuitAfterAudio();
         }
-        catch (Exception error) when (error is InvalidOperationException or IOException or ArgumentException or
+        catch (Exception error) when (error is InvalidOperationException or IOException or InvalidDataException or ArgumentException or
             System.Reflection.AmbiguousMatchException or System.Reflection.TargetInvocationException)
         {
             GD.PushError($"TermCity Godot smoke failed: {error}");
-            GetTree().Quit(1);
+            await QuitAfterAudio(1);
         }
     }
 }

@@ -653,7 +653,19 @@ public sealed partial class GameSession
     {
         if (restart && DebugSiegeMode) RequestDebugSiegeRestart();
         else GuardProgress(restart ? "Restart this seed" : "New city", () =>
-            NewGame(Game.Config with { Seed = restart ? Game.Config.Seed : Random.Shared.Next(), StartingYear = null }));
+        {
+            var config = Game.Config with { Seed = restart ? Game.Config.Seed : Random.Shared.Next(), StartingYear = null };
+            if (!restart)
+            {
+                try { config = config.WithSettlementDefaults(); }
+                catch (ArgumentException error)
+                {
+                    SetMessage(error.Message, MessageKind.Error);
+                    return;
+                }
+            }
+            NewGame(config);
+        });
     }
 
     public void RequestLoad(string path)

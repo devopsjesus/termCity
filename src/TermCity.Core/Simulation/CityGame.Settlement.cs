@@ -189,6 +189,10 @@ public sealed partial class CityGame
     public string? SettlementPlacementError(CellRect bounds, BaileyGateSide gateSide = BaileyGateSide.Right)
     {
         if (Settlement is not null) return "A settlement has already been founded.";
+        if (Config.StandardHousingPilot &&
+            (bounds.Width < Rendering.StandardHouseLayout.MinimumEnclosureSize ||
+             bounds.Height < Rendering.StandardHouseLayout.MinimumEnclosureSize))
+            return "The full-size housing pilot needs at least a 64x64 founding enclosure for homes, paths and expansion room.";
         if (!ValidSettlementBounds(bounds)) return "Choose a 12x12 to 160x160 enclosure with two clear cells beyond every edge.";
         foreach (var p in bounds.Cells())
         {
@@ -207,8 +211,17 @@ public sealed partial class CityGame
                  Map.ZoneAt(p.X, p.Y) != ZoneType.None || Map.HasRoad(p.X, p.Y) ||
                  Network.RoadOverlapsCell(Map.Index(p.X, p.Y))))
                 return "Towers and future wall upgrades need a clear two-cell corridor on both sides.";
-        if (SettlementBuildings(bounds, gateSide) is null)
+        var starterBuildings = SettlementBuildings(bounds, gateSide);
+        if (starterBuildings is null)
             return "The enclosure needs a dry gate and connected dry sites for its central seat, well and woodlot.";
+        if (Config.HeroPrototype)
+        {
+            var proposed = new SettlementState(bounds, gateSide, terrain: Map);
+            if (!bounds.Cells().Any(p => Map.TerrainAt(p.X, p.Y).Buildable &&
+                !starterBuildings.Any(building => building.Area.Contains(p)) &&
+                !proposed.GroundBlocked(new(p.X + .5f, p.Y + .5f), HeroState.Radius)))
+                return "Leave clear dry ground inside the walls for the founder's rally point.";
+        }
         return null;
     }
 
@@ -240,6 +253,7 @@ public sealed partial class CityGame
         foreach (var p in new CellRect(bounds.X - 2, bounds.Y - 2, bounds.Width + 4, bounds.Height + 4).Cells())
             if (WorldScale.FortificationReserved(bounds, p)) Map.SetFeature(p.X, p.Y, null);
         Settlement = new SettlementState(bounds, gateSide, terrain: Map);
+        CreateFounder();
         Notify(roadsChanged: false, servicesChanged: true);
         return ActionResult.Ok($"Founded a walled settlement with a seat, well and woodlot for {quote.Cost:N0} gold.",
             quote.Cost, quote.Cells);

@@ -23,6 +23,13 @@ public static class BuildingReport
         rows.Add(Row("Description", building.Description));
         rows.Add(Row("Location", $"{footprint.X}, {footprint.Y}"));
         rows.Add(Row("Footprint", $"{footprint.Width} x {footprint.Height} cells"));
+        if (game.ConstructionAt(position) is { } site)
+        {
+            rows.Add(Row("Construction", $"{site.Stage}; {site.Progress:P0} complete"));
+            rows.Add(Row("Remaining", $"{Math.Max(0, site.Duration - site.Seconds):0.0} seconds at Slow"));
+            rows.Add(Row("Capacity", "Pending; no residents, income or upkeep until complete"));
+            return new(building.Name, [new(building.Name.ToUpperInvariant(), rows)]);
+        }
         bool connected = map.BuildingIsServed(map.Index(position.X, position.Y), game.Network.IsServed);
         rows.Add(Row("Travel", connected ? "Walkable; roads speed journeys" : "Unreachable over land"));
         rows.Add(Row("Upkeep", $"{Fmt.Money(game.Config.FullRules ?

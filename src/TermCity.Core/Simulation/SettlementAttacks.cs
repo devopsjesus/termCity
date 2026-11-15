@@ -120,7 +120,8 @@ public sealed partial class SettlementState
             Kind = kind, SourceWallId = wallId, SourceDefenderId = defenderId, TargetId = target.Id, Damage = damage,
             StartX = start.X, StartY = start.Z, WorldStartHeight = start.Y,
             EndX = end.X, EndY = end.Y,
-            WorldEndHeight = Ground(game, end) + (kind == WallDefenseKind.Trebuchet ? .03f : (float)target.BodyScale * .8f),
+            WorldEndHeight = Ground(game, end) + target.Elevation +
+                (kind == WallDefenseKind.Trebuchet ? .03f : (float)target.BodyScale * .8f),
             TravelSeconds = seconds, ArcHeight = kind == WallDefenseKind.Trebuchet ? Math.Max(3, Vector2.Distance(new(start.X, start.Z), end) * .22f) : 0,
             Windup = defenderId > 0 ? CombatProfiles.Archer.Windup : kind == WallDefenseKind.Ballista ? .25 : kind == WallDefenseKind.Trebuchet ? .6 : 0,
         };
@@ -190,7 +191,7 @@ public sealed partial class SettlementState
         return false;
     }
 
-    private static float? RayBox(Vector3 a, Vector3 b, Vector3 min, Vector3 max)
+    internal static float? RayBox(Vector3 a, Vector3 b, Vector3 min, Vector3 max)
     {
         var delta = b - a;
         float near = 0, far = 1;
@@ -228,11 +229,11 @@ public sealed partial class SettlementState
                 var target = EnemyList.FirstOrDefault(e => e.Id == shot.TargetId && e.Health > 0);
                 if (unit is not null && target is not null && unit.Elevation < .3 &&
                     Math.Abs(Ground(game, new((float)unit.X, (float)unit.Y)) + unit.Elevation -
-                        Ground(game, Position(target))) <= WorldScale.Feet(4) &&
+                        target.WorldFeet(game.Map).Y) <= WorldScale.Feet(4) &&
                     Vector2.Distance(new((float)unit.X, (float)unit.Y), Position(target)) <= MeleeDistance(target) &&
                     GroundFightVisible(game, unit.X, unit.Y, target.X, target.Y) &&
                     !AllyBlocks(game, new((float)unit.X, Ground(game, new((float)unit.X, (float)unit.Y)) + .7f, (float)unit.Y),
-                        new((float)target.X, Ground(game, Position(target)) + .7f, (float)target.Y), unit.Id))
+                        target.WorldFeet(game.Map) + Vector3.UnitY * .7f, unit.Id))
                     DamageEnemy(target, shot.Damage, SiegeDeathCause.Blade, new((float)unit.X, (float)unit.Y));
                 continue;
             }
@@ -244,9 +245,9 @@ public sealed partial class SettlementState
                 var edge = footprint.Center - footprint.Forward * (footprint.Size / 2 - .03f);
                 foreach (var target in EnemyList.Where(e => e.Health > 0 && footprint.Contains(Position(e)) &&
                     Vector2.Distance(Position(e), shot.CoverageOrigin) <= WallDefenses.Get(shot.Kind).Range + WallNetwork.Tolerance).ToArray())
-                    if (Math.Abs(Ground(game, Position(target)) - shot.WorldEndHeight) < .3f &&
+                    if (Math.Abs(target.WorldFeet(game.Map).Y - shot.WorldEndHeight) < .3f &&
                         !Blocked(game, new(edge.X, Ground(game, edge) + .1f, edge.Y),
-                            new((float)target.X, Ground(game, Position(target)) + .1f, (float)target.Y), shot.SourceWallId))
+                            target.WorldFeet(game.Map) + Vector3.UnitY * .1f, shot.SourceWallId))
                         DamageEnemy(target, shot.Damage, shot.Kind == WallDefenseKind.OilCauldron ? SiegeDeathCause.Oil : SiegeDeathCause.Crushing,
                             new((float)shot.StartX, (float)shot.StartY));
                 continue;
@@ -263,13 +264,14 @@ public sealed partial class SettlementState
                 {
                     if (enemy.Health <= 0) continue;
                     float radius = (float)enemy.CollisionRadius;
-                    float ground = Ground(game, Position(enemy));
                     var previousPosition = enemy.MotionInitialized
-                        ? new Vector3((float)enemy.PreviousX, 0, (float)enemy.PreviousY)
-                        : new Vector3((float)enemy.X, 0, (float)enemy.Y);
-                    var currentPosition = new Vector3((float)enemy.X, 0, (float)enemy.Y);
+                        ? new Vector3((float)enemy.PreviousX,
+                            Ground(game, new((float)enemy.PreviousX, (float)enemy.PreviousY)) + enemy.PreviousElevation,
+                            (float)enemy.PreviousY)
+                        : enemy.WorldFeet(game.Map);
+                    var currentPosition = enemy.WorldFeet(game.Map);
                     var near = RayBox(a - previousPosition, b - currentPosition,
-                        new(-radius, ground, -radius), new(radius, ground + (float)enemy.BodyScale * 1.5f, radius));
+                        new(-radius, 0, -radius), new(radius, WorldScale.Feet((float)enemy.HeightFeet), radius));
                     if (near is null || near > fraction || near == fraction && nearest is not null && enemy.Id > nearest.Id) continue;
                     nearest = enemy; fraction = near.Value;
                 }
@@ -310,9 +312,10 @@ public sealed partial class SettlementState
         foreach (var enemy in EnemyList.Where(e => e.Health > 0))
         {
             float distance = Vector2.Distance(new(point.X, point.Z), Position(enemy));
-            if (distance > 2.5f || point.Y > Ground(game, Position(enemy)) + (float)enemy.BodyScale * 1.5f ||
+            if (distance > 2.5f || point.Y > enemy.WorldFeet(game.Map).Y + WorldScale.Feet((float)enemy.HeightFeet) ||
+                point.Y < enemy.WorldFeet(game.Map).Y - .3f ||
                 Blocked(game, point + Vector3.UnitY * .15f,
-                new((float)enemy.X, Ground(game, Position(enemy)) + .15f, (float)enemy.Y), 0)) continue;
+                enemy.WorldFeet(game.Map) + Vector3.UnitY * .15f, 0)) continue;
             DamageEnemy(enemy, shot.Damage - 270 * distance / 2.5, SiegeDeathCause.Crushing, new(point.X, point.Z));
         }
     }

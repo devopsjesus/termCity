@@ -69,7 +69,7 @@ public static class CityScenarioMap
         {
             double u = x * 100.0 / (map.Width - 1), v = y * 100.0 / (map.Height - 1);
             return !IsWater(config.Scenario, u, v) && !IsPark(config.Scenario, u, v) && District(config.Scenario, u, v) != ZoneType.None;
-        }, street, avenue);
+        }, street, avenue, 5 * content.Buildings.ForZone(ZoneType.Residential)!.ModelScale);
         RoadSeparation.RemoveFragments(map, 16);
 
         for (int y = 0; y < map.Height; y++)

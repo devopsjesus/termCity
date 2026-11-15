@@ -8,6 +8,9 @@ public readonly record struct SiegeEnemyPose(Vector2 Position, Vector2 Forward, 
     public bool OrcAttacking { get; init; }
     public double OrcAnimationSeconds { get; init; }
     public double WalkDistance { get; init; }
+    public float Elevation { get; init; }
+    public bool IsClimbing { get; init; }
+    public float LadderProgress { get; init; }
 }
 
 public static class SiegeMotion
@@ -34,39 +37,56 @@ public static class SiegeMotion
         return outward.LengthSquared() > .00001f ? Vector2.Normalize(outward) : -Vector2.UnitY;
     }
 
+    public static Vector2 EnemyPosition(SettlementState siege, SiegeEnemy enemy)
+    {
+        var current = new Vector2((float)enemy.X, (float)enemy.Y);
+        return enemy.MotionInitialized
+            ? Vector2.Lerp(new((float)enemy.PreviousX, (float)enemy.PreviousY), current, (float)siege.InterpolationFraction)
+            : current;
+    }
+
+    public static float EnemyElevation(SettlementState siege, SiegeEnemy enemy) =>
+        enemy.PreviousElevation + (enemy.Elevation - enemy.PreviousElevation) * (float)siege.InterpolationFraction;
+
     public static SiegeEnemyPose Enemy(SettlementState siege, SiegeEnemy goblin)
     {
         float fraction = (float)siege.InterpolationFraction;
         var current = new Vector2((float)goblin.X, (float)goblin.Y);
         var previous = goblin.MotionInitialized ? new Vector2((float)goblin.PreviousX, (float)goblin.PreviousY) : current;
-        var position = Vector2.Lerp(previous, current, fraction);
+        var position = EnemyPosition(siege, goblin);
         var movement = current - previous;
         bool walking = movement.LengthSquared() > 0.000001f;
         var attackable = siege.AttackableWall(goblin);
         var wall = attackable?.Cell ?? goblin.Route[^1];
         var defender = siege.EngagedDefender(goblin);
-        var towardWall = (defender is not null ? new Vector2((float)defender.X, (float)defender.Y) :
+        var hero = siege.HeroAttackTarget(goblin);
+        var towardWall = (hero ?? (defender is not null ? new Vector2((float)defender.X, (float)defender.Y) :
             goblin.Kind == SiegeEnemyKind.Orc && attackable is not null ?
                 SettlementState.WallAttackPoint(attackable, goblin.X, goblin.Y) :
-            new Vector2(wall.X + 0.5f, wall.Y + 0.5f)) - position;
+            new Vector2(wall.X + 0.5f, wall.Y + 0.5f))) - position;
         var forward = walking ? movement : towardWall;
+        if (goblin.IsClimbing && siege.EnemyLadderFacing(goblin) is { } ladderFacing) forward = ladderFacing;
         if (forward.LengthSquared() < 0.000001f)
             forward = new Vector2(siege.Bounds.X + siege.Bounds.Width / 2f, siege.Bounds.Y + siege.Bounds.Height / 2f) - position;
         forward = Vector2.Normalize(forward);
         double distance = goblin.PreviousWalkDistance +
             (goblin.WalkDistance - goblin.PreviousWalkDistance) * fraction;
         float stride = walking ? (float)Math.Sin(distance * Math.Tau / 0.6 + goblin.Id * 0.7) : 0;
-        float attack = !walking && (defender is null ? attackable is not null :
-            towardWall.LengthSquared() <= Math.Pow(SettlementState.MeleeDistance(goblin), 2))
+        float attack = !walking && (hero is not null || (defender is null ? attackable is not null :
+            towardWall.LengthSquared() <= Math.Pow(SettlementState.MeleeDistance(goblin), 2)))
             ? AttackSwing((goblin.Definition.AttackIntervalSeconds - goblin.AttackCooldown +
                 siege.InterpolationFraction * SettlementState.StepSeconds) / goblin.Definition.AttackIntervalSeconds) : 0;
         if (goblin.Kind == SiegeEnemyKind.Orc)
             attack = goblin.OrcAttacking ? OrcCombatAnimation.Swing(OrcAnimationTime(goblin, fraction)) : 0;
+        if (goblin.IsClimbing) attack = 0;
         return new(position, forward, stride, Math.Abs(stride) * 0.065f, stride * 0.045f, attack)
         {
             OrcAttacking = goblin.OrcAttacking,
             OrcAnimationSeconds = OrcAnimationTime(goblin, fraction),
             WalkDistance = distance,
+            Elevation = EnemyElevation(siege, goblin),
+            IsClimbing = goblin.IsClimbing,
+            LadderProgress = goblin.LadderProgress,
         };
     }
 

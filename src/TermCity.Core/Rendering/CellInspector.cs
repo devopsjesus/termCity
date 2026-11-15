@@ -20,6 +20,9 @@ public static class CellInspector
         var error = Rgb.Hex(0xff7777);
         var warning = Rgb.Hex(0xffe066);
         int index = map.BuildingAnchor(map.Index(pos.X, pos.Y));
+        if (game.ConstructionAt(pos) is { } site)
+            return new(site.Blocked ? $"Construction paused: move the founder clear ({site.Progress:P0})" :
+                $"Under construction: {site.Stage} ({site.Progress:P0}); move-in after completion", warning);
         if (!map.BuildingIsServed(index, game.Network.IsServed))
             return new("Unreachable over land: needs a bridge", error);
         if (game.Config.FullRules)

@@ -15,11 +15,15 @@ public partial class CityPanel : Control
     public Func<(float Azimuth, float Elevation)?> CameraOrientation { get; set; } = () => null;
     public Func<Vector2[]?> CameraFootprint { get; set; } = () => null;
     public Func<Vector2[]?> PendingCameraFootprint { get; set; } = () => null;
+    public Func<float> HeroLookYaw { get; set; } = () => 0;
     public Action<Pos>? JumpFromMinimap { get; set; }
     public CityMinimap Minimap { get; private set; } = null!;
     private readonly List<Label> _cityCells = [];
     private GridContainer _cityTable = null!;
     private Label _zoom = null!;
+    private Control _cameraControls = null!, _zoomFrame = null!;
+    private ScrollContainer _scroll = null!;
+    private bool _heroChartVisible;
     private VBoxContainer _nextWave = null!;
     private Label _nextWaveCountdown = null!;
     private ProgressBar _nextWaveProgress = null!;
@@ -46,6 +50,7 @@ public partial class CityPanel : Control
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
             VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
         };
+        _scroll = scroll;
         scroll.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         AddChild(scroll);
         scroll.AddChild(_content);
@@ -56,13 +61,14 @@ public partial class CityPanel : Control
         var overview = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         Minimap = new CityMinimap { Session = Session, CameraOrientation = CameraOrientation,
             CameraFootprint = CameraFootprint, PendingCameraFootprint = PendingCameraFootprint,
-            JumpRequested = JumpFromMinimap };
+            JumpRequested = JumpFromMinimap, HeroLookYaw = HeroLookYaw };
         Minimap.SetHeight(120);
         var cameraControls = new HBoxContainer
         {
             Name = "MinimapCameraControls",
             Alignment = BoxContainer.AlignmentMode.Center
         };
+        _cameraControls = cameraControls;
         var tilt = new Button
         {
             Name = "MinimapTilt",
@@ -123,6 +129,7 @@ public partial class CityPanel : Control
             }
         }
         var zoomFrame = new PanelContainer { Name = "MinimapZoomFrame" };
+        _zoomFrame = zoomFrame;
         var zoomStyle = new StyleBoxFlat { BgColor = Colors.Black, BorderColor = Colors.White };
         zoomStyle.SetBorderWidthAll(1);
         zoomStyle.SetContentMarginAll(1);
@@ -328,7 +335,7 @@ public partial class CityPanel : Control
             foreach (var label in _cityCells) FitGauge(label);
             foreach (var group in _groups) group.AddThemeConstantOverride("separation", 4);
             float fixedHeight = _content.GetCombinedMinimumSize().Y - Minimap.CustomMinimumSize.Y;
-            Minimap.SetHeight(Math.Min(mapHeight, Math.Max(80, Size.Y - fixedHeight)));
+            Minimap.SetHeight(_heroChartVisible ? mapHeight : Math.Min(mapHeight, Math.Max(80, Size.Y - fixedHeight)));
             _content.Size = Size;
             _fittedHeight = Size.Y;
             _fittedWidth = Size.X;
@@ -372,6 +379,25 @@ public partial class CityPanel : Control
     {
         _zoom.Text = Session.ZoomLabel;
         Minimap.QueueRedraw();
+    }
+
+    internal void RefreshHeroChart()
+    {
+        bool visible = Minimap.HeroChartActive;
+        if (visible != _heroChartVisible)
+        {
+            _heroChartVisible = visible;
+            _scroll.VerticalScrollMode = visible ? ScrollContainer.ScrollMode.ShowNever : ScrollContainer.ScrollMode.Auto;
+            _cameraControls.Visible = _zoomFrame.Visible = !visible;
+            Minimap.StopDrag();
+            Minimap.MouseFilter = visible ? MouseFilterEnum.Ignore : MouseFilterEnum.Stop;
+            Minimap.ClipContents = visible;
+            _fittedHeight = -1;
+            FitContents();
+            Minimap.QueueRedraw();
+        }
+        if (visible && Minimap.Size.X > 0) Minimap.SetHeight(Minimap.Size.X);
+        Minimap.RefreshHeroChart();
     }
 
     private CityGame? _cityRowsGame;

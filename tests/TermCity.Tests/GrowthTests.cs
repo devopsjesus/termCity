@@ -99,7 +99,8 @@ public class GrowthTests
         var game = TestCity.Flat();
         ZoneRow(game, 21, 0, 40, ZoneType.Residential);
         TestCity.Advance(game, 1);
-        Assert.Equal(3, game.Stats.Residential.Filled);
+        Assert.Equal(0, game.Stats.Residential.Filled);
+        Assert.Equal(3, game.ResidentialConstruction.Count);
     }
 
     [Fact]
@@ -201,8 +202,10 @@ public class GrowthTests
         for (int week = 0; week < 40; week++)
         {
             int before = game.Stats.Residential.Filled;
+            int pending = game.ResidentialConstruction.Count;
             var report = game.AdvanceWeek();
-            Assert.Equal(game.WeeklyCap(3, before), report.NewHouseholds);
+            Assert.Equal(game.WeeklyCap(3, before),
+                report.NewHouseholds + game.ResidentialConstruction.Count - pending);
         }
 
         // Faster than the flat three a week would have managed.
@@ -240,8 +243,13 @@ public class GrowthTests
         Assert.Equal(1000, game.Stats.Households);
         int newest = game.AdvanceWeek().NewHouseholds;
 
-        Assert.True(game.Stats.Residential.Filled > 1000, $"filled={game.Stats.Residential.Filled}");
-        Assert.True(newest > 10, $"only {newest} new homes in the latest week");
+        Assert.Equal(1000, game.Stats.Residential.Filled);
+        Assert.True(newest + game.ResidentialConstruction.Count > 10,
+            $"only {newest} completed and {game.ResidentialConstruction.Count} under construction");
+        var queued = game.ResidentialConstruction.Keys.ToArray();
+        TestCity.Advance(game, 3);
+        Assert.All(queued, anchor => Assert.Null(game.ConstructionAt(anchor)));
+        Assert.True(game.Stats.Residential.Filled > 1000);
     }
 
     [Fact]

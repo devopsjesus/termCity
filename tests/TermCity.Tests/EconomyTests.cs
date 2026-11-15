@@ -101,9 +101,10 @@ public class EconomyTests
     public void WeeklyTaxIsFivePercentOfAResidentialCellsTwoHundredDollarValue()
     {
         var game = TestCity.Flat();
-        game.Designate(new CellRect(0, 21, 50, 5), ZoneType.Residential);
+        for (int x = 0; x < 15; x += 5) TestCity.Stamp(game, "Cottage", new(x, 21), new(2, 2, 0));
+        game.Touch();
         TestCity.Advance(game, 1);
-        // Three families move in the first week: 3 cells x $200 x 5% = $30.
+        // Three completed homes: 3 x $200 x 5% = $30.
         Assert.Equal(3, game.Stats.Residential.Filled);
         Assert.Equal(30, game.LastReport!.Income);
         Assert.Equal(50_030, game.Money);
@@ -113,8 +114,7 @@ public class EconomyTests
     public void IncomeScalesWithTaxRate()
     {
         var game = TestCity.Flat();
-        game.Designate(new CellRect(0, 21, 50, 5), ZoneType.Residential);
-        TestCity.Advance(game, 1);
+        for (int x = 0; x < 15; x += 5) TestCity.Stamp(game, "Cottage", new(x, 21), new(2, 2, 0));
         game.Taxes.Residential = 0.10;
         game.Touch();
         Assert.Equal(60, game.Stats.WeeklyIncome);

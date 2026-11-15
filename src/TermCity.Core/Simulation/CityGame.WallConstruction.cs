@@ -94,6 +94,9 @@ public sealed partial class CityGame
             return Fail("Keep walls and their future upgrades inside the map clearance.");
         var material = state.UpgradeTargetMaterial ?? state.Material;
         var candidate = new WallComponent { Start = start, End = end, IsGate = gate, BuiltMaterial = material };
+        if (Hero is { Incapacitated: false } hero &&
+            WallDamageLayout.ContainsFootprint(candidate, hero.X, hero.Z, HeroState.Radius))
+            return Fail("Move the founder clear of the wall corridor first.");
         int left = Math.Max(0, (int)MathF.Floor(Math.Min(start.X, end.X) - 3));
         int top = Math.Max(0, (int)MathF.Floor(Math.Min(start.Y, end.Y) - 3));
         int right = Math.Min(Map.Width - 1, (int)MathF.Ceiling(Math.Max(start.X, end.X) + 3));

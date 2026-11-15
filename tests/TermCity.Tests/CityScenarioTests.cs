@@ -27,6 +27,8 @@ public class CityScenarioTests
         Assert.Equal(name, game.CityName);
         Assert.Equal(640, game.Map.Width);
         Assert.Equal(384, game.Map.Height);
+        Assert.Equal(1, game.Config.ScenarioLayoutVersion);
+        Assert.All(game.Map.Content.Buildings, type => Assert.Equal(WorldScale.ArchitectureScale, type.ModelScale));
         Assert.True(game.Stats.Population > 1_000);
         Assert.All(game.Map.ServiceCells, index =>
         {
@@ -37,7 +39,7 @@ public class CityScenarioTests
         });
         foreach (var zone in Zones.Placeable)
         {
-            Assert.True(game.Stats.For(zone).Filled > 100);
+            Assert.True(game.Stats.For(zone).Filled * WorldScale.ArchitectureScale * WorldScale.ArchitectureScale > 100);
             Assert.True(game.Stats.For(zone).Served > game.Stats.For(zone).Zoned * 0.8,
                 $"{name} {zone} should have road access.");
         }
@@ -56,6 +58,11 @@ public class CityScenarioTests
         Assert.Equal(game.Map.TerrainLayer, loaded.Map.TerrainLayer);
         Assert.Equal(game.Map.ZoneLayer, loaded.Map.ZoneLayer);
         Assert.Equal(game.Map.BuildingLayer, loaded.Map.BuildingLayer);
+        var differentSeed = CityGame.New(config with { Seed = 7 });
+        Assert.Equal(game.Map.TerrainLayer, differentSeed.Map.TerrainLayer);
+        Assert.Equal(game.Map.RoadLayer, differentSeed.Map.RoadLayer);
+        Assert.Equal(game.Map.ZoneLayer, differentSeed.Map.ZoneLayer);
+        Assert.Equal(game.Map.BuildingLayer, differentSeed.Map.BuildingLayer);
         var session = new GameSession(game, showGuide: true);
         Assert.False(session.GuideVisible);
         Assert.Null(session.Prompt);
@@ -107,7 +114,8 @@ public class CityScenarioTests
     {
         var game = City(preset);
         var center = At(game.Map, x, y);
-        Assert.Contains(new CellRect(center.X - 3, center.Y - 3, 7, 7).Cells(),
+        int reach = 3 * WorldScale.ArchitectureScale;
+        Assert.Contains(new CellRect(center.X - reach, center.Y - reach, 2 * reach + 1, 2 * reach + 1).Cells(),
             p => game.Map.ZoneAt(p.X, p.Y) == zone && game.Map.BuildingAt(p.X, p.Y) is not null &&
                 game.Network.IsServed(game.Map, p.X, p.Y));
     }
@@ -120,6 +128,42 @@ public class CityScenarioTests
         Assert.Throws<InvalidDataException>(() => SaveGameStore.Deserialize(json.ToJsonString()));
         json["Config"]!["Scenario"] = "SanFrancisco";
         json["Config"]!["SanFrancisco"] = true;
+        Assert.Throws<InvalidDataException>(() => SaveGameStore.Deserialize(json.ToJsonString()));
+    }
+
+    [Theory]
+    [InlineData(CityScenario.SanFrancisco)]
+    [InlineData(CityScenario.LosAngeles)]
+    [InlineData(CityScenario.SanDiego)]
+    [InlineData(CityScenario.Chicago)]
+    [InlineData(CityScenario.StLouis)]
+    public void MissingLayoutVersionPreservesLegacySavesAndRestartUsesCurrentScale(CityScenario scenario)
+    {
+        var config = new GameConfig
+        {
+            Scenario = scenario, Seed = 42, StartingYear = 1226,
+            MapWidth = 640, MapHeight = 384,
+        };
+        var content = GameContent.ForScenario(scenario);
+        var map = CityScenarioMap.Generate(config, content);
+        CityScenarioMap.Populate(map, config);
+        var legacy = new CityGame(config, map, GameRandom.ForStage(config.Seed, "simulation"));
+        var json = System.Text.Json.Nodes.JsonNode.Parse(SaveGameStore.Serialize(legacy))!;
+        json["Config"]!.AsObject().Remove("ScenarioLayoutVersion");
+        var loaded = SaveGameStore.Deserialize(json.ToJsonString(), new GameContent());
+        Assert.Equal(0, loaded.Config.ScenarioLayoutVersion);
+        Assert.Equal(1, loaded.Map.Content.Buildings.Get("Cottage").ModelScale);
+        Assert.Equal(2, loaded.Map.Content.Roads.Get("King's Road").WidthCells);
+        Assert.Equal(legacy.Stats, loaded.Stats);
+        Assert.Equal(map.BuildingLayer, loaded.Map.BuildingLayer);
+        Assert.Equal(map.BuildingFootprints.OrderBy(p => p.Key), loaded.Map.BuildingFootprints.OrderBy(p => p.Key));
+        var restarted = CityGame.New(loaded.Config, loaded.Map.Content);
+        Assert.Equal(1, restarted.Config.ScenarioLayoutVersion);
+        Assert.Equal(5, restarted.Map.Content.Buildings.Get("Cottage").ModelScale);
+        Assert.Equal(10, restarted.Config.RoadServiceReach);
+        Assert.Equal(1, loaded.Map.Content.Buildings.Get("Cottage").ModelScale);
+        Assert.Equal(restarted.Config.RoadServiceReach, CityGame.New(restarted.Config).Config.RoadServiceReach);
+        json["Config"]!["ScenarioLayoutVersion"] = 2;
         Assert.Throws<InvalidDataException>(() => SaveGameStore.Deserialize(json.ToJsonString()));
     }
 

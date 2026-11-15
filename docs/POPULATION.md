@@ -10,6 +10,51 @@ Everything is deterministic for a seed. Nothing in `TermCity.Core` knows about t
 
 ## Enclosed settlement growth
 
+### Residential construction
+
+Fresh normal settlements use the approved full-size pack-native Stone Home
+and persistent founder by default. The home plot is 10x10 rather than 5x5 and
+founding requires at least a 64x64 enclosure. Organic growth uses Stone Homes
+instead of the baseline Cottage/Timber Home candidates; other grades remain
+available. Stone Home capacity stays eight, with ordinary family arrivals,
+demographics, taxes, utility use and services. Larger plots do not create extra
+residents. Construction remains simulation-driven, with seven shared visible
+pack-native phases; paths and services use the actual door position. Connected
+wall extensions admit these homes through the same enclosure/access checks.
+Only the Stone Home tier is integrated so far. `--legacy-housing` and
+`--no-hero` opt out independently for a fresh normal game; the old opt-in flags
+remain aliases. New City applies the current defaults, while restarts, loaded
+configurations, geographic scenarios and diagnostic fixtures retain their
+established rules. Serialized configuration field defaults remain backward
+compatible; interactive defaults are applied at the new-game boundary.
+
+Both settlement infill and ordinary zoned growth reserve a whole home plot before
+building it. A standard residence takes 30 seconds at Slow; additional levels,
+larger plots and courtyard wings take longer. Construction follows simulation
+time, pause and speed, even when the site is offscreen and before sieges unlock.
+Each daily growth allocation commissions its own site once; pending sites are
+not completed vacancies and worker snapshot retries cannot commission them twice.
+
+The visible sequence is foundation, structural frame, walls, roof framing, then
+roof covering and finishing. Nearby decorative civilians carry timber and work
+with hand tools. These crews are not extra residents or jobs and require no new
+labor assignment, material deliveries or gold payments. Their visibility budget
+does not limit how many sites can make progress.
+
+No residents, residential income, completed-home capacity or utility demand are
+created by an unfinished home. On completion, a household arrives if its land
+route and (for settlements) enclosure remain eligible; otherwise the completed
+vacancy waits for normal immigration. Arrival tallies and weekly reports count
+actual move-in, not foundation placement. Existing homes and founding starter
+buildings are complete; loading an older save does not replay their construction.
+Upgrades and redevelopment retain their existing occupant-preserving behavior.
+
+Inspection and Building Status show the current stage and progress. Physical
+stage changes wait if the founder occupies the plot, rather than building walls
+through the hero; move clear to resume. Demolition cancels the site immediately.
+Dezoned sites are cancelled on the next simulation update. Active sites and their
+progress are included in saves and independent worker snapshots.
+
 Founding a motte-and-bailey enclosure reserves its walls and supplies starter fuel and
 water. Immigration and business demand commission individual buildings on shared,
 unzoned interior land, rather than reserving residential/commercial/industrial strips.

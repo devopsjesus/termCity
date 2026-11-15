@@ -161,7 +161,7 @@ public partial class PerspectiveCity
 
     private void UpdateOverviewLod(GameSession session)
     {
-        bool active = _overviewLodEnabled && session.ZoomLevel == GameSession.MinZoom;
+        bool active = _overviewLodEnabled && !session.HeroControlled && session.ZoomLevel == GameSession.MinZoom;
         if (_overviewLodActive == active) return;
         _overviewLodActive = active;
         InvalidateStaticScene(discardBuildingCache: false);

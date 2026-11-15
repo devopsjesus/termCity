@@ -1,0 +1,17 @@
+Godot Engine v4.7.2.stable.mono.official.ed1daf0bf - https://godotengine.org
+OpenGL API 4.1 Metal - 91.7 - Compatibility - Using Device: Apple - Apple M2
+
+TERMCITY_INDEXED_TERRAIN_OK triangles=512 vertices=289 before-bytes=73728 after-bytes=20016 seams=preserved indices=exact
+TERMCITY_PRESSURE_TERRAIN_OK return=zero-generation-and-uploads replay=detached node-heuristic=ignored road-textures=retained terrain-edit=invalidated memory=reclaimed map=replaced
+TERMCITY_PRESSURE_OBJECTS_OK default=resident return=zero-instance-and-roof-uploads slots=stable node-heuristic=ignored hidden=culled edit=local cpu-pressure=reclaimed native-pressure=reclaimed map=replaced
+TERMCITY_LIVE_PATH_PUBLICATION_OK owners=stable unchanged=zero-generation-and-uploads reference=exact paused=latest live=compatible invalidation=map/navigation/terrain/style/roads/removal
+TERMCITY_LIVE_PATH_PUBLICATION_OK owners=stable unchanged=zero-generation-and-uploads reference=exact paused=latest live=compatible invalidation=map/navigation/terrain/style/roads/removal
+TERMCITY_PATH_PAGE_LIFECYCLE_OK return=zero-generation-and-uploads reference=exact wear-edit=local cpu-pressure=reclaimed native-pressure=reclaimed map=replaced
+TERMCITY_PERSISTENT_STAGE visible-ready
+TERMCITY_PERSISTENT_STAGE native-warmed
+TERMCITY_PERSISTENT_RESIDENCY phase=warmed-fit fit=whole-map-fits samples=20/20 terrain-native=2719068 measured-whole-terrain=2719068 gpu-target=134217728 cpu-target=268435456 upload-headroom=33554432 metadata=783168 resident-terrain=20 cpu-replay=12 whole-native-ready=True objects-persistent=True active-nodes=41 resident-nodes=44
+TERMCITY_PERSISTENT_STAGE road-edit
+TERMCITY_PERSISTENT_STAGE road-remove
+TERMCITY_PERSISTENT_STAGE terrain-edit
+TERMCITY_PERSISTENT_LIFECYCLE_OK experiment=PersistentScene camera=zero-terrain-uploads object-return=native-reused cpu-sources=detached edit=local pressure=reclaimed map=replaced restore=normal
+TERMCITY_PERSISTENT_RESIDENCY_OK

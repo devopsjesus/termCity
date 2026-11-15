@@ -91,6 +91,8 @@ public sealed partial class CityGame
         _serviceUnlockDefinitionCount = source._serviceUnlockDefinitionCount;
         Array.Copy(source._serviceUnlocks, _serviceUnlocks, _serviceUnlocks.Length);
         ServiceComputeMilliseconds = source.ServiceComputeMilliseconds;
+        if (_settlement is not null && source._settlement is not null)
+            _settlement.CopyPreparedGarrisonNavigation(this, source._settlement);
         if (_network is null || _networkVersion != _roadVersion)
         {
             _network = source._network?.ForkForMap(Map);
@@ -106,7 +108,8 @@ public sealed partial class CityGame
             throw new InvalidOperationException("A simulation snapshot cannot publish during an active wall transaction.");
         if (ReferenceEquals(this, snapshot) || Config != snapshot.Config)
             throw new ArgumentException("Publication requires a separate snapshot of the same game.", nameof(snapshot));
-        bool notify = copyMap || snapshot.AnalysisVersion != AnalysisVersion || waveStarted || events.Count > 0;
+        bool notify = copyMap || snapshot.AnalysisVersion != AnalysisVersion ||
+            snapshot.ConstructionRevision != ConstructionRevision || waveStarted || events.Count > 0;
         if (copyMap) Map.CopySnapshot(snapshot.Map);
         CopySimulationState(snapshot, copyNavigation: copyMap);
         if (preparedPaths is not null) _preparedPaths = preparedPaths;
@@ -120,6 +123,7 @@ public sealed partial class CityGame
 
     private void CopySimulationState(CityGame source, bool copyNavigation = true)
     {
+        CopyResidentialConstruction(source);
         bool retainNetwork = _network is not null && _networkVersion == _roadVersion &&
             _roadVersion == source._roadVersion;
         Money = source.Money;
@@ -136,6 +140,13 @@ public sealed partial class CityGame
         GuideDismissed = source.GuideDismissed;
         LoadedFromSave = source.LoadedFromSave;
         SimulationStarted = source.SimulationStarted;
+        if (source.Hero is { } sourceHero)
+        {
+            if (Hero is null) Hero = sourceHero.Copy();
+            else Hero.CopyFrom(sourceHero);
+        }
+        else Hero = null;
+        HeroCollision = source.HeroCollision;
         OutbreakWeeksLeft = source.OutbreakWeeksLeft;
         GrainWeeks = source.GrainWeeks;
         HarvestQuality = source.HarvestQuality;
@@ -180,6 +191,13 @@ public sealed partial class CityGame
         Array.Copy(source._serviceUnlocks, _serviceUnlocks, _serviceUnlocks.Length);
         ServiceComputeMilliseconds = source.ServiceComputeMilliseconds;
         LastSiegeUpdateMilliseconds = source.LastSiegeUpdateMilliseconds;
+        LastHeroControllerMilliseconds = source.LastHeroControllerMilliseconds;
+        LastGarrisonUpdateMilliseconds = source.LastGarrisonUpdateMilliseconds;
+        LastDefenderTargetingMilliseconds = source.LastDefenderTargetingMilliseconds;
+        LastMountedAttackMilliseconds = source.LastMountedAttackMilliseconds;
+        LastCommittedAttackMilliseconds = source.LastCommittedAttackMilliseconds;
+        LastEnemyMovementMilliseconds = source.LastEnemyMovementMilliseconds;
+        LastSiegeRepairMilliseconds = source.LastSiegeRepairMilliseconds;
         LastDayUpdateMilliseconds = source.LastDayUpdateMilliseconds;
         LastPatrolAssignmentMilliseconds = source.LastPatrolAssignmentMilliseconds;
         LastPathWearMilliseconds = source.LastPathWearMilliseconds;

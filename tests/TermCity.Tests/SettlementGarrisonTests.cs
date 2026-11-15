@@ -12,6 +12,40 @@ namespace TermCity.Tests;
 public class SettlementGarrisonTests
 {
     [Fact]
+    public void SaveRetainsCombatRouteOwnershipAndPatrolCellIncludingLegacyTargetInference()
+    {
+        var game = Founded();
+        PlaceGarrison(game, "Archer Barracks");
+        var state = game.Settlement!;
+        state.AdvanceDefenders(game, .1);
+        var unit = Assert.Single(state.Defenders);
+        Assert.True(unit.PathIndex < unit.Path.Count);
+        var gate = state.Walls.Single(wall => wall.IsGate).Cell;
+        var from = gate.Offset(0, -1);
+        state.WaveNumber = 1;
+        var enemy = new SiegeEnemy
+        {
+            Id = state.NextEnemyId++, Kind = SiegeEnemyKind.Goblin, Tier = 1, X = from.X + .5, Y = from.Y + .5,
+            Health = 96, MaxHealth = 96, Route = [from, gate],
+        };
+        state.EnemyList.Add(enemy);
+        unit.TargetEnemyId = unit.PathEnemyId = enemy.Id;
+        string json = SaveGameStore.Serialize(game);
+        var restored = SaveGameStore.Deserialize(json);
+        var loaded = Assert.Single(restored.Settlement!.Defenders);
+        Assert.Equal(unit.PathEnemyId, loaded.PathEnemyId);
+        Assert.Equal(unit.PatrolCell, loaded.PatrolCell);
+        Assert.Equal(unit.Path, loaded.Path);
+        var legacy = JsonNode.Parse(json)!;
+        var savedUnit = legacy["Settlement"]!["Garrison"]!["Units"]![0]!.AsObject();
+        savedUnit.Remove("PathEnemyId");
+        savedUnit.Remove("PatrolCell");
+        loaded = Assert.Single(SaveGameStore.Deserialize(legacy.ToJsonString()).Settlement!.Defenders);
+        Assert.Equal(enemy.Id, loaded.PathEnemyId);
+        Assert.Equal(unit.Path, loaded.Path);
+    }
+
+    [Fact]
     public void WeaponRangeSelectionIsAutomaticAndUsesTheClickedEmplacement()
     {
         var game = Founded();

@@ -18,7 +18,9 @@ public partial class PerspectiveCity
             float collapse = Mathf.SmoothStep(0, 1, Math.Clamp(t * 1.7f, 0, 1));
             var forward = new Vector3(death.Direction.X, 0, death.Direction.Y);
             var basePoint = new Vector3(death.Position.X, 0, death.Position.Y);
-            basePoint.Y = GroundLevel(basePoint) + death.Elevation;
+            basePoint.Y = !death.Friendly && death.Elevation != 0
+                ? TermCity.Core.Rendering.TerrainSprite.Elevation(_map!, (int)basePoint.X, (int)basePoint.Z) + death.Elevation
+                : GroundLevel(basePoint) + death.Elevation;
             float distance = death.Cause == SiegeDeathCause.Crushing ? .7f : death.Cause == SiegeDeathCause.Arrow ? .3f : .15f;
             var at = basePoint + forward * (collapse * distance);
             var basis = Basis.LookingAt(forward, Vector3.Up) *
@@ -40,7 +42,7 @@ public partial class PerspectiveCity
                 float settle = death.Cause == SiegeDeathCause.Crushing ? .20f : .15f;
                 var pivot = new Vector3(0, death.Scale * settle, 0);
                 _deathActorTransform = new Transform3D(fallBasis, at + pivot - fallBasis * (basePoint + pivot));
-                _deathCharred = death.Cause == SiegeDeathCause.Oil;
+                _deathCharred = death.Cause is SiegeDeathCause.Oil or SiegeDeathCause.Fire;
                 var enemy = death.EnemyAppearance;
                 try
                 {
@@ -54,7 +56,7 @@ public partial class PerspectiveCity
             float centerHeight = Mathf.Lerp(.43f, .12f, collapse) * scale;
             int coat = death.Friendly ? death.Defender == DefenderKind.Archer ? 0x59777d : 0x647875 :
                 death.Enemy == SiegeEnemyKind.Goblin ? 0x64763b : 0x746147;
-            if (death.Cause == SiegeDeathCause.Oil) coat = 0x493b29;
+            if (death.Cause is SiegeDeathCause.Oil or SiegeDeathCause.Fire) coat = 0x493b29;
             void Part(Vector3 local, Vector3 size, int color) =>
                 SiegeBox(batches, at + Vector3.Up * centerHeight + basis * (local * scale),
                     size * scale, color, orientation: basis);

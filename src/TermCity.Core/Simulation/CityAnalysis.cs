@@ -212,6 +212,7 @@ public static class CityAnalysis
     /// <summary>A building works on walkable land with fuel and water deliveries under full rules.</summary>
     internal static bool Operating(CityGame game, int index)
     {
+        if (game.ConstructionAt(game.Map.PosOf(index)) is not null) return false;
         if (!game.Network.IsServed(index))
         {
             return false;

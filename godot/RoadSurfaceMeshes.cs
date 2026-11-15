@@ -97,10 +97,31 @@ internal sealed class RoadSurfaceMeshes
         internal IReadOnlyList<Vector2[]> PreviewFootprint { get; init; } = [];
         internal Dictionary<int, Vector3[]> LandFaces { get; init; } = [];
 
-        internal Chunk Upload(bool geometry = true) => new(geometry ? Ground.Upload() : new ArrayMesh(),
+        internal Chunk Upload(bool geometry = true) => CreateChunk(geometry ? Ground.Upload() : new ArrayMesh(),
             geometry ? Roads?.Upload() : null, geometry ? Banks?.Upload() : null,
-            Faces, CutEdges, CutCenters, WallSamples, ShoreSamples, BridgeSideSamples)
+            roadSurface: -1);
+
+        internal Chunk UploadCombined(Material ground, Material roads, Material banks)
         {
+            var mesh = new ArrayMesh();
+            int Append(MeshData? data, Material material)
+            {
+                if (data is not { Points.Length: > 0 }) return -1;
+                int surface = mesh.GetSurfaceCount();
+                data.AppendTo(mesh);
+                mesh.SurfaceSetMaterial(surface, material);
+                return surface;
+            }
+            Append(Ground, ground);
+            int roadSurface = Append(Roads, roads);
+            Append(Banks, banks);
+            return CreateChunk(mesh, null, null, roadSurface);
+        }
+
+        private Chunk CreateChunk(ArrayMesh ground, ArrayMesh? roads, ArrayMesh? banks, int roadSurface) =>
+            new(ground, roads, banks, Faces, CutEdges, CutCenters, WallSamples, ShoreSamples, BridgeSideSamples)
+        {
+            RoadSurface = roadSurface,
             RoadBorderTriangles = RoadBorderTriangles, RoadBorderMilliseconds = RoadBorderMilliseconds,
             PreviewTriangles = PreviewTriangles, PreviewFootprint = PreviewFootprint, LandFaces = LandFaces,
         };
@@ -111,6 +132,8 @@ internal sealed class RoadSurfaceMeshes
         List<Vector3> WallSamples, List<(Vector3 Top, Vector3 Bottom)> ShoreSamples,
         List<(Vector3 Top, Vector3 Bottom)> BridgeSideSamples)
     {
+        internal int RoadSurface { get; init; } = -1;
+        internal bool HasRoads => Roads is not null || RoadSurface >= 0;
         public int RoadBorderTriangles { get; init; }
         public double RoadBorderMilliseconds { get; init; }
         public IReadOnlyList<Vector3> PreviewTriangles { get; init; } = [];

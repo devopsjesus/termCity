@@ -76,7 +76,8 @@ public static class ZoneSurfaceLayout
         return triangles;
     }
 
-    internal static void Subtract(Vector2[] source, Vector2[] cutter, List<Vector2[]> result)
+    /// <summary>Subtracts a convex counterclockwise cutter into disjoint convex polygon pieces.</summary>
+    public static void Subtract(Vector2[] source, Vector2[] cutter, List<Vector2[]> result)
     {
         var intersection = source;
         for (int edge = 0; edge < cutter.Length && intersection.Length >= 3; edge++)

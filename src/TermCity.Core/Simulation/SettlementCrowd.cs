@@ -137,7 +137,13 @@ public sealed partial class SettlementState
     {
         foreach (var other in EnemyList)
         {
-            if (ReferenceEquals(moving, other)) continue;
+            if (ReferenceEquals(moving, other) || other.Health <= 0) continue;
+            if (AttachedMap is { } map && (moving.Elevation > .01f || other.Elevation > .01f))
+            {
+                float movingY = moving.WorldFeet(map).Y, otherY = other.WorldFeet(map).Y;
+                if (movingY >= otherY + WorldScale.Feet((float)other.HeightFeet) ||
+                    otherY >= movingY + WorldScale.Feet((float)moving.HeightFeet)) continue;
+            }
             double radius = moving.CollisionRadius + other.CollisionRadius + 1e-6;
             double dx = moving.PreviousX - other.PreviousX, dy = moving.PreviousY - other.PreviousY;
             double vx = x - moving.PreviousX - (other.X - other.PreviousX);

@@ -97,7 +97,7 @@ internal static class SelectionHighlightSmoke
         GD.Print("TERMCITY_SELECTION_HIGHLIGHT_OK targets=building,tower,shared-wall outline=retained clear=removed rotation=3 zoom=3 city-rebuilds=0");
     }
 
-    private static async Task VerifyPalisade(Main host, CellRect building, string? capturePath)
+    internal static async Task VerifyPalisade(Main host, CellRect building, string? capturePath)
     {
         var session = host.Session;
         var game = session.Game;
@@ -107,7 +107,9 @@ internal static class SelectionHighlightSmoke
         int rotation = game.Map.BuildingRotations.GetValueOrDefault(game.Map.Index(anchor.X, anchor.Y));
         float width = Math.Max(0.55f, (rotation % 2 == 0 ? building.Width : building.Height) / type.ModelScale * 0.84f);
         float depth = Math.Max(0.55f, (rotation % 2 == 0 ? building.Height : building.Width) / type.ModelScale * 0.78f);
-        var parts = PalisadeArtwork.Parts(width, depth, CellHash.Pick(anchor.X, anchor.Y, 1_000_003));
+        float scale = BuildingEntranceLayout.ModelScale(type, building, rotation);
+        var parts = PalisadeArtwork.Parts(width, depth, CellHash.Pick(anchor.X, anchor.Y, 1_000_003),
+            HallArtwork.GateWidth(scale), sideGates: true);
         float ground = building.Cells().Max(p => TerrainSprite.Elevation(game.Map, p.X, p.Y));
         var center = new Vector3(building.X + building.Width / 2f, ground, building.Y + building.Height / 2f);
         var picks = parts.Where(p => p.Color is PalisadeArtwork.CutColor or PalisadeArtwork.CutShadeColor)

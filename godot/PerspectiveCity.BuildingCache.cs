@@ -10,8 +10,9 @@ public partial class PerspectiveCity
 {
     private const int MaximumCachedBuildings = 4096;
     private readonly record struct SurfaceVertex(int Color, Vector3 Point, Vector3 Normal, Vector2 Uv);
-    private sealed class CachedBuilding(CellRect area, BuildingType type, int rotation, HouseYard? yard)
+    private sealed class CachedBuilding(CellRect area, BuildingType type, int rotation, HouseYard? yard, int constructionStep)
     {
+        internal int ConstructionStep { get; } = constructionStep;
         internal CellRect Area { get; } = area;
         internal BuildingType Type { get; } = type;
         internal int Rotation { get; } = rotation;
@@ -87,8 +88,10 @@ public partial class PerspectiveCity
         var anchor = new Pos(area.X, area.Y);
         int rotation = previewRotation ?? map.BuildingRotations.GetValueOrDefault(map.Index(area.X, area.Y));
         HouseYard? yard = _houseYards.TryGetValue(anchor, out var extension) ? extension : null;
+        int constructionStep = _constructionGame?.ConstructionAt(anchor)?.Step ?? -1;
         if (_buildingCache.TryGetValue(anchor, out var cached) && cached.Area == area &&
-            ReferenceEquals(cached.Type, type) && cached.Rotation == rotation && cached.Yard == yard)
+            ReferenceEquals(cached.Type, type) && cached.Rotation == rotation && cached.Yard == yard &&
+            cached.ConstructionStep == constructionStep)
         {
             BuildingsDrawn++;
             BuildingsReusedLastBuild++;
@@ -122,7 +125,7 @@ public partial class PerspectiveCity
             BuildBuilding(map, area, type, previewRotation);
             return;
         }
-        cached = new(area, type, rotation, yard);
+        cached = new(area, type, rotation, yard, constructionStep);
         int boxes = _boxes.Count, picks = _pickBoxes.Count, roofs = _roofFaces.Count, highlights = _structureHighlightBoxes.Count,
             entrances = _entranceThresholds.Count, foundations = _foundations.Count;
         _capturingBuilding = cached;

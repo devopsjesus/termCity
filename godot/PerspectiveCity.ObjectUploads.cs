@@ -5,19 +5,20 @@ namespace TermCity.GodotApp;
 
 public partial class PerspectiveCity
 {
-    private readonly record struct ObjectPoolKey(int Material, Pos Page);
+    private readonly record struct ObjectPoolKey(int Material, Pos Page, int Model = 0);
     private bool _adaptiveObjectUploads;
-    private ObjectPoolKey PoolKey(int material, Pos owner) =>
-        new(material, material < 0 || _persistentObjectResidency
-            ? new(owner.X / _objectMaterialPageSpan, owner.Y / _objectMaterialPageSpan) : default);
+    private ObjectPoolKey PoolKey(ObjectBatchKey batch, Pos owner) =>
+        new(batch.Material, batch.Material < 0 || _persistentObjectResidency || batch.Model != 0
+            ? new(owner.X / _objectMaterialPageSpan, owner.Y / _objectMaterialPageSpan) : default, batch.Model);
     private sealed class ObjectPool(MultiMesh mesh, MultiMeshInstance3D node, int stride)
     {
         internal readonly MultiMesh Mesh = mesh;
-        internal readonly MultiMeshInstance3D Node = node;
+        internal MultiMeshInstance3D? Node = node;
         internal readonly int Stride = stride;
         internal float[] Data = [];
         internal int Tail;
         internal readonly List<(int Start, int Count)> FreeRanges = [];
+        internal bool HasInstances => Tail > FreeRanges.Sum(range => range.Count);
     }
 
     private readonly Node3D _streamedSolids = new();
@@ -33,6 +34,7 @@ public partial class PerspectiveCity
     internal int ObjectInstanceWrites { get; private set; }
     internal int ObjectPoolGrowths { get; private set; }
     internal int ObjectPoolCompactions { get; private set; }
+    internal int ObjectSceneNodesReleased { get; private set; }
     internal long ObjectResidentBufferBytes => _objectPools.Values.Sum(pool => (long)pool.Data.Length * sizeof(float));
     private long ObjectPoolMetadataBytes => _objectPools.Values.Sum(pool => 128L + pool.FreeRanges.Capacity * 8L);
 
@@ -48,7 +50,7 @@ public partial class PerspectiveCity
             $"capacity={capacity} live={live} holes={Math.Max(0, tail - live)} " +
             $"slack={Math.Max(0, capacity - tail)} resident-bytes={ObjectResidentBufferBytes} " +
             $"roof-upload-bytes={ObjectRoofUploadBytes} path-upload-bytes={FootpathUploadBytes} " +
-            $"resident-object-pools={_objectPools.Count} active-object-pools={_objectPools.Values.Count(pool => pool.Node.Visible)} " +
+            $"resident-object-pools={_objectPools.Count} active-object-pools={_objectPools.Values.Count(pool => pool.Node is { Visible: true })} " +
             $"resident-roof-pages={_objectRoofPages.Count} active-roof-pages={_objectRoofPages.Values.Count(node => node.Visible)}");
     }
 
@@ -59,8 +61,10 @@ public partial class PerspectiveCity
         foreach (var key in _objectPools.Keys.Where(key => !used.Contains(key)).ToArray())
         {
             var pool = _objectPools[key];
-            _streamedSolids.RemoveChild(pool.Node);
-            pool.Node.QueueFree();
+            ReleaseObjectPoolNode(pool);
+            if (_persistentObjectResidency &&
+                DestinationGpuBytes <= GpuRetentionTargetBytes && CpuCacheBytes <= CpuRetentionTargetBytes)
+                continue;
             pool.Mesh.Dispose();
             _objectPools.Remove(key);
         }
@@ -135,21 +139,76 @@ public partial class PerspectiveCity
     private ObjectPool Pool(ObjectPoolKey key)
     {
         if (_objectPools.TryGetValue(key, out var pool)) return pool;
-        bool colors = key.Material < 0;
+        bool colors = key.Model == 0 && key.Material < 0;
         var mesh = new MultiMesh
         {
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D, UseColors = colors,
-            Mesh = _cube, VisibleInstanceCount = 0,
+            Mesh = key.Model == 0 ? _cube : _buildingMeshes[key.Model], VisibleInstanceCount = 0,
         };
         var node = new MultiMeshInstance3D
         {
-            Multimesh = mesh, MaterialOverride = key.Material == -1 ? _instanceUnshadedMaterial :
-                key.Material == -2 ? _instanceColorMaterial : Material(key.Material, solid: true),
+            Multimesh = mesh, MaterialOverride = ObjectPoolMaterial(key),
         };
         _streamedSolids.AddChild(node);
         pool = new(mesh, node, colors ? 16 : 12);
         _objectPools.Add(key, pool);
         return pool;
+    }
+
+    private MultiMeshInstance3D MountObjectPoolNode(ObjectPoolKey key, ObjectPool pool)
+    {
+        if (pool.Node is { } retained) return retained;
+        var node = new MultiMeshInstance3D
+        {
+            Multimesh = pool.Mesh, MaterialOverride = ObjectPoolMaterial(key),
+        };
+        _streamedSolids.AddChild(node);
+        pool.Node = node;
+        return node;
+    }
+
+    private Material ObjectPoolMaterial(ObjectPoolKey key) =>
+        _quaterniusModelMaterials.TryGetValue(key.Model, out var imported) ? imported :
+        key.Material == -1 ? _instanceUnshadedMaterial :
+        key.Material == -2 ? _instanceColorMaterial : Material(key.Material, solid: true);
+
+    private void ReleaseObjectPoolNode(ObjectPool pool)
+    {
+        if (pool.Node is not { } node) return;
+        _streamedSolids.RemoveChild(node);
+        node.QueueFree();
+        pool.Node = null;
+        ObjectSceneNodesReleased++;
+    }
+
+    private void TrimInactiveObjectNodes()
+    {
+        if (!_persistentObjectResidency || !NativeNodeLimitReached) return;
+        foreach (var pool in _objectPools.Values)
+        {
+            if (!NativeNodeLimitReached) break;
+            if (pool.Node is { Visible: false }) ReleaseObjectPoolNode(pool);
+        }
+    }
+
+    internal void ValidateObjectPoolNodeReuse()
+    {
+        var (key, pool) = _objectPools.First(pair => pair.Value.Node is { Visible: true } &&
+            (!QuaterniusHouseTrial || _quaterniusModelMaterials.ContainsKey(pair.Key.Model)));
+        var original = pool.Node!;
+        var material = original.MaterialOverride;
+        var mesh = pool.Mesh;
+        var model = pool.Mesh.Mesh;
+        var data = pool.Data;
+        var uploads = (ObjectUploadBytes, ObjectRoofUploadBytes, ObjectInstancesUploaded, ObjectPoolGrowths);
+        ReleaseObjectPoolNode(pool);
+        var remounted = MountObjectPoolNode(key, pool);
+        if (ReferenceEquals(original, remounted) || !ReferenceEquals(material, remounted.MaterialOverride) ||
+            !ReferenceEquals(mesh, remounted.Multimesh) ||
+            !ReferenceEquals(model, remounted.Multimesh.Mesh) || !ReferenceEquals(data, pool.Data) ||
+            uploads != (ObjectUploadBytes, ObjectRoofUploadBytes, ObjectInstancesUploaded, ObjectPoolGrowths))
+            throw new InvalidOperationException("Object remount must preserve meshes, instance buffers and upload counters.");
+        GD.Print("TERMCITY_OBJECT_INSTANCE_REUSE_OK scene-instance=recreated mesh=retained buffer=retained uploads=0");
     }
 
     private int ReserveObjectInstances(ObjectPoolKey key, int count)
@@ -359,8 +418,7 @@ public partial class PerspectiveCity
         chunk.State = ChunkLifecycle.Published;
         ObjectChunksPublished++;
         _sceneTrees.UnionWith(chunk.Geometry.Trees);
-        RefreshPublishedObjects();
-        RefreshResidentObjectVisibility();
+        _objectPublicationPending = true;
         RequestRender();
     }
 
@@ -435,6 +493,7 @@ public partial class PerspectiveCity
         _preparingObject = _uploadingObject = null;
         _objectRequests.Clear();
         _objectRequestState = null;
+        _objectPublicationPending = false;
         _objectStreamingFailure = null;
         _objectRequestCenter = null;
         _objectTravelDirection = Vector2.Zero;
@@ -464,6 +523,7 @@ public partial class PerspectiveCity
         foreach (var pool in _objectPools.Values) pool.Mesh.Dispose();
         _objectPools.Clear();
         _objectRoofPages.Clear();
+        DisposeBuildingMeshes();
         _streamingObjects = false;
     }
 }

@@ -9,6 +9,140 @@ namespace TermCity.Tests;
 public class ResidentialPlotTests
 {
     [Fact]
+    public void GrowthReservesSitesWithoutMovingResidentsIntoUnfinishedHomes()
+    {
+        var game = TestCity.Flat(rules: CityRules.Full);
+        game.Designate(new(10, 5, 30, 15), ZoneType.Residential);
+        game.AdvanceWeek();
+        Assert.NotEmpty(game.ResidentialConstruction);
+        Assert.Equal(0, game.Stats.Population);
+        Assert.Equal(0, game.Stats.VacantHomes);
+        Assert.Equal(0, game.Stats.Residential.Filled);
+        Assert.Equal(0, game.Stats.ResidentialIncome);
+        Assert.Equal(0, game.Services.Power.Demand);
+        Assert.Equal(0, game.Services.Water.Demand);
+        var sites = game.ResidentialConstruction.Keys.ToArray();
+        game.AdvanceDay();
+        Assert.All(sites, anchor => Assert.NotNull(game.ConstructionAt(anchor)));
+        Assert.All(game.ResidentialConstruction.Values, site =>
+        {
+            Assert.Equal(site.Area, game.Map.BuildingFootprintAt(site.Anchor.X, site.Anchor.Y));
+            Assert.Contains("Under construction", TermCity.Core.Rendering.CellInspector.Status(game, site.Anchor)!.Text);
+        });
+        TestCity.Advance(game, 5);
+        Assert.True(game.Stats.Population > 0);
+    }
+
+    [Fact]
+    public void ConstructionPauseSpeedAndCompletionUseSlowNormalizedSimulationTime()
+    {
+        var game = TestCity.Flat();
+        var area = TestCity.Stamp(game, "Cottage", new(10, 10));
+        game.BeginResidentialConstruction(area);
+        game.Paused = true;
+        game.Update(.5);
+        Assert.Equal(0, Assert.Single(game.ResidentialConstruction.Values).Seconds);
+        game.Paused = false;
+        game.Speed = GameSpeed.Slow;
+        game.Update(.5);
+        Assert.Equal(.5, Assert.Single(game.ResidentialConstruction.Values).Seconds, 8);
+        game.Speed = GameSpeed.Fast;
+        game.Update(.5);
+        double expected = .5 + .5 * game.Config.SlowSecondsPerWeek / game.Config.FastSecondsPerWeek;
+        Assert.Equal(expected, Assert.Single(game.ResidentialConstruction.Values).Seconds, 8);
+        while (game.ResidentialConstruction.Count > 0) game.Update(.5);
+        Assert.Equal(0, game.Stats.VacantHomes);
+        Assert.True(game.Stats.Population > 0);
+    }
+
+    [Fact]
+    public void ConstructionSnapshotsAndSavesRetainProgressWithoutSharingMutableState()
+    {
+        var game = TestCity.Flat();
+        var area = TestCity.Stamp(game, "Cottage", new(10, 10));
+        game.BeginResidentialConstruction(area);
+        game.Speed = GameSpeed.Slow;
+        for (int i = 0; i < 15; i++) game.Update(.5);
+        var original = Assert.Single(game.ResidentialConstruction.Values);
+        var snapshot = game.CreateSimulationSnapshot();
+        snapshot.Update(.5);
+        Assert.Equal(original, Assert.Single(game.ResidentialConstruction.Values));
+        Assert.NotEqual(original.Seconds, Assert.Single(snapshot.ResidentialConstruction.Values).Seconds);
+        var restored = SaveGameStore.Deserialize(SaveGameStore.Serialize(game));
+        Assert.Equal(original, Assert.Single(restored.ResidentialConstruction.Values));
+        restored.Update(.5);
+        Assert.Equal(original.Seconds + .5, Assert.Single(restored.ResidentialConstruction.Values).Seconds, 8);
+    }
+
+    [Fact]
+    public void ConstructionStagePublicationDoesNotInvalidateEconomyOrCopyTheMap()
+    {
+        var game = TestCity.Flat(config: new GameConfig
+        {
+            MapWidth = 160, MapHeight = 96, SlowSecondsPerWeek = 700,
+        });
+        var area = TestCity.Stamp(game, "Cottage", new(10, 10));
+        game.BeginResidentialConstruction(area);
+        game.Speed = GameSpeed.Slow;
+        var source = game.CreateSimulationSnapshot();
+        int map = source.MapVersion, analysis = source.AnalysisVersion;
+        var services = source.Services;
+        for (int i = 0; i < 7; i++) source.Update(.5);
+        Assert.True(source.ConstructionRevision > game.ConstructionRevision);
+        Assert.Equal(map, source.MapVersion);
+        Assert.Equal(analysis, source.AnalysisVersion);
+        bool notified = false;
+        game.Changed += () => notified = true;
+        game.PublishSimulationSnapshot(source, [], copyMap: false);
+        Assert.True(notified);
+        Assert.Equal(source.ConstructionAt(new(area.X, area.Y)), game.ConstructionAt(new(area.X, area.Y)));
+        Assert.Same(services, game.Services);
+    }
+
+    [Fact]
+    public void ConstructionDoesNotRaiseSolidGeometryThroughTheFounder()
+    {
+        var game = TestCity.Flat();
+        var area = TestCity.Stamp(game, "Cottage", new(10, 10));
+        game.BeginResidentialConstruction(area);
+        game.Speed = GameSpeed.Slow;
+        game.Hero = new HeroState { X = 11, Z = 11, Y = 0 };
+        // AdvanceDay avoids depending on a renderer collision packet in this lifecycle test.
+        for (int i = 0; i < 4; i++) game.AdvanceDay();
+        var held = Assert.Single(game.ResidentialConstruction.Values);
+        Assert.True(held.Blocked);
+        Assert.Equal(0, held.Step);
+        game.Hero.X = 50;
+        game.AdvanceDay();
+        Assert.False(Assert.Single(game.ResidentialConstruction.Values).Blocked);
+        Assert.True(Assert.Single(game.ResidentialConstruction.Values).Step > held.Step);
+    }
+
+    [Fact]
+    public void DemolitionCannotLeaveAConstructionSiteThatLaterReappears()
+    {
+        var game = TestCity.Flat();
+        var area = TestCity.Stamp(game, "Cottage", new(10, 10));
+        game.BeginResidentialConstruction(area);
+        Assert.True(game.Demolish(area).Success);
+        Assert.Empty(game.ResidentialConstruction);
+        game.Update(.5);
+        Assert.Empty(game.ResidentialConstruction);
+        TestCity.Advance(game, 3);
+        Assert.Null(game.Map.BuildingAt(area.X, area.Y));
+    }
+
+    [Fact]
+    public void InvalidSavedConstructionCannotOccupyACompletedHome()
+    {
+        var game = TestCity.Flat();
+        var area = TestCity.Stamp(game, "Cottage", new(10, 10), new Household(2, 1, 0));
+        var type = game.Map.BuildingAt(area.X, area.Y)!;
+        Assert.Throws<InvalidDataException>(() => game.RestoreResidentialConstruction(
+            [new(new(area.X, area.Y), area, type.Id, 0, 30)]));
+    }
+
+    [Fact]
     public void FullRulesResidentialClickReservesACompletePlotIncludingAtTheMapEdge()
     {
         var game = TestCity.Flat(rules: CityRules.Full);

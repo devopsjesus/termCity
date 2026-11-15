@@ -12,6 +12,7 @@ public partial class CityMinimap : Control
     public Func<(float Azimuth, float Elevation)?> CameraOrientation { get; set; } = () => null;
     public Func<Vector2[]?> CameraFootprint { get; set; } = () => null;
     public Func<Vector2[]?> PendingCameraFootprint { get; set; } = () => null;
+    public Func<float> HeroLookYaw { get; set; } = () => 0;
     public Action<Pos>? JumpRequested { get; set; }
     private readonly MinimapImage _image = new();
     private ImageTexture? _texture;
@@ -81,6 +82,11 @@ public partial class CityMinimap : Control
 
     public override void _Draw()
     {
+        if (HeroChartActive)
+        {
+            DrawHeroChart();
+            return;
+        }
         var game = Session.Game;
         int width = ImageWidth;
         int height = ImageHeight;
@@ -164,7 +170,7 @@ public partial class CityMinimap : Control
 
     private void HandlePointer(InputEvent input)
     {
-        if (!Session.MapNavigationAllowed)
+        if (HeroChartActive || !Session.MapNavigationAllowed)
         {
             _dragging = false;
             return;
@@ -193,7 +199,11 @@ public partial class CityMinimap : Control
         return picture.Position + new Vector2(fraction.X, fraction.Y) * picture.Size;
     }
 
-    public override void _ExitTree() => _texture?.Dispose();
+    public override void _ExitTree()
+    {
+        _texture?.Dispose();
+        _chartTexture?.Dispose();
+    }
 
     private void Jump(Vector2 position)
     {

@@ -29,7 +29,10 @@ internal sealed record SavedSiegeEnemy(
     [property: JsonRequired] double AttackCooldown,
     double BlockedSeconds = 0,
     SiegeEnemyKind Kind = SiegeEnemyKind.Goblin,
-    int AppearanceSeed = 0, bool OrcAttacking = false, double OrcAttackSeconds = 0);
+    int AppearanceSeed = 0, bool OrcAttacking = false, double OrcAttackSeconds = 0,
+    float Elevation = 0, int? LadderWallId = null, int LadderSlot = 0, float LadderProgress = 0,
+    bool LadderDescending = false, float FallVelocity = 0, bool PursuingHero = false,
+    float HeroTargetX = 0, float HeroTargetY = 0, bool LadderMounting = false);
 internal sealed class SavedSettlement
 {
     public int WallNetworkVersion { get; set; }
@@ -94,9 +97,10 @@ internal sealed class SavedSettlement
             w.Defense, w.ArrowCooldown, w.DefenseCooldown, w.RepairAnimationActive, w.Id,
             w.Start?.X, w.Start?.Y, w.End?.X, w.End?.Y, w.BuiltMaterial, w.SharedSection?.Id,
             w.SectionBounds, w.IsGateWing, w.BelongsToFoundingWall, w.DefenseFacing, w.JunctionTower)).ToList(),
-        Enemies = state.Enemies.Select(g => new SavedSiegeEnemy(g.Id, g.X, g.Y, g.Health, g.MaxHealth,
+        Enemies = state.Enemies.Where(g => g.Health > 0).Select(g => new SavedSiegeEnemy(g.Id, g.X, g.Y, g.Health, g.MaxHealth,
             g.Tier, new(g.Route), g.RouteIndex, g.AttackCooldown, g.BlockedSeconds, g.Kind, g.AppearanceSeed,
-            g.OrcAttacking, g.OrcAttackSeconds)).ToList(),
+            g.OrcAttacking, g.OrcAttackSeconds, g.Elevation, g.LadderWallId, g.LadderSlot, g.LadderProgress,
+            g.LadderDescending, g.FallVelocity, g.PursuingHero, g.HeroTarget.X, g.HeroTarget.Y, g.LadderMounting)).ToList(),
     };
 
     public SettlementState Restore(CityGame game)
@@ -240,6 +244,22 @@ internal sealed class SavedSettlement
             Require(Range(goblin.OrcAttackSeconds, 0, OrcCombatAnimation.Duration - 1e-10) &&
                 (!goblin.OrcAttacking || goblin.Kind == SiegeEnemyKind.Orc) &&
                 (goblin.OrcAttacking || goblin.OrcAttackSeconds == 0));
+            Require(Range(goblin.Elevation, 0, 100) && Range(goblin.LadderProgress, 0, 1) &&
+                Range(goblin.FallVelocity, -100, 0) && float.IsFinite(goblin.HeroTargetX) &&
+                float.IsFinite(goblin.HeroTargetY) && (!goblin.PursuingHero || game.Config.HeroPrototype) &&
+                (goblin.LadderWallId is null || game.Config.HeroPrototype && !goblin.OrcAttacking) &&
+                (!goblin.LadderMounting || goblin.LadderWallId.HasValue && goblin.LadderProgress is 0 or 1));
+            var elevatedEnemy = new SiegeEnemy
+            {
+                X = goblin.X, Y = goblin.Y, Kind = goblin.Kind, Tier = goblin.Tier,
+                AppearanceSeed = goblin.AppearanceSeed, Elevation = goblin.Elevation,
+                LadderWallId = goblin.LadderWallId, LadderSlot = goblin.LadderSlot,
+                LadderProgress = goblin.LadderProgress, LadderMounting = goblin.LadderMounting,
+            };
+            bool elevatedState = goblin.Elevation > .01f || goblin.LadderWallId.HasValue;
+            if (elevatedState)
+                Require(game.Config.HeroPrototype && (state.EnemyElevationSupported(game, elevatedEnemy) ||
+                    goblin.LadderWallId is null && goblin.FallVelocity < 0));
             for (int i = 0; i < goblin.Route.Count; i++)
             {
                 var p = goblin.Route[i];
@@ -248,9 +268,13 @@ internal sealed class SavedSettlement
             }
             var cell = new Pos((int)Math.Floor(goblin.X), (int)Math.Floor(goblin.Y));
             var next = goblin.Route[goblin.RouteIndex];
+            bool alignedWithRoute = Math.Abs(goblin.X - next.X - 0.5) + Math.Abs(goblin.Y - next.Y - 0.5) <= 1.000001 &&
+                (Math.Abs(goblin.X - next.X - 0.5) < 1e-6 || Math.Abs(goblin.Y - next.Y - 0.5) < 1e-6);
+            // Hero pursuit keeps the original siege route, but may leave its current cardinal segment.
+            bool detachedHeroChase = !alignedWithRoute && game.Config.HeroPrototype &&
+                (elevatedState || state.HeroChasePositionClear(game, elevatedEnemy));
             Require(game.Map.TerrainAt(cell.X, cell.Y).Buildable &&
-                Math.Abs(goblin.X - next.X - 0.5) + Math.Abs(goblin.Y - next.Y - 0.5) <= 1.000001 &&
-                (Math.Abs(goblin.X - next.X - 0.5) < 1e-6 || Math.Abs(goblin.Y - next.Y - 0.5) < 1e-6));
+                (alignedWithRoute || detachedHeroChase));
             double goblinMaxHealth = SiegeEnemies.Get(goblin.Kind).MaxHealth(goblin.Tier, WaveNumber);
             // Preserve damage percentage in old saves and exact health in current-balance snapshots.
             double health = goblin.MaxHealth == goblinMaxHealth ? goblin.Health :
@@ -259,7 +283,12 @@ internal sealed class SavedSettlement
                 MaxHealth = goblinMaxHealth, Tier = goblin.Tier, Route = new(goblin.Route), RouteIndex = goblin.RouteIndex,
                 AttackCooldown = goblin.AttackCooldown, BlockedSeconds = goblin.BlockedSeconds, Kind = goblin.Kind,
                 AppearanceSeed = goblin.AppearanceSeed, OrcAttacking = goblin.OrcAttacking,
-                OrcAttackSeconds = goblin.OrcAttackSeconds, PreviousOrcAttackSeconds = goblin.OrcAttackSeconds });
+                OrcAttackSeconds = goblin.OrcAttackSeconds, PreviousOrcAttackSeconds = goblin.OrcAttackSeconds,
+                Elevation = goblin.Elevation, PreviousElevation = goblin.Elevation,
+                LadderWallId = goblin.LadderWallId, LadderSlot = goblin.LadderSlot, LadderProgress = goblin.LadderProgress,
+                LadderDescending = goblin.LadderDescending, FallVelocity = goblin.FallVelocity,
+                LadderMounting = goblin.LadderMounting,
+                PursuingHero = goblin.PursuingHero, HeroTarget = new(goblin.HeroTargetX, goblin.HeroTargetY) });
         }
         Require(Range(RepairPhase, 0, 1) && RepairPhase < 1 &&
             (RepairTarget is { } repairTarget

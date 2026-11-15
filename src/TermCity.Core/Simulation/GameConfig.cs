@@ -20,6 +20,20 @@ public enum CityRules
 /// <summary>All tunable rules and starting values. Serialized into save files so a loaded game keeps its rules.</summary>
 public sealed record GameConfig
 {
+    public bool HeroPrototype { get; init; }
+    public bool HeroPracticeCourse { get; init; }
+    public bool StandardHousingPilot { get; init; }
+
+    /// <summary>Apply interactive defaults without changing missing-field semantics for saved configurations.</summary>
+    public GameConfig WithSettlementDefaults(bool hero = true, bool fullSizeHousing = true)
+    {
+        if (Scenario != CityScenario.Random || HeroPracticeCourse) return this;
+        if (fullSizeHousing && (MapWidth < Rendering.StandardHouseLayout.MinimumEnclosureSize + 4 ||
+            MapHeight < Rendering.StandardHouseLayout.MinimumEnclosureSize + 4))
+            throw new ArgumentException("Full-size housing needs at least 68 cells on each map side. Choose a larger --size or --legacy-housing.");
+        return this with { HeroPrototype = hero, StandardHousingPilot = fullSizeHousing };
+    }
+
     /// <summary>The default map is 320x320 logical cells.</summary>
     public int MapWidth { get; init; } = 320;
 
@@ -28,6 +42,9 @@ public sealed record GameConfig
     public int Seed { get; init; } = 1;
     [System.Text.Json.Serialization.JsonRequired]
     public CityScenario Scenario { get; init; }
+
+    /// <summary>Zero preserves miniature city saves; new geographic scenarios use current world-scale layout version one.</summary>
+    public int ScenarioLayoutVersion { get; init; }
 
     [System.Text.Json.Serialization.JsonRequired]
     public int? StartingYear { get; init; }

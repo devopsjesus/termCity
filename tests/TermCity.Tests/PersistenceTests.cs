@@ -83,13 +83,15 @@ public class PersistenceTests
         var game = TestCity.Flat(seed: 5);
         Assert.True(game.Designate(new CellRect(0, 21, 30, 5), ZoneType.Residential).Success);
         for (int day = 0; day < 3; day++) game.AdvanceDay();
-        Assert.True(game.Stats.Population > 0);
+        Assert.NotEmpty(game.ResidentialConstruction);
+        Assert.Equal(0, game.Stats.Population);
 
         var loaded = SaveGameStore.Deserialize(SaveGameStore.Serialize(game));
-        game.AdvanceWeek();
-        loaded.AdvanceWeek();
+        TestCity.Advance(game, 3);
+        TestCity.Advance(loaded, 3);
 
         Assert.Equal(game.Map.HouseholdLayer, loaded.Map.HouseholdLayer);
+        Assert.True(game.Stats.Population > 0);
         Assert.Equal(game.LastReport, loaded.LastReport);
     }
 

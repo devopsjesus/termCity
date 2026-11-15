@@ -37,7 +37,14 @@ public partial class Main
 
     public override void _Input(InputEvent input)
     {
+        if (_started && _options.QuaterniusHouseTrial && !_options.SmokeTest && !_quaterniusPreviewMouseMoved &&
+            input is InputEventMouseMotion trialMotion && trialMotion.Relative.LengthSquared() > 0)
+        {
+            _quaterniusPreviewMouseMoved = true;
+            GD.Print("TERMCITY_QUATERNIUS_PREVIEW_MOUSE_MOVED");
+        }
         if (!_started) return;
+        if (HandleHeroInput(input)) return;
         if (_defenderLasso)
         {
             if (input is InputEventKey { Pressed: true, Keycode: Key.Escape })
@@ -167,6 +174,7 @@ public partial class Main
 
     public override void _UnhandledInput(InputEvent input)
     {
+        if (_started && Session.HeroControlled) return;
         if (_started && input is InputEventKey pauseKey && HandlePauseKey(pauseKey)) return;
         if (!_started || _editingName || DebugSiegeControlHasFocus || input is not InputEventKey { Pressed: true } key)
         {

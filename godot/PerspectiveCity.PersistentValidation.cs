@@ -241,6 +241,21 @@ public partial class PerspectiveCity
 
     }
 
+    private void ValidateGroundDependencyStamps(GameSession session)
+    {
+        var owners = _groundNodes.Keys.ToArray();
+        if (owners.Length == 0)
+            throw new InvalidOperationException("Ground stamp regression requires installed terrain owners.");
+        foreach (var owner in owners)
+            if (GroundStamp(session, owner) != ComputeGroundStamp(session, owner))
+                throw new InvalidOperationException($"Cached ground dependency stamp is stale at {owner}.");
+        int computed = GroundDependencyStampsComputed;
+        foreach (var owner in owners)
+            _ = GroundStamp(session, owner);
+        if (GroundDependencyStampsComputed != computed)
+            throw new InvalidOperationException("Unchanged ground dependencies were rehashed during object preparation.");
+    }
+
     private static async Task VerifyPressureDrivenTerrain(Main host)
     {
         var game = CityGame.New(new GameConfig { MapWidth = 160, MapHeight = 64, Seed = 42, StartingYear = 1226 });
@@ -261,7 +276,10 @@ public partial class PerspectiveCity
                 await probe.AwaitFootpathMesh();
                 probe.TrimGpuResidency();
                 probe.ValidateObjectBuffers();
+                probe.ValidateGroundDependencyStamps(session);
+                probe.ValidateRoadPreviewLayoutCache(session);
             }
+
             await Visit(20);
             string saved = SaveGameStore.Serialize(game);
             var home = probe.CaptureNativeDestination();
@@ -279,8 +297,11 @@ public partial class PerspectiveCity
                 if (!probe.NativeNodeLimitReached)
                     throw new InvalidOperationException("Terrain node-pressure fixture did not reach its diagnostic node limit.");
                 probe.TrimGpuResidency();
-                if (home.Ground.Keys.Any(key => !probe._groundNodes.ContainsKey(key)))
-                    throw new InvalidOperationException("A node-count heuristic evicted native terrain without memory pressure.");
+                if (home.Ground.Any(pair => !probe._roadChunks.ContainsKey(pair.Key) ||
+                    !ReferenceEquals(pair.Value.Geometry, probe.NativeGroundGeometry(pair.Key)) ||
+                    !probe._groundMaterials.TryGetValue(pair.Key, out var material) ||
+                    !ReferenceEquals(pair.Value.Material, material)))
+                    throw new InvalidOperationException("Node pressure evicted native terrain resources without memory pressure.");
             }
             finally
             {
@@ -376,6 +397,9 @@ public partial class PerspectiveCity
                 await probe.AwaitFootpathMesh();
                 probe.TrimGpuResidency();
                 probe.ValidateObjectBuffers();
+                if (probe._objectPublicationPending ||
+                    probe.BuildingsDrawn != probe.VisibleObjectData.Sum(chunk => chunk.Buildings))
+                    throw new InvalidOperationException("Completed object publication left stale presentation statistics.");
             }
             await Visit(20);
             await Visit(140);
@@ -393,6 +417,7 @@ public partial class PerspectiveCity
                     throw new InvalidOperationException("Object node-pressure fixture did not reach its diagnostic node limit.");
                 probe.TrimGpuResidency();
                 probe.ValidateNativeDestinationReuse(home);
+                probe.ValidateObjectPoolNodeReuse();
             }
             finally
             {
@@ -404,7 +429,8 @@ public partial class PerspectiveCity
                 probe.ValidateNativeDestinationReuse(home);
                 var wanted = probe._wantedObjectChunks.Select(key => new Pos(key.X / probe._objectMaterialPageSpan,
                     key.Y / probe._objectMaterialPageSpan)).ToHashSet();
-                if (probe._objectPools.Any(pair => pair.Value.Node.Visible != wanted.Contains(pair.Key.Page)))
+                if (probe._objectPools.Any(pair => (pair.Value.Node is { Visible: true }) !=
+                    (wanted.Contains(pair.Key.Page) && pair.Value.HasInstances)))
                     throw new InvalidOperationException("Retained object pages draw outside their requested spatial pages.");
             }
             if (probe.ObjectUploadBytes != bytes || probe.ObjectRoofUploadBytes != roofBytes ||

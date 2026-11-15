@@ -145,7 +145,7 @@ public sealed partial class CityGame
 
     private int GrowSettlement(ZoneType zone, int count)
     {
-        int filled = 0;
+        int filled = 0, moved = 0;
         while (filled < count)
         {
             int? index = DevelopSettlementBuilding(zone);
@@ -160,6 +160,11 @@ public sealed partial class CityGame
                     .Select(i => (int?)i).FirstOrDefault();
             }
             if (index is not { } cell) break;
+            if (zone == ZoneType.Residential && ConstructionAt(Map.PosOf(cell)) is not null)
+            {
+                filled++;
+                continue;
+            }
             if (zone == ZoneType.Residential)
             {
                 var p = Map.PosOf(cell);
@@ -168,19 +173,21 @@ public sealed partial class CityGame
                 if (family.Total > room) family = family.Scaled((double)room / family.Total);
                 Map.SetHousehold(p.X, p.Y, Map.HouseholdLayer[cell].Plus(family));
                 Tally.MovedIn += family.Total;
+                moved++;
             }
             filled++;
             Invalidate(servicesChanged: true);
         }
-        return filled;
+        return zone == ZoneType.Residential ? moved : filled;
     }
 
     internal int? DevelopSettlementBuilding(ZoneType zone)
     {
         foreach (var candidate in SettlementCandidates(zone))
         {
-            if (!SettlementAccessSurvives(candidate.Area)) continue;
+            if (HeroOccupies(candidate.Area) || !SettlementAccessSurvives(candidate.Area)) continue;
             Map.SetBuildingFootprint(candidate.Type, candidate.Area);
+            if (zone == ZoneType.Residential) BeginResidentialConstruction(candidate.Area);
             Invalidate(servicesChanged: true);
             return Map.Index(candidate.Area.X, candidate.Area.Y);
         }
@@ -239,6 +246,7 @@ public sealed partial class CityGame
     private IEnumerable<BuildingType> SettlementGrowthTypes(ZoneType zone) =>
         Map.Content.Buildings.Where(t => t.Zone == zone &&
             (t.SettlementOnly || t == Map.Content.Buildings.ForZone(zone)) &&
+            (!Config.StandardHousingPilot || zone != ZoneType.Residential || t.Name is not ("Cottage" or "Timber Home")) &&
             (SettlementCrowded || t.Name is not ("Wall House" or "Shanty Tower")));
 
     private static bool SettlementTypeAllowsValue(BuildingType type, double worth) =>
@@ -367,7 +375,7 @@ public sealed partial class CityGame
             var next = Map.Content.Buildings.Find(name);
             if (next is null || next.Capacity < household.Total) continue;
             var area = new CellRect(p.X, p.Y, Math.Max(oldArea.Width, next.Width), Math.Max(oldArea.Height, next.Height));
-            if (!SettlementSiteAvailable(settlement.GrowthBounds(this), area, owner: i) ||
+            if (HeroOccupies(area) || !SettlementSiteAvailable(settlement.GrowthBounds(this), area, owner: i) ||
                 !SettlementAccessSurvives(area, i)) continue;
             Map.SetBuildingFootprint(next, area);
             Map.SetHousehold(p.X, p.Y, household);

@@ -120,6 +120,7 @@ public partial class Main
             },
         };
         AddChild(_battleHornPlayer);
+        CreateHeroFeedbackAudio();
     }
 
     private void PlayBattleHorn()
@@ -133,11 +134,13 @@ public partial class Main
     {
         _clickPlayer.Stop();
         _battleHornPlayer.Stop();
+        _heroCuePlayer?.Stop();
     }
 
     private void DisposeSoundEffects()
     {
         StopSoundEffects();
+        DisposeHeroFeedbackAudio();
         _clickPlayer.Stream = null;
         foreach (var click in _clicks) click.Dispose();
         _clicks = [];
@@ -277,6 +280,7 @@ public partial class Main
             else
             {
                 _battleHornPlayer.VolumeDb = VolumeDb(volume, -9);
+                if (_heroCuePlayer is not null) _heroCuePlayer.VolumeDb = VolumeDb(volume, -15);
                 if (volume == 0) StopSoundEffects();
             }
             SavePreferences();
@@ -327,9 +331,49 @@ public partial class Main
         _musicStopped = true;
         _music.Stop();
         _music.Stream = null;
-        _musicPlayback.Dispose();
         _musicTrack?.Dispose();
         _musicTrack = null;
         _musicCancellation.Dispose();
+    }
+
+    private async Task QuitAfterAudio(int exitCode = 0)
+    {
+        SetProcess(false);
+        var playbacks = new List<(string Owner, AudioStreamPlayback Playback)>
+        {
+            ("CityMusic", _musicPlayback),
+        };
+        foreach (var player in new[] { _clickPlayer, _battleHornPlayer, _heroCuePlayer })
+        {
+            if (player is null || !player.HasStreamPlayback()) continue;
+            var playback = player.GetStreamPlayback();
+            playbacks.Add((player.Name.ToString(), playback));
+            if (OS.IsStdOutVerbose())
+                GD.Print($"TERMCITY_AUDIO_STOP owner={player.Name} stream={player.Stream.GetInstanceId()} " +
+                    $"playback={playback.GetInstanceId()}");
+        }
+        if (OS.IsStdOutVerbose())
+            GD.Print($"TERMCITY_AUDIO_STOP owner=CityMusic playback={_musicPlayback.GetInstanceId()} " +
+                $"refs={_musicPlayback.GetReferenceCount()}");
+        StopMusic();
+        StopSoundEffects();
+        var timeout = System.Diagnostics.Stopwatch.StartNew();
+        // Stop queues a mix-thread fade; AudioServer releases its reference on a later main-thread update.
+        while (playbacks.Any(item => item.Playback.GetReferenceCount() > 1) &&
+            timeout.Elapsed.TotalSeconds < 2)
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        var pending = playbacks.Where(item => item.Playback.GetReferenceCount() > 1).ToArray();
+        if (pending.Length > 0)
+        {
+            GD.PushError("Audio shutdown did not release server playbacks: " +
+                string.Join(", ", pending.Select(item =>
+                    $"{item.Owner}:{item.Playback.GetInstanceId()} refs={item.Playback.GetReferenceCount()}")));
+            exitCode = 1;
+        }
+        else if (OS.IsStdOutVerbose())
+            GD.Print($"TERMCITY_AUDIO_DRAIN_OK playbacks={playbacks.Count} elapsed={timeout.Elapsed.TotalMilliseconds:0.0}ms");
+        foreach (var item in playbacks)
+            if (!ReferenceEquals(item.Playback, _musicPlayback)) item.Playback.Dispose();
+        GetTree().Quit(exitCode);
     }
 }

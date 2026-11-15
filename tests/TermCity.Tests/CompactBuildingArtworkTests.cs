@@ -257,7 +257,8 @@ public class CompactBuildingArtworkTests
                     Assert.All(parts, part =>
                     {
                         Assert.True(part.Size.X > 0 && part.Size.Y > 0 && part.Size.Z > 0);
-                        Assert.False(HouseAppearance.IsTexturedColor(part.Color));
+                        if (part.Color == appearance.PlasterColor || part.Color == appearance.RoofBlockColor)
+                            Assert.True(HouseAppearance.IsTexturedColor(part.Color));
                         Assert.True(part.Center.Y - part.Size.Y / 2 >= -0.00001f);
                     });
                     var walls = parts.Where(part => !part.Roof).ToArray();

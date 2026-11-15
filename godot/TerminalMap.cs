@@ -62,13 +62,19 @@ public partial class TerminalMap : Control
     internal bool OverviewLodEnabled { get; init; }
     internal bool PersistentResidencyEnabled { get; init; }
     internal DiagnosticRenderQuality RenderQuality { get; init; }
+    internal bool BakedBuildingMeshes { get; init; }
+    internal TimberDetailMode TimberDetails { get; init; } = TimberDetailMode.Mesh;
+    internal bool QuaterniusHouseTrial { get; init; }
+    internal QuaterniusHouseMode QuaterniusHouseMode { get; init; }
 
     public void SetPerspective(bool enabled)
     {
         if (enabled && Perspective is null)
         {
             Perspective = new PerspectiveCity { DepthTreatment = DepthStudyTreatment, TerrainTreatment = TerrainStudyTreatment,
-                OverviewLodEnabled = OverviewLodEnabled, RenderQuality = RenderQuality };
+                OverviewLodEnabled = OverviewLodEnabled, RenderQuality = RenderQuality,
+                BakedBuildingMeshes = BakedBuildingMeshes, TimberDetails = TimberDetails,
+                QuaterniusHouseTrial = QuaterniusHouseTrial, QuaterniusHouseMode = QuaterniusHouseMode };
             AddChild(Perspective);
             if (PersistentResidencyEnabled)
             {
@@ -268,6 +274,8 @@ public partial class TerminalMap : Control
         Invalidate(true);
     }
 
+    internal double PerspectiveSyncMilliseconds { get; private set; }
+
     public override void _Draw()
     {
         RefreshCells();
@@ -275,12 +283,24 @@ public partial class TerminalMap : Control
         DrawRect(new Rect2(Vector2.Zero, Size), Colors.Black);
         if (PerspectiveEnabled && Perspective is { } perspective)
         {
+            var preparation = perspective.PreparationProfile;
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
             perspective.Sync(Session, Size);
+            PerspectiveSyncMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            if (Session.Game.ProfileUpdates && Session.HeroControlled && PerspectiveSyncMilliseconds > 250)
+            {
+                GD.Print($"TERMCITY_HERO_SLOW_SYNC elapsed={PerspectiveSyncMilliseconds:0.00}ms " +
+                    $"reason={perspective.GeometryInvalidationReason} " +
+                    $"ground={perspective.GroundBuildMilliseconds:0.00}ms objects={perspective.ObjectBuildMilliseconds:0.00}ms " +
+                    $"path-capture={perspective.CameraPathCaptureMilliseconds:0.00}ms");
+                perspective.PrintPreparationProfile("HeroSlowSync", Session.ZoomLevel, preparation);
+            }
             perspective.PrepareCompleteFrame();
             TextureFilter = TextureFilterEnum.Nearest;
             if (_perspectiveComposite.DiffuseTexture != perspective.PresentedTexture)
                 _perspectiveComposite.DiffuseTexture = perspective.PresentedTexture;
             DrawTextureRect(_perspectiveComposite, new Rect2(Vector2.Zero, Size), false);
+            if (Session.HeroControlled) return;
             if (MinimapJumpPending) return;
             DrawPerspectiveAreas(perspective);
             DrawSiegeOverlay();

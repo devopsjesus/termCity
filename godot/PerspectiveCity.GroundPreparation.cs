@@ -20,6 +20,11 @@ public partial class PerspectiveCity
     private GroundBatchContext? _groundBatchContext;
     private CellRect? _stagingGroundView;
     private GroundEpoch? _preparedGroundEpoch;
+    private (GroundEpoch Ground, int Navigation, RoadMeshLayout? Layout)? _groundDependencyStampEpoch;
+    private readonly Dictionary<(int X, int Y), ulong> _groundDependencyStamps = [];
+    internal int GroundDependencyStampsComputed { get; private set; }
+    internal int GroundDependencyStampsReused { get; private set; }
+    private long GroundDependencyStampBytes => 128L + _groundDependencyStamps.EnsureCapacity(0) * 32L;
     private readonly Dictionary<(int X, int Y), RoadSurfaceMeshes.PreparedChunk> _preparedGround = [];
     private bool _cameraGroundFailed;
     internal double GroundWorkerMilliseconds { get; private set; }
@@ -77,6 +82,25 @@ public partial class PerspectiveCity
     }
 
     private ulong GroundStamp(GameSession session, (int X, int Y) key)
+    {
+        var epoch = (GroundVersion(session), session.Game.Map.NavigationVersion, _roadLayout);
+        if (_groundDependencyStampEpoch != epoch)
+        {
+            _groundDependencyStamps.Clear();
+            _groundDependencyStampEpoch = epoch;
+        }
+        if (_groundDependencyStamps.TryGetValue(key, out ulong retained))
+        {
+            GroundDependencyStampsReused++;
+            return retained;
+        }
+        ulong stamp = ComputeGroundStamp(session, key);
+        _groundDependencyStamps.Add(key, stamp);
+        GroundDependencyStampsComputed++;
+        return stamp;
+    }
+
+    private ulong ComputeGroundStamp(GameSession session, (int X, int Y) key)
     {
         var map = session.Game.Map;
         ulong hash = 14695981039346656037;

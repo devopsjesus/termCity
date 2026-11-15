@@ -210,6 +210,10 @@ internal static class GodotSmoke
         new[] { appearance.RoofBlockColor, appearance.RoofBlockShadeColor, appearance.RoofCapColor }
             .Distinct().SelectMany(color => view.BuildingVolumes(anchor, color)).ToArray();
 
+    private static IReadOnlyList<HouseModelPart> HouseParts(PerspectiveCity view, HouseAppearance appearance,
+        HouseBlock block, bool entrance) => DepthStudyArtwork.UsesRelief(view.DepthTreatment)
+        ? DepthStudyArtwork.HouseParts(appearance, block, entrance) : appearance.Parts(block);
+
     private static IReadOnlyList<Aabb> HouseWallMasses(PerspectiveCity view, Pos anchor,
         HouseAppearance appearance, float floor, float modelScale)
     {
@@ -808,21 +812,30 @@ internal static class GodotSmoke
                     var appearance = HouseAppearance.At(anchor.X, anchor.Y, type.Level);
                     var blocks = appearance.BlocksOnPlot(subject.Width, subject.Height, type.Level);
                     bool relief = DepthStudyArtwork.UsesRelief(view.DepthTreatment);
-                    float roofScale = relief ? DepthStudyArtwork.RoofReliefScale : 1;
+                    var parts = blocks.SelectMany((block, index) =>
+                        HouseParts(view, appearance, block, index == 0).Select(part => part with
+                        {
+                            Center = part.Center + new System.Numerics.Vector3(block.X, 0, block.Z),
+                        })).ToArray();
+                    var roofParts = parts.Where(part => part.Roof).ToArray();
+                    var roofColors = new[] { appearance.RoofBlockColor, appearance.RoofBlockShadeColor, appearance.RoofCapColor };
                     var roofs = HouseRoofVolumes(view, anchor, appearance);
-                    Require(roofs.Count == blocks.Sum(block => appearance.Parts(block).Count(part => part.Roof)) &&
-                        roofs.All(roof => Math.Abs(roof.Size.Y - HouseBlock.RoofStepHeight * scale) < 0.001f &&
-                            roof.Size.X <= HouseAppearance.VoxelSpan * roofScale * scale + 0.001f &&
-                            roof.Size.Z <= HouseAppearance.VoxelSpan * roofScale * scale + 0.001f),
-                        "Residential roofs must use individual small blocks, not long textured strips.");
-                    var wallParts = blocks.SelectMany((block, index) => relief
-                            ? DepthStudyArtwork.HouseParts(appearance, block, index == 0) : appearance.Parts(block))
-                        .Where(part => !part.Roof).ToArray();
+                    var center = BuildingEntranceLayout.Center(map, map.BuildingFootprintAt(anchor.X, anchor.Y), type);
+                    Require(roofs.Count == roofParts.Count(part => roofColors.Contains(part.Color)) &&
+                        roofParts.All(part =>
+                        {
+                            var size = new Vector3(part.Size.X, part.Size.Y, part.Size.Z) * scale;
+                            var position = new Vector3(center.X, center.Y, center.Z) +
+                                new Vector3(part.Center.X, part.Center.Y, part.Center.Z) * scale - size / 2;
+                            return view.BuildingVolumes(anchor, part.Color).Any(bounds =>
+                                bounds.Position.DistanceTo(position) < 0.001f && bounds.Size.DistanceTo(size) < 0.001f);
+                        }),
+                        "Residential roofs must render every authored roof part at its exact scaled position and size.");
                     foreach (int color in new[] { HouseAppearance.FrameColor, appearance.PlasterColor })
                         Require(view.BuildingVolumes(anchor, color).Count ==
-                            wallParts.Count(part => part.Color == color) + (color == appearance.PlasterColor && !relief ? blocks.Count : 0),
+                            parts.Count(part => part.Color == color) + (color == appearance.PlasterColor && !relief ? blocks.Count : 0),
                             "Half-timber walls must render the shared joined frame and clean plaster panels without duplicate trim.");
-                    Require(view.PickingVolumeCount(anchor) == boxes.Count - roofs.Count + blocks.Sum(block => block.RoofSteps),
+                    Require(view.PickingVolumeCount(anchor) == boxes.Count - roofParts.Length + blocks.Sum(block => block.RoofSteps),
                         "Picking must retain actual recessed wall surfaces and use exact unions only for solid roof courses.");
                     var top = roofs.OrderByDescending(roof => roof.End.Y).First();
                     session.CenterOn(session.Cursor);
@@ -2946,16 +2959,15 @@ internal static class GodotSmoke
             var footprint = map.BuildingFootprintAt(anchor.X, anchor.Y);
             var blocks = appearance.BlocksOnPlot(footprint.Width / cottage.ModelScale,
                 footprint.Height / cottage.ModelScale, cottage.Level);
+            var parts = blocks.SelectMany((block, index) => HouseParts(view, appearance, block, index == 0)).ToArray();
             Require(view.BuildingVolumes(anchor, appearance.PlasterColor).Count > 0,
                 "Rendered homes must use their stable varied wall palette.");
             Require(view.BuildingVolumes(anchor, HouseAppearance.FrameColor).Count ==
-                    blocks.SelectMany((block, index) => DepthStudyArtwork.UsesRelief(view.DepthTreatment)
-                        ? DepthStudyArtwork.HouseParts(appearance, block, index == 0) : appearance.Parts(block))
-                        .Count(part => part.Color == HouseAppearance.FrameColor) &&
+                    parts.Count(part => part.Color == HouseAppearance.FrameColor) &&
                 view.BuildingVolumes(anchor, HouseAppearance.StoneColor).Count >= 1 &&
                 view.BuildingVolumes(anchor, 0x35494b).Count >= 2 &&
                 view.BuildingVolumes(anchor, appearance.RoofCapColor).Count ==
-                    blocks.Sum(block => appearance.Parts(block).Count(part => part.Roof && part.Color == appearance.RoofCapColor)) &&
+                    parts.Count(part => part.Roof && part.Color == appearance.RoofCapColor) &&
                 HouseBaseVolumes(view, anchor, BuildingEntranceLayout.Center(map, footprint, cottage).Y,
                     BuildingEntranceLayout.ModelScale(cottage, footprint, 0)).Count >= 1 &&
                 view.YardVolumes(anchor, HouseAppearance.GardenSoilColor).Count == 2 &&
@@ -2965,10 +2977,10 @@ internal static class GodotSmoke
                 view.YardVolumes(anchor, HouseAppearance.FlowerCreamColor).Count > 0,
                 $"Half-timber homes must have joined square framing, clean panels and full-cell yards with flowers and vegetable beds: " +
                 $"anchor={anchor}, frames={view.BuildingVolumes(anchor, HouseAppearance.FrameColor).Count}/" +
-                $"{blocks.SelectMany((block, index) => DepthStudyArtwork.UsesRelief(view.DepthTreatment) ? DepthStudyArtwork.HouseParts(appearance, block, index == 0) : appearance.Parts(block)).Count(part => part.Color == HouseAppearance.FrameColor)}, " +
+                $"{parts.Count(part => part.Color == HouseAppearance.FrameColor)}, " +
                 $"stone={view.BuildingVolumes(anchor, HouseAppearance.StoneColor).Count}, glazing={view.BuildingVolumes(anchor, 0x35494b).Count}, " +
-                $"caps={view.BuildingVolumes(anchor, appearance.RoofCapColor).Count}/{blocks.Sum(block => appearance.Parts(block).Count(part => part.Roof && part.Color == appearance.RoofCapColor))}, " +
-                $"earth={view.BuildingVolumes(anchor, HouseAppearance.YardEarthColor).Count}, beds={view.YardVolumes(anchor, HouseAppearance.GardenSoilColor).Count}, " +
+                $"caps={view.BuildingVolumes(anchor, appearance.RoofCapColor).Count}/{parts.Count(part => part.Roof && part.Color == appearance.RoofCapColor)}, " +
+                $"bases={HouseBaseVolumes(view, anchor, BuildingEntranceLayout.Center(map, footprint, cottage).Y, cottage.ModelScale).Count}, beds={view.YardVolumes(anchor, HouseAppearance.GardenSoilColor).Count}, " +
                 $"crops={view.YardVolumes(anchor, HouseAppearance.GardenLeafColor).Count + view.YardVolumes(anchor, HouseAppearance.GardenCropColor).Count}, " +
                 $"flowers={view.YardVolumes(anchor, HouseAppearance.FlowerRoseColor).Count}/{view.YardVolumes(anchor, HouseAppearance.FlowerCreamColor).Count}.");
             var lawn = view.YardVolumes(anchor, HouseAppearance.YardGrassColor)
@@ -2981,7 +2993,10 @@ internal static class GodotSmoke
                     lawnBounds.End.Z <= footprint.Y || lawnBounds.Position.Z >= footprint.Bottom + 1),
                 "The lawn must occupy exactly one whole adjacent cell outside the saved house footprint.");
             wallColors.Add(appearance.WallColor);
-            var door = view.BuildingVolumes(anchor, 0x514637).Single();
+            var entrance = BuildingEntranceLayout.ForBuilding(map, footprint, cottage).Single();
+            var door = view.BuildingVolumes(anchor, ResidenceArtwork.DoorColor).Single(bounds =>
+                Math.Abs(bounds.Size.X - entrance.Width) < 0.001f &&
+                Math.Abs(bounds.Position.Y - entrance.Threshold.Y) < 0.001f);
             Require(host.Map.TryPickBuilding(view.ScreenPoint(door.Position + door.Size / 2), out var pickedHouse) && pickedHouse == anchor,
                 $"Varied house fronts must remain pickable: expected {anchor}, picked {pickedHouse}.");
         }
@@ -4013,7 +4028,8 @@ internal static class GodotSmoke
                 using var banks = chunk.Banks;
             }
         Require(cutMeshes.NarrowCutFacesClosed > 0,
-            "The diagonal hill fixture must close narrow cut joins that fixed-width side probes miss.");
+            $"The diagonal hill fixture must close narrow cut joins that fixed-width side probes miss " +
+            $"(seed={session.Game.Config.Seed}, closures={cutMeshes.NarrowCutFacesClosed}).");
         for (int frame = 0; frame < 3; frame++)
             await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
         if (capturePath is not null && DisplayServer.GetName() != "headless")
@@ -7729,13 +7745,15 @@ internal static class GodotSmoke
         Require(!Descendants(panel).Any(node => node.Name == "ZonesTable"),
             "The Zones table was not removed.");
         Require(!Descendants(panel).Any(node => node.Name == "MINIMAPHeaderCell") &&
-            panel.Minimap.GetIndex() == 2 &&
             Descendants(panel).OfType<Label>().Any(label => label.Name == "ZoomIndicator"),
             "The minimap must appear without a header and retain its zoom controls.");
         var zoomFrame = Descendants(panel).OfType<PanelContainer>().Single(control => control.Name == "MinimapZoomFrame");
         var cameraControls = Descendants(panel).OfType<HBoxContainer>().Single(control => control.Name == "MinimapCameraControls");
         Require(cameraControls.GetIndex() < zoomFrame.GetIndex(),
             "TILT and ROTATE must be above the minimap zoom controls.");
+        Require(zoomFrame.GetIndex() < panel.Minimap.GetIndex() && cameraControls.Visible && zoomFrame.Visible &&
+            !Descendants(panel).OfType<Label>().Any(label => label.Name.ToString() is "HeroChartTitle" or "HeroChartKey"),
+            "RTS must show the ordinary minimap below its navigation controls, without the hero chart heading.");
         var tiltButton = Descendants(cameraControls).OfType<Button>().Single(button => button.Text == "TILT");
         var rotateButton = Descendants(cameraControls).OfType<Button>().Single(button => button.Text == "ROTATE");
         Require(!Descendants(host.Map).OfType<Button>().Any(button => button.Text is "OVERHEAD" or "3D VIEW"),

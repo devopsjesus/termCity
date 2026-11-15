@@ -98,6 +98,9 @@ commands.
   cell snapping or terrain-height changes. Use planar drag anchors and retain
   fractional camera movement; keep terrain-aware picking separate.
 
+For imported house work, also follow the focused
+[building asset learnings](instructions/building-assets.instructions.md).
+
 ## Enemy artwork and animation
 
 - Before changing any enemy or defender artwork, rig, weapon animation, combat
@@ -111,6 +114,11 @@ commands.
 
 ## Simulation decisions to preserve
 
+- Fresh normal settlements enable the founder and approved full-size Stone Home
+  housing by default; only the Stone Home tier is integrated so far. Apply new
+  interactive defaults at fresh-game/New City boundaries, not serialized config
+  field initializers. Loads, restarts, geographic scenarios and diagnostic
+  fixtures retain their established rules.
 - Roads are optional travel-speed boosts, not settlement/connectivity gates.
   Sims walk over land; repeated journeys gradually form persistent paths toward
   reachable roads and between nearby buildings, including roadless settlements.
@@ -131,6 +139,10 @@ commands.
 
 ## Verification and completion
 
+- Coordinate shared source edits, builds and native windows with fresh explicit
+  handoffs; a delayed old grant must not override the active owner's slot.
+  Yield at coherent, compilable checkpoints for bounded UI review turns and
+  release the slot while waiting for image feedback.
 - **Night mode**: when the user says "night mode" or asks for quiet overnight
   work, disable all spoken/audio notifications and automatic interactive game
   launches/relaunches until the user explicitly turns night mode off. Continue

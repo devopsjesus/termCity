@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace TermCity.Core.Simulation;
 
-public enum SiegeDeathCause { Arrow, Blade, Crushing, Oil, Fall }
+public enum SiegeDeathCause { Arrow, Blade, Crushing, Oil, Fall, Fire }
 public sealed record SiegeDeath(Vector2 Position, float Elevation, bool Friendly, DefenderKind Defender,
     SiegeEnemyKind Enemy, float Scale, SiegeDeathCause Cause, Vector2 Direction)
 {
@@ -24,7 +24,7 @@ public sealed partial class SettlementState
         if (enemy.Health <= 0) return;
         enemy.Health = Math.Max(0, enemy.Health - damage);
         if (enemy.Health <= 0)
-            RememberDeath(new(new((float)enemy.X, (float)enemy.Y), 0, false, default, enemy.Kind,
+            RememberDeath(new(new((float)enemy.X, (float)enemy.Y), enemy.Elevation, false, default, enemy.Kind,
                 (float)enemy.BodyScale, cause, Away(new((float)enemy.X, (float)enemy.Y), source))
                 { Tier = enemy.Tier, AppearanceSeed = enemy.AppearanceSeed });
     }

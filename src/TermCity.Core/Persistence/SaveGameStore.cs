@@ -79,6 +79,8 @@ public static class SaveGameStore
             GuideDismissed = game.GuideDismissed,
             SimulationStarted = game.SimulationStarted,
             Settlement = SavedSettlement.Capture(game.Settlement),
+            Hero = game.Hero,
+            ResidentialConstruction = game.ResidentialConstruction.Values.ToList(),
             ZoneRemovals = new(map.ZoneRemovals),
             BuildingFootprints = map.BuildingFootprints.Values.ToList(),
             BuildingRotations = new(map.BuildingRotations),
@@ -145,7 +147,7 @@ public static class SaveGameStore
 
         var config = data.Config ?? throw new InvalidDataException("Save file has no configuration.");
         ValidateState(data, config);
-        content = GameContent.ForScenario(config.Scenario, content);
+        content = GameContent.ForScenario(config.Scenario, content, config.ScenarioLayoutVersion, config.StandardHousingPilot);
         var map = new GameMap(config.MapWidth, config.MapHeight, content);
         if (data.ElevationProfile is { } elevation)
         {
@@ -306,6 +308,9 @@ public static class SaveGameStore
             SimulationStarted = data.SimulationStarted,
         };
 
+        if (data.ResidentialConstruction is null)
+            throw new InvalidDataException("Residential construction records cannot be null.");
+        game.RestoreResidentialConstruction(data.ResidentialConstruction);
         game.GrowthState = data.Growth;
         game.Tally.State = data.Tally;
         game.Taxes.Residential = data.Taxes.Residential;
@@ -327,6 +332,36 @@ public static class SaveGameStore
         }
         if (map.Footbridges.Count > 0 && game.Settlement is null)
             throw new InvalidDataException("Settlement footbridges require a settlement.");
+        if (data.Hero is { } hero)
+        {
+            if (!config.HeroPrototype || game.Settlement is null)
+                throw new InvalidDataException("A saved founder requires a hero-enabled settlement.");
+            hero.Validate(map.Width, map.Height);
+            if (hero.IsClimbing)
+            {
+                var link = game.Settlement.HeroLadders(game).FirstOrDefault(l =>
+                    l.WallId == hero.LadderWallId && l.Slot == hero.LadderSlot);
+                if (link.WallId == 0)
+                {
+                    hero.IsClimbing = false; hero.LadderWallId = null; hero.Grounded = false;
+                    hero.LadderSlot = 0; hero.LadderProgress = 0; hero.LadderExitBlocked = false;
+                    hero.LadderLandingProgress = 0; hero.LadderLandingDirection = 0;
+                    hero.DescentWallId = null; hero.DescentSlot = 0;
+                    hero.LadderGrabCooldown = .6;
+                }
+                else if (System.Numerics.Vector3.Distance(hero.Position, System.Numerics.Vector3.Lerp(
+                    link.At(hero.LadderProgress), link.TopLanding, hero.LadderLandingProgress)) > .2f)
+                    throw new InvalidDataException("Saved founder is not aligned with its ladder.");
+            }
+            if (hero.CommandSpeedBeforePossession is { } commandSpeed)
+            {
+                game.Speed = commandSpeed;
+                hero.CommandSpeedBeforePossession = null;
+            }
+            game.Hero = hero;
+        }
+        else if (config.HeroPrototype && game.Settlement is not null)
+            throw new InvalidDataException("The hero-enabled settlement is missing its founder.");
         game.Touch();
         if (data.View is { } savedView && (!GameSession.IsValidZoom(savedView.ZoomLevel) ||
             (!savedView.CameraEdgePadding && (savedView.CameraX < 0 || savedView.CameraY < 0)) ||
@@ -343,7 +378,8 @@ public static class SaveGameStore
             config.ResidentialPerCommercial <= 0 || config.ResidentialPerIndustrial <= 0 ||
             config.AdministrationFullAt <= 2_000 ||
             !Positive(config.SlowSecondsPerWeek) || !Positive(config.MediumSecondsPerWeek) ||
-            !Positive(config.FastSecondsPerWeek) || !Enum.IsDefined(config.Scenario) || !Enum.IsDefined(config.Rules))
+            !Positive(config.FastSecondsPerWeek) || !Enum.IsDefined(config.Scenario) || !Enum.IsDefined(config.Rules) ||
+            config.ScenarioLayoutVersion is < 0 or > 1)
             throw new InvalidDataException("Invalid save configuration.");
         if (!CityGame.IsValidCityName(data.CityName))
             throw new InvalidDataException("Invalid city name: expected 1-16 characters.");
@@ -557,6 +593,9 @@ public static class SaveGameStore
         public required bool GuideDismissed { get; set; }
         public bool SimulationStarted { get; set; } = true;
         public SavedSettlement? Settlement { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public HeroState? Hero { get; set; }
+        public List<ResidentialConstruction> ResidentialConstruction { get; set; } = [];
 
         public required Dictionary<int, ZoneRemoval> ZoneRemovals { get; set; }
         public required List<CellRect> BuildingFootprints { get; set; }

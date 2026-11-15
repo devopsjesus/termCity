@@ -72,6 +72,7 @@ public sealed partial class SettlementState
         _defenderPathCells.Clear();
         _defenderPathEdges.Clear();
         _defenderInteriorCells.Clear();
+        _defenderStaticReachability.Clear();
         _defenderWalkHeights.Clear();
         _archerRangePosts.Clear();
         _archerReachability.Clear();
@@ -121,7 +122,7 @@ public sealed partial class SettlementState
         var preferred = new Vector2(tower.Tangent.Y, -tower.Tangent.X) * WallDamageLayout.ExteriorSide(tower);
         var candidates = new List<(Vector2 Position, Vector2 Inward)>();
         foreach (var direction in new[] { preferred, -preferred, tower.Tangent, -tower.Tangent })
-            foreach (float shift in new[] { 0f, .8f, -.8f })
+            foreach (float shift in new[] { 0f, .8f, -.8f, 1.2f, -1.2f })
             {
                 var across = new Vector2(-direction.Y, direction.X);
                 var position = tower.Center + direction * (WallDamageLayout.Depth(tower) / 2 +
@@ -133,12 +134,25 @@ public sealed partial class SettlementState
                     !GroundBlocked(landing))
                     candidates.Add((position, direction));
             }
-        var best = candidates.OrderBy(candidate =>
+        var clear = candidates.Where(candidate => LadderCorridorClear(tower,
+            candidate.Position + candidate.Inward * WallDamageLayout.LadderClimberOffset,
+            WorldScale.HumanRadius + .04f)).ToArray();
+        var best = (clear.Length > 0 ? clear.AsEnumerable() : candidates).OrderBy(candidate => Math.Abs(Vector2.Dot(candidate.Position - tower.Center,
+            new Vector2(-candidate.Inward.Y, candidate.Inward.X)))).ThenBy(candidate =>
             Vector2.DistanceSquared(candidate.Position, root)).Select(candidate =>
                 ((Vector2 Position, Vector2 Inward)?)candidate).FirstOrDefault();
         _groundLadders[tower.Id] = best;
         return best;
     }
+
+    internal bool LadderCorridorClear(WallComponent tower, Vector2 landing, float radius) =>
+        !WallList.Any(other => other.Id != tower.Id && other.Health > 0 &&
+            Enumerable.Range(0, 8).Any(i =>
+            {
+                float angle = i * MathF.Tau / 8;
+                var edge = landing + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * radius;
+                return WallDamageLayout.ContainsWalkway(other, edge.X, edge.Y);
+            }));
 
     public float WallExteriorSide(WallComponent wall, IReadOnlyList<IReadOnlyList<Vector2>>? proposedEnclosures = null)
     {

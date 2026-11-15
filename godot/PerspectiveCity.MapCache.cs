@@ -36,16 +36,16 @@ public partial class PerspectiveCity
         _ownedYards.Values.Sum(yards => 64L + yards.Capacity * 48L) +
         _houseYards.Count * 160L + (_roadLayout?.Segments.Count ?? 0) * 512L +
         (_roadSurfaces?.EstimatedManagedBytes ?? 0);
-    internal long CpuCacheBytes => ObjectManagedBytes + GroundManagedBytes + BuildingManagedBytes +
+    internal long CpuCacheBytes => ObjectManagedBytes + GroundManagedBytes + BuildingManagedBytes + BuildingMeshManagedBytes +
         SharedDependencyBytes + ObjectResidentBufferBytes + IndependentTerrainPixelBytes + GroundPageManagedBytes +
-        NativeGroundMetadataBytes + ObjectPoolMetadataBytes + PathManagedBytes;
+        NativeGroundMetadataBytes + ObjectPoolMetadataBytes + PathManagedBytes + GroundDependencyStampBytes + RoadPreviewManagedBytes;
     internal long CpuCacheOverageBytes => Math.Max(0, CpuCacheBytes - CpuCacheBudgetBytes);
     private static bool CacheMemoryPressure => GC.GetGCMemoryInfo() is { HighMemoryLoadThresholdBytes: > 0 } memory &&
         memory.MemoryLoadBytes > memory.HighMemoryLoadThresholdBytes * .85;
     private long CpuRetentionTargetBytes => CacheMemoryPressure ? CpuCacheBudgetBytes * 3 / 4 : CpuCacheBudgetBytes;
     private long GpuRetentionTargetBytes => CacheMemoryPressure ? GpuCacheBudgetBytes * 3 / 4 : GpuCacheBudgetBytes;
     internal bool WarmingSuspended => CpuCacheBytes + PreparationReserve >= CpuRetentionTargetBytes || CacheMemoryPressure;
-    internal long EstimatedGpuBytes => ObjectResidentBufferBytes + PathNativeBytes +
+    internal long EstimatedGpuBytes => ObjectResidentBufferBytes + BuildingMeshBytes + _quaterniusTextureBytes + PathNativeBytes +
         (_terrainAtlas is null ? 0 : WorldTerrainTexture.AtlasWidth * WorldTerrainTexture.AtlasHeight * 4) +
         _visibleObjectChunks.Values.Sum(chunk => chunk.RoofBuffers.Values.Sum(buffer => (long)buffer.Points.Length * 32) +
             chunk.Geometry.Zones.Values.Sum(vertices => (long)vertices.Count * 32)) +
@@ -155,6 +155,8 @@ public partial class PerspectiveCity
         long bytes = CpuCacheBytes;
         long target = CpuRetentionTargetBytes;
         if (bytes <= target) return;
+        _cachedRoadPreviewLayout = null;
+        bytes = CpuCacheBytes;
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         foreach (var pair in _alternateLodChunks.OrderBy(pair => pair.Value.Used).ToArray())
         {

@@ -444,8 +444,19 @@ public sealed partial class SettlementState
     {
         AdvanceDeaths(StepSeconds);
         bool breached = false;
+        long phase = game.ProfileUpdates ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         AdvanceCommittedAttacks(game, StepSeconds);
+        if (game.ProfileUpdates)
+        {
+            game.LastCommittedAttackMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
+            phase = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
         AdvanceDefenders(game, StepSeconds);
+        if (game.ProfileUpdates)
+        {
+            game.LastGarrisonUpdateMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
+            phase = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
         foreach (var shot in ProjectileList.Where(s => s.Id == 0)) shot.Progress += StepSeconds / shot.FlightSeconds;
         ProjectileList.RemoveAll(shot => shot.Progress >= 1);
         foreach (var wall in WallList)
@@ -458,11 +469,18 @@ public sealed partial class SettlementState
             if (wall.Defense != WallDefenseKind.None && wall.DefenseCooldown <= 0 && Fire(game, wall, wall.Defense))
                 wall.DefenseCooldown = WallDefenses.Get(wall.Defense).ReloadSeconds;
         }
+        if (game.ProfileUpdates)
+        {
+            game.LastMountedAttackMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
+            phase = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
         EnemyList.RemoveAll(g => g.Health <= 0);
         PrepareCrowdMovement();
         foreach (var goblin in _movementOrder)
         {
             if (goblin.Health <= 0) continue;
+            if (AdvanceHeroEnemy(game, goblin)) continue;
+            goblin.PursuingHero = false;
             double attackDamage = goblin.Definition.AttackDamage(goblin.Tier);
             if (IsDefenderEngaged(goblin))
             {
@@ -535,9 +553,16 @@ public sealed partial class SettlementState
                     goblin.RouteIndex < goblin.Route.Count - 1) goblin.RouteIndex++;
             }
         }
+        if (game.ProfileUpdates)
+        {
+            game.LastEnemyMovementMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
+            phase = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
         NextWaveSeconds = Math.Max(0, NextWaveSeconds - StepSeconds);
         if (NextWaveSeconds <= 1e-8 && EnemyList.Count == 0 && !ProjectileList.Any(s => s.Id > 0 && !s.Applied)) SpawnWave(game);
         if (!breached) AdvanceRepairs(game, StepSeconds);
+        if (game.ProfileUpdates)
+            game.LastSiegeRepairMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
         Revision++;
     }
 

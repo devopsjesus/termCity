@@ -121,7 +121,7 @@ public partial class PerspectiveCity
         if (RoadRenderingEnabled) throw new InvalidOperationException("Road-off validation requires the road-off experiment.");
         if (_roadLayout is null || _roadLayout.Segments.Count != 0 ||
             _preparedGround.Values.Any(chunk => chunk.Roads is not null || chunk.RoadBorderTriangles != 0) ||
-            _roadChunks.Values.Any(chunk => chunk.Roads is not null || chunk.RoadBorderTriangles != 0) ||
+            _roadChunks.Values.Any(chunk => chunk.HasRoads || chunk.RoadBorderTriangles != 0) ||
             BridgeSegmentsDrawn != 0)
             throw new InvalidOperationException("Road-off mode prepared or published road surfaces or road bridges.");
     }

@@ -538,6 +538,7 @@ public sealed partial class GameSession : IAsyncDisposable
 
     public void ClearSelection()
     {
+        HeroSelected = false;
         ClearEnemySelection();
         ClearPreview();
         Anchor = null;
@@ -658,6 +659,11 @@ public sealed partial class GameSession : IAsyncDisposable
 
     public void SetSpeed(GameSpeed speed)
     {
+        if (HeroControlled)
+        {
+            SetMessage("Return to command view before changing time speed.", MessageKind.Warning);
+            return;
+        }
         Game.Speed = speed;
         Game.Paused = false;
         SetMessage($"Speed: {speed}.");

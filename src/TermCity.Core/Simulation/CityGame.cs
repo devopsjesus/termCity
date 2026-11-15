@@ -121,12 +121,24 @@ public sealed partial class CityGame
 
     public static CityGame New(GameConfig config, GameContent? content = null, DateTime? startingDate = null)
     {
+        if (config.StandardHousingPilot && config.Scenario != CityScenario.Random)
+            throw new ArgumentException("The Standard housing pilot requires a new random settlement.", nameof(config));
         config = config with { StartingYear = config.StartingYear ?? DateTime.Now.Year - 800 };
         if (config.Scenario == CityScenario.Top)
             return TopSettlementScenario.Create(config, content, startingDate);
         if (config.Scenario != CityScenario.Random)
-            config = config with { MapWidth = MapSize.ScenarioWidth, MapHeight = MapSize.ScenarioHeight };
-        content ??= GameContent.ForScenario(config.Scenario);
+        {
+            if (config.ScenarioLayoutVersion is < 0 or > 1)
+                throw new ArgumentOutOfRangeException(nameof(config), "Unsupported city scenario layout.");
+            config = config with
+            {
+                MapWidth = MapSize.ScenarioWidth, MapHeight = MapSize.ScenarioHeight,
+                ScenarioLayoutVersion = 1,
+                RoadServiceReach = config.ScenarioLayoutVersion == 0
+                    ? checked(config.RoadServiceReach * WorldScale.ArchitectureScale) : config.RoadServiceReach,
+            };
+        }
+        content = GameContent.ForScenario(config.Scenario, content, config.ScenarioLayoutVersion, config.StandardHousingPilot);
         var map = config.Scenario != CityScenario.Random ? CityScenarioMap.Generate(config, content)
             : MapGenerator.Generate(config.MapWidth, config.MapHeight, config.Seed, content);
         if (config.Scenario == CityScenario.Random) map.SetElevationProfile(TerrainElevationProfile.Triple);
@@ -198,6 +210,13 @@ public sealed partial class CityGame
     public bool Paused { get; set; }
     public bool ProfileUpdates { get; set; }
     public double LastSiegeUpdateMilliseconds { get; private set; }
+    public double LastHeroControllerMilliseconds { get; internal set; }
+    public double LastGarrisonUpdateMilliseconds { get; internal set; }
+    public double LastDefenderTargetingMilliseconds { get; internal set; }
+    public double LastMountedAttackMilliseconds { get; internal set; }
+    public double LastCommittedAttackMilliseconds { get; internal set; }
+    public double LastEnemyMovementMilliseconds { get; internal set; }
+    public double LastSiegeRepairMilliseconds { get; internal set; }
     public double LastDayUpdateMilliseconds { get; private set; }
     public double LastPatrolAssignmentMilliseconds { get; internal set; }
     public double LastPathWearMilliseconds { get; private set; }
@@ -351,7 +370,7 @@ public sealed partial class CityGame
             {
                 long started = System.Diagnostics.Stopwatch.GetTimestamp();
                 _services = CityServices.Compute(Map, Network, Config, k => Budget.Effective(k, insolvent),
-                    Profile.WaterSupply, Profile.PowerDemand, ElapsedDays, _services);
+                    Profile.WaterSupply, Profile.PowerDemand, ElapsedDays, _services, _residentialConstruction);
                 ServiceComputeMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 _servicesKey = _serviceVersion;
                 _servicesInsolvent = insolvent;
@@ -596,11 +615,18 @@ public sealed partial class CityGame
 
         double seconds = Math.Min(elapsedSeconds, MaxSecondsPerUpdate);
         SimulationStarted = true;
+        AdvanceResidentialConstruction(seconds * Config.SlowSecondsPerWeek / Config.SecondsPerWeek(Speed));
         long started = ProfileUpdates ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         if (ProfileUpdates)
+        {
             LastPatrolAssignmentMilliseconds = LastDayUpdateMilliseconds = LastPathWearMilliseconds =
                 LastPopulationWeekMilliseconds = LastWeekFinishMilliseconds = 0;
-        AdvanceSiege(seconds * Config.MediumSecondsPerWeek / Config.SecondsPerWeek(Speed));
+            LastHeroControllerMilliseconds = LastGarrisonUpdateMilliseconds = LastDefenderTargetingMilliseconds =
+                LastMountedAttackMilliseconds = LastCommittedAttackMilliseconds = LastEnemyMovementMilliseconds =
+                LastSiegeRepairMilliseconds = 0;
+        }
+        if (Hero is not null) AdvanceHeroWorld(seconds);
+        else AdvanceSiege(seconds * Config.MediumSecondsPerWeek / Config.SecondsPerWeek(Speed));
         if (ProfileUpdates)
             LastSiegeUpdateMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         _dayProgress += seconds;
@@ -639,6 +665,7 @@ public sealed partial class CityGame
     /// </summary>
     public void AdvanceDay()
     {
+        AdvanceResidentialConstruction(Config.SlowSecondsPerWeek / Config.DaysPerWeek);
         AdvanceSiege(Config.MediumSecondsPerWeek / Config.DaysPerWeek);
         AdvanceDayCore();
     }
@@ -654,7 +681,7 @@ public sealed partial class CityGame
         }
 
         int day = Day;
-        int homes = Config.FullRules ? MoveIn(Share(_planHomes, day)) : Grow(ZoneType.Residential, Share(_planHomes, day), int.MaxValue);
+        int homes = MoveIn(Share(_planHomes, day));
         if (homes > 0) Invalidate();
 
         int allowedC = SupportedCells(ZoneType.Commercial);
@@ -784,6 +811,7 @@ public sealed partial class CityGame
         {
             byte id = Map.BuildingLayer[i];
             if (id != 0 && Map.IsBuildingAnchor(i) &&
+                (Config.FullRules || Map.HouseholdLayer[i].IsEmpty) &&
                 (Settlement is null || Map.BuildingFootprintAt(i % Map.Width, i / Map.Width).Cells()
                     .All(p => Settlement.AcceptsArrivals(this, p))) &&
                 Map.Content.Buildings[id].Capacity - Map.HouseholdLayer[i].Total >= 3 && CityAnalysis.Operating(this, i))
@@ -810,7 +838,7 @@ public sealed partial class CityGame
 
                 var home = Map.HouseholdLayer[cell];
                 int room = Map.Content.Buildings[Map.BuildingLayer[cell]].Capacity - home.Total;
-                var family = Household.Migrant(Rng);
+                var family = Config.FullRules ? Household.Migrant(Rng) : Household.Random(Rng);
                 if (family.Total > room)
                 {
                     family = family.Scaled((double)room / family.Total);
@@ -904,9 +932,7 @@ public sealed partial class CityGame
                 Map.SetBuildingFootprint(building, footprint);
                 if (zone == ZoneType.Residential)
                 {
-                    var family = Config.FullRules ? Household.Migrant(Rng) : Household.Random(Rng);
-                    Map.SetHousehold(p.X, p.Y, family);
-                    Tally.MovedIn += family.Total;
+                    BeginResidentialConstruction(footprint);
                 }
 
                 filled++;
@@ -914,7 +940,7 @@ public sealed partial class CityGame
         }
 
         if (filled > 0) _serviceVersion++;
-        return filled;
+        return zone == ZoneType.Residential ? 0 : filled;
 
         bool TryPlot(Pos p, out CellRect footprint)
         {
@@ -1075,6 +1101,7 @@ public sealed partial class CityGame
     {
         var footprint = type.FootprintAt(x, y, rotation);
         return CityProgression.IsUnlocked(this, type) &&
+            !HeroOccupies(footprint) &&
             (SettlementState.RosterCapacity(type) == 0 || Settlement?.GarrisonPlacementError(this, type, footprint) is null && Settlement is not null) &&
             footprint.Cells().All(p => CanBuildOn(p.X, p.Y)) &&
             (!type.RequiresWaterNearby || footprint.Cells().Any(p => Map.NearWater(p.X, p.Y, 1)));
@@ -1093,6 +1120,7 @@ public sealed partial class CityGame
         }
 
         var footprint = type.FootprintAt(x, y, rotation);
+        if (HeroOccupies(footprint)) return "Move the founder clear of this building plot first.";
         if (footprint.Cells().Any(p => !Map.InBounds(p)))
         {
             return $"Move the {type.Name} fully inside the map.";
@@ -1464,6 +1492,7 @@ public sealed partial class CityGame
         }
 
         foreach (var p in targets) Map.ClearCell(p.X, p.Y);
+        AdvanceResidentialConstruction(0);
         Notify(roadsChanged: roadsRemoved, servicesChanged: true);
         return ActionResult.Ok($"Demolished {changed} cell(s).", 0, changed);
     }
@@ -1510,7 +1539,7 @@ public sealed partial class CityGame
                 }
 
                 byte id = Map.BuildingLayer[i];
-                if (id != 0)
+                if (id != 0 && ConstructionAt(Map.PosOf(i)) is null)
                 {
                     filled[z]++;
                     if (services.IsPowered(Map, i) && services.IsWatered(Map, i))
@@ -1540,6 +1569,7 @@ public sealed partial class CityGame
         foreach (var (i, removal) in Map.ZoneRemovals)
         {
             if (!Map.IsBuildingAnchor(i)) continue;
+            if (ConstructionAt(Map.PosOf(i)) is not null) continue;
             awaitingRemoval[(int)removal.Zone]++;
             value[(int)removal.Zone] += Map.Content.Buildings[Map.BuildingLayer[i]].ValueMultiplier;
             if (removal.Zone == ZoneType.Residential)

@@ -8,6 +8,8 @@ Godot is the game's only frontend; no interactive console is required.
 The default 3D view keeps its block-built pixel style with directional shadows,
 recessed house openings, deeper eaves, log-built wooden defenses and projecting
 stone-wall details.
+Timber Homes now select three original detail variants with window flower
+planters and coursed, open-topped chimneys, using reusable meshes and shared materials.
 New random maps use three-times taller block terraces (up to about 18 feet).
 Their elevation profile is saved with the map; older saves and populated scenarios
 retain their original heights. The shared lighting, foliage, rock, bridge and
@@ -53,6 +55,13 @@ Game options follow Godot's `--` separator:
 | `--seed <n>` | Reproducible signed 32-bit seed; random by default |
 | `--size <size>` | `small`, `medium`, `large`, `TOP`, `SF`, `LA`, `SD`, `CHI`, `STL`, or `WIDTHxHEIGHT`; default `small` |
 | `--load [file]` | Load a city; without a path, use the quick-save |
+| `--hero-prototype` | Compatibility alias; a persistent founder is standard when founding a fresh normal settlement |
+| `--no-hero` | Start a fresh normal settlement without founder/hero controls |
+| `--hero-playground` | Separate founder practice settlement with sword/shield, bow, fire bolt, an orc and roof-access steps; uses its own save directory |
+| `--quaternius-house-trial` | Debug-only household-scale comparison using the Standard pack's authored roofs and PBR materials; separate trial save |
+| `--quaternius-house-populated` | Add 100 residents to the isolated house trial; normal cities remain unchanged |
+| `--standard-housing-pilot` | Compatibility alias; approved full-size Stone Homes are standard in fresh normal settlements |
+| `--legacy-housing` | Use former generated homes and smaller plots for a fresh normal settlement |
 | `--fps <n>` | Render frame cap, 5-60; default 60 |
 | `--reduced-motion` | Disable all terminal effects (sprites, shakes, ambient life) |
 | `--dump-map` | Print the generated/loaded map as text and exit; works headlessly |
@@ -70,6 +79,98 @@ godot --headless --path godot -- --size CHI --seed 42 --dump-map
 A command-line load failure exits with an error. In-game load failures keep the current city and
 leave a visible error in the dialog. When loading, the saved map/configuration overrides seed and size.
 
+### Founder: command view and first-person combat (prototype)
+
+```bash
+godot --path godot -- --hero-playground --seed 42
+# Or start an ordinary new settlement; the founder is enabled by default:
+godot --path godot -- --seed 42 --size medium
+```
+
+Press **F4** to possess the founder or return to command view. **F2** selects and
+centers the founder; right-click open ground to give a ground move order. The
+unpossessed founder defends locally without pursuing enemies.
+
+The founder wears green cloth and leather with restrained steel fittings.
+Detailed gloves, bracers, a wood-backed shield, sword, bow/arrows and a layered
+ember/fire-bolt trail share the original block-built world style. This is the
+starter appearance; earning armor and additional equipment remains future work.
+
+In first person: **WASD** move, **Shift** sprint, **Space** jump, **Ctrl** roll,
+**1/2/3** select sword-and-shield/bow/fire bolt; **mouse wheel** cycles them.
+**Left mouse** swings the sword; **right mouse** holds the shield only with that loadout.
+With the bow, **hold left mouse to draw, release to fire**. Arrows are unlimited
+for this prototype; draws shorter than 0.15 seconds do not fire, and a full draw
+takes one second. With fire bolt, **left click** casts a single-target projectile:
+25 mana, a 0.65-second cooldown, 100 maximum mana and 12 mana regenerated per second.
+It has no blast or lingering ground fire. Friendly defenders stop both kinds of
+projectile without taking damage. Both have an 18-world-unit maximum flight range.
+Switching cancels an uncommitted bow draw; committed sword swings finish first.
+The unpossessed founder still uses local sword self-defense, not automatic ranged fire.
+**P** pauses.
+The hero HUD uses labeled bars with current/maximum values: health and stamina
+at bottom-left, equipment and bow draw/spell cooldown at bottom-center, and mana
+at bottom-right only with fire bolt equipped. Cooldown bars show time remaining;
+an empty cooldown does not mean READY if mana is insufficient. Critical status
+and short nonflashing combat cues appear near the top of the map. Narrow map
+panels stack the groups; RTS uses a compact founder summary instead.
+While possessed, the sidebar minimap becomes a heading-up **Scout's Field Chart**:
+muted terrain, roads and building footprints surround the centered founder.
+The map fills the sidebar's inner width, without a title, range text or legend;
+cardinal bearings remain inside the compass.
+It shows all living enemies within 120 feet horizontally, including behind cover,
+with a 60-foot ring. Red diamonds mark goblins, amber squares orcs and purple
+triangles trolls; `^`/`v` mark standing levels more than six feet above/below.
+There are no allies, objectives or off-range arrows. The chart is read-only,
+stays available indoors/on roofs/ladders, and freezes positions with the paused
+simulation. Leaving possession restores normal RTS minimap navigation and controls.
+**Escape** also returns to command view. Sprint, rolls, jumps and sword attacks
+cost stamina; blocking consumes stamina on frontal impacts. Rolls do not grant
+invulnerability. The camera has no roll spin or head bob. Roofs and fortifications
+are traversable where the actual geometry and jump permit.
+Outside climbing, first-person sword/shield visuals follow horizontal mouse look
+immediately for stability. During a fast turn they can briefly lead the
+simulation's blocking direction/damage sweep; combat timing and damage are unchanged.
+
+Move deliberately toward an existing access ladder to grab it automatically.
+While attached, **W/S** climb up/down and **Space** jumps off. The shield is
+stowed; sprinting and rolling are unavailable. **Left click** performs a
+one-handed sword swing, briefly pausing the climb before held movement resumes.
+At the top, keep holding **W toward the ladder opening** to mount and continue
+descending without reversing input. Releasing W ends this temporary behavior;
+the next W/S input uses normal up/down controls. The approach aligns smoothly,
+keeps camera look free and waits at the edge if the ladder lane is occupied.
+The bow needs both hands and cannot draw or fire on ladders. Fire bolt is allowed
+one-handed and briefly pauses climbing while casting; the shield remains stowed.
+Pause, save/load and returning to command view preserve the attachment.
+Command orders can use a valid ladder descent from an elevated position.
+There is no swimming or building-interior system.
+
+Orcs and goblins can pursue over compatible ladders and supported walkways.
+Oversized enemies need physically suitable routes, not scaled-down bodies.
+Jumping does not make enemies forget the founder or restart their committed
+attacks: actual weapon reach and obstruction determine whether a blow hits.
+
+Entering first person briefly pauses for nearby scene preparation, with an
+explicit HUD status and released mouse. Once ready, the world runs at **Slow/1x**;
+returning restores the previous command speed and leaves the RTS camera intact.
+Construction and speed changes require command view. Losing focus or pausing
+releases the mouse and clears held movement/shield inputs.
+
+High falls hurt; entering deep water incapacitates the founder. Defeat returns
+to command view and starts a short recovery cooldown, without a gold penalty.
+Recovery waits for a dry, clear rally location away from living enemies.
+Founder state survives save/load; loading returns to command view without held
+inputs. Selected loadout, mana, cooldowns and in-flight projectiles are saved;
+loading cancels a held bow draw rather than firing it. Normal hero-free saves
+remain hero-free. Load a hero-enabled save using
+ordinary `--load`, without repeating `--hero-prototype`.
+
+The playground is a deliberately staged test world, including the permanent
+250-soul unlock needed for its orc; it is not an ordinary-rule population
+playthrough. Its quick-save/autosaves cannot overwrite the normal city's slots.
+Other weapons, magic, progression and multiplayer are not included.
+
 Persistent residency keeps native resources allocated across camera moves when
 they fit, drawing only visible spatial pages. Larger views may still exceed the
 working-set targets and use pressure-driven regional retirement. See the
@@ -86,6 +187,29 @@ resolution. Terminal styling is intentional for the surrounding UI only.
 ## How to play
 
 ### Found and defend a settlement
+
+Fresh normal settlements now use the approved full-size Stone Home and founder
+controls without opt-in flags:
+
+```bash
+godot --path godot -- --seed 42
+```
+
+Stone Homes take 10x10 plots without shrinking their
+doors or rooms. They replace Cottage/Timber Home candidates in organic
+settlement growth; other housing grades, trades and civic artwork are unchanged.
+Found an enclosure of at least 64x64, then let families arrive normally and
+extend its walls when more land is needed. Construction uses shared pack-native
+stages, paths reach the real doors, and foundations support terrace-spanning
+walls and stone corners. Existing Stone Home capacity and economic formulas
+are unchanged. Only the Stone Home tier is integrated so far. Use
+`--legacy-housing` and/or `--no-hero` to opt out when starting a normal settlement.
+Full-size housing needs at least 68 cells on each map side to leave room outside
+the founding enclosure; smaller custom maps require `--legacy-housing`.
+The former opt-in flags remain compatibility aliases. **New city** applies
+these defaults; **Restart** and loaded games retain their existing rules.
+Geographic scenarios, isolated artwork trials and diagnostic fixtures are not
+silently converted or enabled.
 
 New random maps start paused. Open **Garrison** with **G** or the shield icon.
 Choose **Motte and Bailey enclosure**, click a first corner, then move the mouse to
@@ -271,8 +395,8 @@ follow that scale. Timber walls provide a **20-foot barrier**, stone walls **26 
 and reinforced walls **30 feet**, with taller towers. Realistic buildings occupy
 larger plots; reserve clear, dry space inside the enclosure and a two-cell structural
 corridor beyond its edges. Medium or larger maps provide more room for development.
-This layout targets new settlements; pre-scale saves and populated legacy scenarios
-are not migrated or retrofitted.
+This layout targets new settlements and newly generated regional scenarios;
+pre-scale saves are not migrated or retrofitted.
 
 Garrison uses the same construction catalog as other services: select a component to see
 its rendered model and statistics, then choose **Add** to place it. Repairs and wall
@@ -469,6 +593,22 @@ plague, raiders and fires are real dangers. Jobs matter and the treasury (in gol
 tribute due each Michaelmas. Open **City menu > Budget, taxes and loans** to set service funding, tithes and loans, and
 **City health report** for every indicator. Details and tuning are in [docs/POPULATION.md](docs/POPULATION.md); the setting,
 the service mapping and ideas for the future are in [docs/MEDIEVAL.md](docs/MEDIEVAL.md).
+
+### Residential building and construction
+
+Homes use an original modular medieval kit with recessed doors/windows, timber
+and stone relief, shutters and layered roof edges. Existing homes receive the
+new artwork without changing their saved plots or occupants.
+
+New residences reserve a full plot and visibly progress through foundations,
+frames, walls, rafters and roof covering, with nearby civilians doing the work.
+A standard home takes about 30 seconds at Slow; larger homes take longer.
+Pause and speed affect construction, and offscreen sites continue normally.
+Residents move in only after completion. Decorative crews require no new worker
+assignments, materials or gold costs. Inspect a site for its stage/progress; if
+the founder blocks the next solid stage, move out of the plot to let it continue.
+Construction progress is saved. Existing homes do not rebuild when loaded, and
+upgrades retain their current occupant-preserving behavior.
 
 ### Zones and growth
 
@@ -951,8 +1091,14 @@ obsolete or incomplete saves show a load error rather than being migrated.
 
 Scenarios start paused without the automatic first-city guide; F6 still offers it explicitly.
 Geography and districts stay fixed across seeds; seeds vary households and future growth.
-`TOP` uses current full-scale buildings and roads, unlike the legacy regional-city
-layouts. Its authored settlement starts with exactly 100,000 residents, ordinary
+Fresh `SF`, `LA`, `SD`, `CHI` and `STL` maps use current full-scale buildings and
+roads, wider blocks and plot-based utility/civic provision. Their coastlines,
+rivers, districts and 640x384 dimensions remain recognizable, but populations
+are intentionally lower than the old miniature layouts. Existing regional saves
+retain their original footprints and road widths; restarting generates the new
+layout rather than converting the loaded city in place.
+
+`TOP` is unchanged. Its authored settlement starts with exactly 100,000 residents, ordinary
 service provision producing a Content mood, intact reinforced walls, mounted
 defenses and 64 defenders. It is a reproducible performance baseline, not a claim
 that a fresh player can reach that state without costs or construction time.

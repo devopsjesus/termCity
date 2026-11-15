@@ -18,6 +18,51 @@ public sealed partial class SettlementState
     internal SettlementState ForkForSimulation(CityGame game) => new(game, this);
     internal SettlementState ForkForPresentation(CityGame game) => new(game, this, presentation: true);
 
+    internal bool CopyPreparedGarrisonNavigation(CityGame game, SettlementState source)
+    {
+        if (Bounds != source.Bounds || GateSide != source.GateSide || WallList.Count != source.WallList.Count)
+            return false;
+        bool heroLadders = CopyPreparedHeroLadders(game, source);
+        RefreshDefenderPathCells(game);
+        if (_topologyRevision != source._topologyRevision ||
+            _defenderPathNavigation != source._defenderPathNavigation ||
+            _defenderPathTowerState != source._defenderPathTowerState) return heroLadders;
+        if (_defenderPathCells.Count >= source._defenderPathCells.Count &&
+            _defenderPathEdges.Count >= source._defenderPathEdges.Count &&
+            _defenderStaticReachability.SequenceEqual(source._defenderStaticReachability)) return true;
+        var walls = WallList.ToDictionary(wall => wall.Id);
+        _defenderPathCells.Clear();
+        foreach (var (cell, value) in source._defenderPathCells)
+            _defenderPathCells.Add(cell, (value.Ground, value.Support is { } support ? walls[support.Id] : null));
+        Replace(_defenderPathEdges, source._defenderPathEdges);
+        Replace(_defenderInteriorCells, source._defenderInteriorCells);
+        Replace(_defenderWalkHeights, source._defenderWalkHeights);
+        _defenderStaticReachability.Clear();
+        _defenderStaticReachability.AddRange(source._defenderStaticReachability);
+        DefenderStaticReachabilityBuilds = source.DefenderStaticReachabilityBuilds;
+        Replace(_wallExteriorSides, source._wallExteriorSides);
+        Replace(_groundLadders, source._groundLadders);
+        Replace(_walkLinks, source._walkLinks);
+        Replace(_reserved, source._reserved);
+        Replace(_wallDistances, source._wallDistances);
+        _walkwayLadders.Clear();
+        foreach (var (id, ladders) in source._walkwayLadders)
+            _walkwayLadders.Add(id, ladders.Select(ladder =>
+                ladder with { Walkway = walls[ladder.Walkway.Id] }).ToArray());
+        _wallSpatial = source._wallSpatial?.ToDictionary(pair => pair.Key,
+            pair => pair.Value.Select(wall => walls[wall.Id]).ToList());
+        _garrisonGround = source._garrisonGround is null ? null : new(source._garrisonGround);
+        _garrisonNavigationVersion = source._garrisonNavigationVersion;
+        return true;
+
+        static void Replace<TKey, TValue>(Dictionary<TKey, TValue> target, Dictionary<TKey, TValue> values)
+            where TKey : notnull
+        {
+            target.Clear();
+            foreach (var pair in values) target.Add(pair.Key, pair.Value);
+        }
+    }
+
     internal void CopyCombatState(CityGame game, SettlementState source)
     {
         if (Bounds != source.Bounds || GateSide != source.GateSide)
@@ -101,6 +146,14 @@ public sealed partial class SettlementState
         _patrolStagingSide = source._patrolStagingSide;
         _patrolNavigationVersion = source._patrolNavigationVersion;
         ArcherReachabilityBuilds = source.ArcherReachabilityBuilds;
+        DefenderStaticReachabilityBuilds = source.DefenderStaticReachabilityBuilds;
+        EnemyTraversalSearchesStarted = source.EnemyTraversalSearchesStarted;
+        EnemyTraversalPlanningPasses = source.EnemyTraversalPlanningPasses;
+        EnemyTraversalPlanningMilliseconds = source.EnemyTraversalPlanningMilliseconds;
+        EnemyTraversalPlanningWorstMilliseconds = source.EnemyTraversalPlanningWorstMilliseconds;
+        EnemyTraversalWalkProbes = source.EnemyTraversalWalkProbes;
+        EnemyTraversalWalkProbeWorstMilliseconds = source.EnemyTraversalWalkProbeWorstMilliseconds;
+        EnemyTraversalConnectionCacheHits = source.EnemyTraversalConnectionCacheHits;
         _orcApproachMapVersion = source._orcApproachMapVersion;
         _orcApproachTopologyRevision = source._orcApproachTopologyRevision;
         _orcApproachWave = source._orcApproachWave;
@@ -118,6 +171,7 @@ public sealed partial class SettlementState
             _defenderInteriorCells.Clear();
             _archerRangePosts.Clear();
             _archerReachability.Clear();
+            _defenderStaticReachability.Clear();
             _defenderPathNavigation = -1;
             _garrisonNavigationVersion = -1;
         }
@@ -128,6 +182,9 @@ public sealed partial class SettlementState
         _defenderGame = game;
         _defenderPathTowerState = source._defenderPathTowerState;
         AttachedMap = game.Map;
+        CopyPreparedHeroLadders(game, source);
+        _groundLadders.Clear();
+        foreach (var pair in source._groundLadders) _groundLadders.Add(pair.Key, pair.Value);
     }
 
     internal void CopySnapshot(CityGame game, SettlementState source)
@@ -166,6 +223,8 @@ public sealed partial class SettlementState
         _defenderPathTowerState = source._defenderPathTowerState;
         Replace(_defenderPathEdges, source._defenderPathEdges);
         Replace(_defenderInteriorCells, source._defenderInteriorCells);
+        _defenderStaticReachability.Clear();
+        _defenderStaticReachability.AddRange(source._defenderStaticReachability);
         Replace(_defenderWalkHeights, source._defenderWalkHeights);
         _archerRangePosts.Clear();
         _garrisonGround = source._garrisonGround is null ? null : new(source._garrisonGround);

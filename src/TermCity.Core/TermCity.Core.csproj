@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="TermCity.Tests" />
+    <EmbeddedResource Include="../../godot/Assets/OrcMotion/hammer.orcmotion" LogicalName="TermCity.OrcMotion" />
   </ItemGroup>
 
 </Project>

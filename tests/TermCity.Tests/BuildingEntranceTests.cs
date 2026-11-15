@@ -31,6 +31,26 @@ public class BuildingEntranceTests
     }
 
     [Fact]
+    public void FoundedHallEntrancesFaceClearSidesRatherThanTheAdjacentWellAndWoodlot()
+    {
+        var game = Flat();
+        Assert.True(game.FoundSettlement(new(20, 20, 64, 64)).Success);
+        var area = game.Map.BuildingFootprints.Values.Single(plot =>
+            game.Map.BuildingAt(plot.X, plot.Y)!.Name == "Motte and Bailey");
+        var type = game.Map.Content.Buildings.Get("Motte and Bailey");
+        var entrances = BuildingEntranceLayout.ForBuilding(game.Map, area, type);
+        Assert.Equal(2, entrances.Count);
+        Assert.All(entrances, entry =>
+        {
+            Assert.Equal(0, entry.Direction.Y);
+            Assert.True(entry.Width > WorldScale.HumanRadius * 2);
+            Assert.Null(game.Map.BuildingAt((int)(entry.Boundary.X + entry.Direction.X * .5f),
+                (int)entry.Boundary.Y));
+        });
+        Assert.NotEmpty(BuildingEntranceLayout.Accesses(game.Map, area));
+    }
+
+    [Fact]
     public void EveryBuildingFamilyHasExplicitFiniteAccessAtEveryRotation()
     {
         var game = Flat();

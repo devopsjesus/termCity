@@ -204,6 +204,9 @@ public sealed partial class SettlementState
     private readonly Dictionary<int, (double X, double Y, WallComponent[] Posts)> _archerRangePosts = [];
     private sealed record ArcherReachability(bool StayInside, BitArray Transit, BitArray Nodes, int[] Barriers);
     private readonly List<ArcherReachability> _archerReachability = [];
+    private sealed record DefenderStaticReachability(DefenderKind Kind, bool StayInside, BitArray Nodes);
+    private readonly List<DefenderStaticReachability> _defenderStaticReachability = [];
+    internal int DefenderStaticReachabilityBuilds { get; private set; }
     internal int ArcherReachabilityBuilds { get; private set; }
     private int _defenderPathNavigation = -1, _defenderPathTowerState;
 
@@ -230,6 +233,7 @@ public sealed partial class SettlementState
         _defenderWalkHeights.Clear();
         _archerRangePosts.Clear();
         _archerReachability.Clear();
+        _defenderStaticReachability.Clear();
         _garrisonNavigationVersion = -1;
     }
 
@@ -288,6 +292,7 @@ public sealed partial class SettlementState
 
     internal void PrepareGarrisonNavigation(CityGame game)
     {
+        if (game.Hero is not null) _ = HeroLadders(game);
         if (!game.Map.BuildingFootprints.Values.Any(area =>
             RosterCapacity(game.Map.BuildingAt(area.X, area.Y)!) > 0)) return;
         RefreshDefenderPathCells(game);
@@ -299,6 +304,45 @@ public sealed partial class SettlementState
                 if (!_defenderPathCells.ContainsKey(cell))
                     _defenderPathCells.Add(cell, (GroundPassable(game, cell), WallWalkSupport(cell)));
             }
+        foreach (var unit in DefenderList.Where(unit => unit.Kind == DefenderKind.Archer))
+            StaticDefenderReachability(game, unit,
+                unit.Elevation > .01f || EstablishedAt(new((int)unit.X, (int)unit.Y)));
+    }
+
+    private BitArray StaticDefenderReachability(CityGame game, SettlementDefender unit, bool stayInside)
+    {
+        RefreshDefenderPathCells(game);
+        var cell = new Pos((int)unit.X, (int)unit.Y);
+        bool onWall = unit.Kind == DefenderKind.Archer && unit.Elevation > .01f &&
+            DefenderPathCell(game, cell).Support is not null;
+        int first = game.Map.Index(cell.X, cell.Y) * 2 + (onWall ? 1 : 0);
+        foreach (var cached in _defenderStaticReachability)
+            if (cached.Kind == unit.Kind && cached.StayInside == stayInside && cached.Nodes[first]) return cached.Nodes;
+        var reached = new BitArray(checked(game.Map.Width * game.Map.Height * 2));
+        var workspace = _defenderSearchPool.Count > 0 ? _defenderSearchPool.Pop() :
+            new DefenderSearchWorkspace(reached.Length);
+        int head = 0, tail = 1;
+        workspace.Queue[0] = first;
+        reached[first] = true;
+        while (head < tail)
+        {
+            int current = workspace.Queue[head++];
+            foreach (var next in DefenderPathEdges(game,
+                (new(current / 2 % game.Map.Width, current / 2 / game.Map.Width), current % 2 != 0)))
+            {
+                if (!game.Map.InBounds(next.Cell) || unit.Kind != DefenderKind.Archer && next.OnWall ||
+                    stayInside && !DefenderInteriorCell(game, next.Cell)) continue;
+                int node = game.Map.Index(next.Cell.X, next.Cell.Y) * 2 + (next.OnWall ? 1 : 0);
+                if (reached[node]) continue;
+                reached[node] = true;
+                workspace.Queue[tail++] = node;
+            }
+        }
+        _defenderSearchPool.Push(workspace);
+        if (_defenderStaticReachability.Count == MaximumDefenders * 2) _defenderStaticReachability.RemoveAt(0);
+        _defenderStaticReachability.Add(new(unit.Kind, stayInside, reached));
+        DefenderStaticReachabilityBuilds++;
+        return reached;
     }
 
     internal List<Pos>? DefenderPath(CityGame game, SettlementDefender unit, Pos target, bool ignoreBodies = false,
@@ -588,6 +632,7 @@ public sealed partial class SettlementState
         DefenderPathSearch? paths = null;
         HashSet<Pos>? occupiedPosts = null;
         bool stayInside = unit.Elevation > .01f || EstablishedAt(new((int)unit.X, (int)unit.Y));
+        var staticReachable = StaticDefenderReachability(game, unit, stayInside);
         var reachable = ArcherReachabilityUpperBound(game, unit, stayInside);
         try
         {
@@ -612,7 +657,9 @@ public sealed partial class SettlementState
             eligiblePosts ??= candidates.ToDictionary(enemy => enemy.Id, enemy =>
             {
                 var posts = ArcherRangePosts(enemy).Where(post =>
-                    game.Map.InBounds(post.Cell) && !occupiedPosts.Contains(post.Cell)).ToArray();
+                    game.Map.InBounds(post.Cell) && !occupiedPosts.Contains(post.Cell) &&
+                    (staticReachable[game.Map.Index(post.Cell.X, post.Cell.Y) * 2] ||
+                        staticReachable[game.Map.Index(post.Cell.X, post.Cell.Y) * 2 + 1])).ToArray();
                 if (posts.Length == 0) return posts;
                 if (reachable is null) return posts;
                 return posts.Where(post =>
@@ -796,6 +843,7 @@ public sealed partial class SettlementState
             }
             if (unit.Order == DefenderOrder.Automatic)
             {
+                long targetingStarted = game.ProfileUpdates ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 var assignment = unit.Kind == DefenderKind.Archer ? AssignArcherTarget(game, unit, currentSupport) : null;
                 enemy = unit.Kind == DefenderKind.Archer ? assignment?.Enemy : AssignGuardTarget(game, unit);
                 unit.TargetEnemyId = enemy?.Id;
@@ -813,6 +861,8 @@ public sealed partial class SettlementState
                     unit.PathIndex = 0;
                     unit.PathTarget = assignmentGoal;
                 }
+                if (game.ProfileUpdates)
+                    game.LastDefenderTargetingMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(targetingStarted).TotalMilliseconds;
             }
             var profile = CombatProfiles.Fighter(unit.Kind);
             double range = unit.Kind == DefenderKind.Archer ? profile.Range : enemy is null ? profile.Range : MeleeDistance(enemy);

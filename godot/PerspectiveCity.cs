@@ -287,7 +287,7 @@ public partial class PerspectiveCity : Node
     public int SceneObjectCount => _world.GetChildCount() + _retainedSolids.GetChildCount() +
         _streamedSolids.GetChildCount() + _paths.GetChildCount() + _indicators.GetChildCount() +
         _fortifications.GetChildCount() + _siegeActors.GetChildCount() +
-        GroundRenderNodeCount;
+        GroundRenderNodeCount + QuaterniusRenderNodes;
     public int IndicatorObjectCount => _indicators.GetChildCount();
     public float CameraSpan => _camera.Size;
     public Vector2I RenderSize => _viewport.Size;
@@ -502,6 +502,7 @@ public partial class PerspectiveCity : Node
             TonemapMode = Godot.Environment.ToneMapper.Linear,
         };
         _viewport.AddChild(new WorldEnvironment { Environment = environment });
+        InitializeHeroSky(environment);
         _sunlight = new DirectionalLight3D
         {
             RotationDegrees = DepthStudyArtwork.UsesLighting(DepthTreatment) ? new(-50, -65, 0) : new(-55, -35, 0),
@@ -598,6 +599,10 @@ public partial class PerspectiveCity : Node
         _invalidRoadPreviewMaterial.Dispose();
         _cliffMaterial.Dispose();
         _cube.Dispose();
+        DisposeHeroSky();
+        DisposeHeroArtwork();
+        foreach (var material in _heroMaterials) material.Dispose();
+        _heroMaterials.Clear();
         _instanceColorMaterial.Dispose();
         _instanceUnshadedMaterial.Dispose();
         foreach (var material in _materials.Values)
@@ -623,6 +628,7 @@ public partial class PerspectiveCity : Node
 
     private void SyncCore(GameSession session, Vector2 displaySize, bool cameraOnly)
     {
+        _constructionGame = session.Game;
         _cameraPathSession = session;
         UpdateOverviewLod(session);
         DisplaySize = displaySize;
@@ -635,7 +641,15 @@ public partial class PerspectiveCity : Node
         var cameraState = (session.CameraX, session.CameraY, session.ZoomLevel,
             displaySize.X, displaySize.Y, session.ViewWidth, session.ViewHeight, Azimuth, Elevation, _cameraOffset, DisplayPixelScale);
         bool scaleChanged = !_cameraValid || _cameraState.Zoom != session.ZoomLevel;
-        bool cameraChanged = !_cameraValid || _cameraState != cameraState || !cameraOnly && _cameraPresentationDirty;
+        bool heroView = session.HeroControlled && session.Game.Hero is not null;
+        bool cameraChanged = heroView || _heroCamera != heroView || !_cameraValid ||
+            _cameraState != cameraState || !cameraOnly && _cameraPresentationDirty;
+        if (_heroCamera != heroView)
+        {
+            _camera.Environment = heroView ? _heroSkyEnvironment : null;
+            _heroClouds.Visible = heroView;
+        }
+        _heroCamera = heroView;
         if (_persistentResidency && (!_cameraValid || _cameraState != cameraState))
             _lastPersistentCameraMotion = System.Diagnostics.Stopwatch.GetTimestamp();
         if (cameraChanged)
@@ -652,6 +666,11 @@ public partial class PerspectiveCity : Node
                     $"Requested {RenderScale}x rendering of {NativeRenderSize} exceeds the 16384-pixel texture limit.");
             var renderSize = NativeRenderSize * RenderScale;
             _viewport.Size = renderSize;
+            if (heroView) SetHeroCamera(session);
+            else
+            {
+            _camera.Projection = Camera3D.ProjectionType.Orthogonal;
+            _camera.Near = .1f; _camera.Far = 600;
             _camera.Size = Math.Max(4, displaySize.Y / (22 * Magnification(session.ZoomLevel)));
             float azimuth = Mathf.DegToRad(Azimuth), elevation = Mathf.DegToRad(Elevation);
             var target = new Vector3(session.CameraX + _cameraOffset.X + session.ViewWidth * session.Stride / 2f, DepthStudyFocusHeight,
@@ -660,6 +679,7 @@ public partial class PerspectiveCity : Node
                 Mathf.Sin(elevation), Mathf.Cos(azimuth) * Mathf.Cos(elevation)) * 150;
             _camera.LookAt(target, Elevation >= 89
                 ? new Vector3(-Mathf.Sin(azimuth), 0, -Mathf.Cos(azimuth)) : Vector3.Up);
+            }
         }
         if (cameraOnly)
         {
@@ -672,6 +692,13 @@ public partial class PerspectiveCity : Node
         if (_cameraViewDirty && !_cameraGeometryPending || cameraChanged || !ReferenceEquals(_map, map) || _version != session.Game.MapVersion ||
             _sceneTerrainVersion != map.TerrainVersion)
         {
+            if (heroView)
+            {
+                _cameraGroundView = _cameraVisibleView = HeroVisibleView(session);
+                _cameraViewDirty = false;
+            }
+            else
+            {
             var corners = new[] { Vector2.Zero, new Vector2(displaySize.X, 0),
                 displaySize, new Vector2(0, displaySize.Y) }.Select(GroundPoint).ToArray();
             int actualX = Math.Clamp((int)Math.Floor(corners.Min(p => p.X)), 0, map.Width - 1);
@@ -685,6 +712,7 @@ public partial class PerspectiveCity : Node
             int edgeY = Math.Clamp((int)Math.Ceiling(corners.Max(p => p.Z)) + CameraVisibilityMargin, y, map.Height - 1);
             _cameraVisibleView = new(x, y, edgeX - x + 1, edgeY - y + 1);
             _cameraViewDirty = false;
+            }
         }
         var view = _cameraVisibleView;
         var selection = session.HasCursor && !session.FixedPlacementToolActive ? session.ActiveArea : (CellRect?)null;
@@ -699,16 +727,17 @@ public partial class PerspectiveCity : Node
         Pos? propertyAnchor = selection == session.BlockAt(session.Cursor) &&
             map.BuildingAt(session.Cursor.X, session.Cursor.Y) is not null
             ? map.PosOf(map.BuildingAnchor(map.Index(session.Cursor.X, session.Cursor.Y))) : null;
-        bool reuseStaticWindow = !_cameraGeometryPending && ReferenceEquals(_map, map) && _version >= 0 &&
+        bool constructionChanged = _constructionRevision != session.Game.ConstructionRevision;
+        bool reuseStaticWindow = !constructionChanged && !_cameraGeometryPending && ReferenceEquals(_map, map) && _version >= 0 &&
             _sceneTerrainVersion == map.TerrainVersion && !scaleChanged &&
             _overlay == session.Overlay && !session.AreaOverlaysVisible && !_areaOverlaysVisible &&
             session.Overlay == MapOverlay.Off && session.Preview is null && _preview is null && map.Footbridges.Count == 0 &&
             view.X >= _view.X && view.Y >= _view.Y && view.Right <= _view.Right && view.Bottom <= _view.Bottom;
-        bool cameraWindowOnly = ReferenceEquals(_map, map) && _version == session.Game.MapVersion &&
+        bool cameraWindowOnly = !constructionChanged && ReferenceEquals(_map, map) && _version == session.Game.MapVersion &&
             _sceneTerrainVersion == map.TerrainVersion &&
             _overlay == session.Overlay && _areaOverlaysVisible == session.AreaOverlaysVisible &&
             session.Preview is null && _preview is null;
-        bool geometryChanged = _cameraGeometryPending || !ReferenceEquals(_map, map) || _version != session.Game.MapVersion ||
+        bool geometryChanged = constructionChanged || _cameraGeometryPending || !ReferenceEquals(_map, map) || _version != session.Game.MapVersion ||
             session.Overlay != MapOverlay.Off && _analysisVersion != session.Game.AnalysisVersion ||
             _sceneTerrainVersion != map.TerrainVersion ||
             _overlay != session.Overlay || _areaOverlaysVisible != session.AreaOverlaysVisible ||
@@ -728,6 +757,7 @@ public partial class PerspectiveCity : Node
             _indicatorThickness != outlineThickness || !ReferenceEquals(_preview, session.Preview);
         _indicatorThickness = outlineThickness;
         _map = map; _version = session.Game.MapVersion;
+        _constructionRevision = session.Game.ConstructionRevision;
         _analysisVersion = session.Game.AnalysisVersion;
         _sceneTerrainVersion = map.TerrainVersion;
         _selection = selection; _preview = session.Preview; _overlay = session.Overlay;
@@ -761,6 +791,7 @@ public partial class PerspectiveCity : Node
                     _cameraGeometryPending = true;
                     _cameraViewDirty = true;
                     SyncSiege(session);
+                    SyncConstructionCrews(session);
                     RequestRender();
                     return;
                 }
@@ -773,6 +804,7 @@ public partial class PerspectiveCity : Node
         }
         SyncSiege(session);
         indicatorsChanged |= SyncWallSelectionBounds(session, selectedWall);
+        SyncConstructionCrews(session);
         if (indicatorsChanged) RebuildIndicators(session);
         if (geometryChanged) CacheRiverActivitySites();
         RefreshObjectRequests(session);
@@ -1050,15 +1082,22 @@ public partial class PerspectiveCity : Node
     {
         get
         {
-            foreach (var material in PixelMaterials)
+            foreach (var ((color, _), material) in _materials)
             {
+                if (material.AlbedoTexture is null) continue;
                 using var image = material.AlbedoTexture.GetImage();
-                if (material.TextureFilter != BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic ||
+                if (material.TextureFilter != PixelTextureFilter(color) ||
                     !image.HasMipmaps()) return false;
             }
             return true;
         }
     }
+
+    private static BaseMaterial3D.TextureFilterEnum PixelTextureFilter(int rgb) =>
+        PalisadeArtwork.IsTexturedColor(rgb) || HouseAppearance.IsTexturedColor(rgb) ||
+        MapMaterialArtwork.IsStoneColor(rgb) || MapMaterialArtwork.IsTimberColor(rgb)
+            ? BaseMaterial3D.TextureFilterEnum.NearestWithMipmapsAnisotropic
+            : BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic;
 
     private StandardMaterial3D Material(int rgb, bool solid = false)
     {
@@ -1083,11 +1122,19 @@ public partial class PerspectiveCity : Node
             {
                 material.AlbedoTexture = PixelTexture(PalisadeArtwork.TextureSize, PalisadeArtwork.TextureSize,
                     PalisadeArtwork.MaterialTexture(rgb));
+                material.Uv1Triplanar = true;
+                material.Uv1WorldTriplanar = true;
+                material.Uv1Scale = new(.7f, .3f, .7f);
+                material.TextureRepeat = true;
             }
             else if (HouseAppearance.IsTexturedColor(rgb))
             {
                 material.AlbedoTexture = PixelTexture(HouseAppearance.TextureSize, HouseAppearance.TextureSize,
                     HouseAppearance.MaterialTexture(rgb));
+                material.Uv1Triplanar = true;
+                material.Uv1WorldTriplanar = true;
+                material.Uv1Scale = Vector3.One * .35f;
+                material.TextureRepeat = true;
             }
             else if (MapMaterialArtwork.IsStoneColor(rgb) || MapMaterialArtwork.IsTimberColor(rgb))
             {
@@ -1122,7 +1169,7 @@ public partial class PerspectiveCity : Node
             if (material.AlbedoTexture is not null)
             {
                 material.AlbedoColor = Colors.White;
-                material.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic;
+                material.TextureFilter = PixelTextureFilter(rgb);
             }
             _materials.Add((rgb, solid), material);
         }
@@ -1345,6 +1392,14 @@ public partial class PerspectiveCity : Node
                 Mix((uint)map.Index(yard.Cell.X, yard.Cell.Y));
             }
         }
+        if (_constructionGame is { } construction)
+            foreach (var site in construction.ResidentialConstruction.Values.OrderBy(site => site.Anchor.Y).ThenBy(site => site.Anchor.X))
+                if (site.Area.Right >= _view.X && site.Area.X <= _view.Right &&
+                    site.Area.Bottom >= _view.Y && site.Area.Y <= _view.Bottom)
+                {
+                    Mix((uint)map.Index(site.Anchor.X, site.Anchor.Y));
+                    Mix((uint)(site.Step + 1));
+                }
         return hash;
     }
 
@@ -1595,9 +1650,7 @@ public partial class PerspectiveCity : Node
             int pathLeft = left / span * span - reach, pathTop = top / span * span - reach;
             int pathRight = (right / span + 1) * span + reach, pathBottom = (bottom / span + 1) * span + reach;
             var context = new CellRect(pathLeft, pathTop, pathRight - pathLeft, pathBottom - pathTop);
-            var paths = RoadCurves.Extract(map, (_, _) => false, planned).Where(path =>
-                RoadCurves.Intersects(path, context)).ToArray();
-            var layout = new RoadMeshLayout(map, paths);
+            var layout = PrepareRoadPreviewLayout(map, planned, context);
             RoadPreviewLayout = layout;
             var surfaces = new RoadSurfaceMeshes(layout);
             var baseline = _roadLayout ?? new RoadMeshLayout(map, RoadCurves.Extract(map, (_, _) => false));
@@ -1608,10 +1661,13 @@ public partial class PerspectiveCity : Node
             for (int cy = top / span; cy <= bottom / span; cy++)
                 for (int cx = left / span; cx <= right / span; cx++)
             {
-                var chunk = surfaces.Build(session, cx, cy, baseline);
-                chunk.Ground.Dispose();
-                chunk.Banks?.Dispose();
-                if (chunk.Roads is not { } mesh) continue;
+                long started = System.Diagnostics.Stopwatch.GetTimestamp();
+                var chunk = surfaces.Prepare(session, cx, cy, baseline);
+                _roadPreviewPreparationMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                if (chunk.Roads is not { Points.Length: > 0 } roads) continue;
+                started = System.Diagnostics.Stopwatch.GetTimestamp();
+                using var mesh = roads.Upload();
+                _roadPreviewUploadMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 triangles.AddRange(chunk.PreviewTriangles);
                 footprint.AddRange(chunk.PreviewFootprint);
                 RoadPreviewBorderTriangles += chunk.RoadBorderTriangles;
@@ -1621,7 +1677,6 @@ public partial class PerspectiveCity : Node
                     MaterialOverride = valid ? _roadPreviewMaterial : _invalidRoadPreviewMaterial,
                     Position = new(0, 0.025f, 0),
                 });
-                mesh.Dispose();
             }
             RoadPreviewTriangles = triangles;
             RoadPreviewFootprint = footprint;
@@ -1944,11 +1999,7 @@ public partial class PerspectiveCity : Node
             _groundNodes[key] = groundNode;
             if (!_groundDrawPagesEnabled)
             {
-                groundNode.AddChild(new MeshInstance3D { Mesh = chunk.Ground, MaterialOverride = material.Material });
-                if (chunk.Roads is not null)
-                    groundNode.AddChild(new MeshInstance3D { Mesh = chunk.Roads, MaterialOverride = _roadMaterial });
-                if (chunk.Banks is not null)
-                    groundNode.AddChild(new MeshInstance3D { Mesh = chunk.Banks, MaterialOverride = _cliffMaterial });
+                groundNode.AddChild(new MeshInstance3D { Mesh = chunk.Ground });
             }
         }
         else GroundNodesReused++;
@@ -1972,7 +2023,7 @@ public partial class PerspectiveCity : Node
             ? _groundDrawPages.TryGetValue(GroundPageKey(key), out var page) &&
                 page.Surfaces.TryGetValue(key, out var surfaces) && surfaces[1] >= 0 ||
                 _preparedGround.GetValueOrDefault(key)?.Roads is not null
-            : _groundDrawPagesEnabled ? _preparedGround[key].Roads is not null : chunk.Roads is not null)
+            : _groundDrawPagesEnabled ? _preparedGround[key].Roads is not null : chunk.HasRoads)
         {
             RoadMeshChunksDrawn++;
             RoadBorderTrianglesDrawn += chunk.RoadBorderTriangles;
@@ -1991,7 +2042,8 @@ public partial class PerspectiveCity : Node
         if (_roadChunks.TryGetValue(key, out var cached)) return cached;
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         var prepared = PrepareGroundPacket(session, key);
-        var chunk = prepared.Upload(geometry: !_groundDrawPagesEnabled);
+        var chunk = _groundDrawPagesEnabled ? prepared.Upload(geometry: false) :
+            prepared.UploadCombined(_groundMaterials[key].Material, _roadMaterial, _cliffMaterial);
         GroundChunksUploaded++;
         long bytes = MeshUploadBytes(prepared.Ground) + MeshUploadBytes(prepared.Roads) + MeshUploadBytes(prepared.Banks);
         if (!_groundDrawPagesEnabled) GroundUploadBytes += bytes;
@@ -2097,6 +2149,7 @@ public partial class PerspectiveCity : Node
     {
         BuildingsDrawn++;
         if (_drawingPreview) PreviewBuildingsDrawn++;
+        if (TryQuaterniusHouse(map, area, type, previewRotation)) return;
         var anchor = new Pos(area.X, area.Y);
         var location = BuildingEntranceLayout.Center(map, area, type);
         var center = new Vector3(location.X, location.Y, location.Z);
@@ -2133,13 +2186,16 @@ public partial class PerspectiveCity : Node
         _buildingModelScale = modelScale;
         try
         {
-            if (UseOverviewLod && !type.IsService && type.Zone == ZoneType.Residential) OverviewHouse(authoredArea, type, anchor, center);
+            if (!_drawingPreview && _constructionGame?.ConstructionAt(anchor) is { } site)
+                ConstructionHouse(authoredArea, type, anchor, center, site);
+            else if (UseOverviewLod && !type.IsService && type.Zone == ZoneType.Residential) OverviewHouse(authoredArea, type, anchor, center);
             else if (UseOverviewLod && !type.IsService && type.Zone is ZoneType.Commercial or ZoneType.Industrial)
                 OverviewWorkplace(authoredArea, type, anchor, center);
             else BuildingModel(authoredArea, type, anchor, center);
         }
         finally { _buildingTransform = Transform3D.Identity; _buildingModelScale = 1; }
-        DrawEntranceApproaches(map, area, type, anchor, previewRotation);
+        if (_drawingPreview || _constructionGame?.ConstructionAt(anchor) is null)
+            DrawEntranceApproaches(map, area, type, anchor, previewRotation);
     }
 
     private void HouseFoundation(GameMap map, CellRect area, CellRect modelArea, int rotation,
@@ -2249,7 +2305,7 @@ public partial class PerspectiveCity : Node
                         new(course.Size.X * DepthStudyArtwork.RoofReliefScale, course.Size.Y,
                             course.Size.Z * DepthStudyArtwork.RoofReliefScale), anchor);
                 }
-                if (index == 0 && appearance.Chimney)
+                if (!DrawTimberHomeDetails(type, block, index == 0, anchor, origin) && index == 0 && appearance.Chimney)
                     Box(origin + new Vector3(-block.Width * .25f,
                             block.Height + block.RoofRise - .04f, -block.Depth * .15f),
                         new(.12f, .24f, .12f), HouseAppearance.StoneColor, anchor);
@@ -2279,7 +2335,7 @@ public partial class PerspectiveCity : Node
                     Box(origin + new Vector3(block.Width / 2 + 0.025f, y - 0.08f, offset),
                         new(0.08f, 0.045f, block.Depth + 0.06f), HouseAppearance.SillColor, anchor);
                 }
-            if (index == 0 && appearance.Chimney)
+            if (!DrawTimberHomeDetails(type, block, index == 0, anchor, origin) && index == 0 && appearance.Chimney)
                 Box(origin + new Vector3(-block.Width * 0.25f,
                         block.Height + block.RoofRise - 0.04f, -block.Depth * 0.15f),
                     new(0.12f, 0.24f, 0.12f), HouseAppearance.StoneColor, anchor);
@@ -2288,6 +2344,7 @@ public partial class PerspectiveCity : Node
 
     private void HouseYard(GameMap map, HouseYard yard, Pos anchor)
     {
+        if (_constructionGame?.ConstructionAt(anchor) is not null) return;
         var origin = new Vector3(yard.Cell.X + 0.5f, 0, yard.Cell.Y + 0.5f);
         var forward = new Vector3(yard.Direction.X, 0, yard.Direction.Y);
         var right = new Vector3(forward.Z, 0, -forward.X);
@@ -2559,7 +2616,7 @@ public partial class PerspectiveCity : Node
         if (type.Name == "Tavern") h = Math.Max(h, 0.85f);
         if (type.Zone == ZoneType.Residential)
         {
-            House(area, type, anchor, center);
+            if (!TryBakedHouse(area, type, anchor, center)) House(area, type, anchor, center);
             return;
         }
         if (type.Zone is ZoneType.Commercial or ZoneType.Industrial)
@@ -2572,6 +2629,11 @@ public partial class PerspectiveCity : Node
             foreach (var part in WoodlotArtwork.Parts(area.Width, area.Height))
                 Box(center + new Vector3(part.Center.X, part.Center.Y, part.Center.Z),
                     new(part.Size.X, part.Size.Y, part.Size.Z), part.Color, anchor);
+            return;
+        }
+        if (type.Name == "Motte and Bailey")
+        {
+            BaileyHall(center, w, d, area, anchor);
             return;
         }
         Box(center + new Vector3(0, 0.035f, 0), new(area.Width * 0.93f, 0.06f, area.Height * 0.93f), 0x8c8b74, anchor);
@@ -2607,13 +2669,15 @@ public partial class PerspectiveCity : Node
         }
         if (type.Name is "Village Green" or "Charcoal Burners")
         {
-            for (int n = 0; n < Math.Max(2, area.Area); n++)
+            if (type.Name == "Charcoal Burners")
+                Tree(center + new Vector3(-w * .32f, 0, -d * .25f), anchor);
+            else for (int n = 0; n < Math.Max(2, area.Area); n++)
             {
                 var p = center + new Vector3((n % area.Width - (area.Width - 1) / 2f) * 0.65f,
                     0, (n / area.Width - (area.Height - 1) / 2f) * 0.6f);
                 Tree(p, anchor);
             }
-            if (type.Name == "Charcoal Burners") Box(center + new Vector3(0, 0.25f, 0), new(w * 0.6f, 0.45f, d * 0.6f), 0x384446, anchor);
+            CommonLandDetails(center, w, d, type.Name == "Charcoal Burners", anchor);
             return;
         }
         if (type.Name is "Town Well" or "Market Cross" or "Aqueduct")
@@ -2650,6 +2714,7 @@ public partial class PerspectiveCity : Node
                 Roof(center + new Vector3(0, 0.9f, 0), 0.72f, 0.65f, 0.3f, 0x956b50, anchor);
                 Box(center + new Vector3(-0.27f, 0.65f, 0), new(0.06f, 0.6f, 0.06f), 0x79634b, anchor);
                 Box(center + new Vector3(0.27f, 0.65f, 0), new(0.06f, 0.6f, 0.06f), 0x79634b, anchor);
+                WellDetails(center, anchor);
             }
             return;
         }
@@ -2664,18 +2729,10 @@ public partial class PerspectiveCity : Node
         }
         if (castle)
         {
-            bool palisade = type.Name == "Motte and Bailey";
             int material = 0xa4a599;
             int battlement = 0xb2b5a7;
             const float wallThickness = 0.18f;
             float towerInset = (BuildingDetailLayout.TowerWidth - wallThickness) / 2;
-            if (palisade)
-            {
-                foreach (var part in PalisadeArtwork.Parts(w, d, CellHash.Pick(anchor.X, anchor.Y, 1_000_003)))
-                    Box(center + new Vector3(part.Center.X, part.Center.Y, part.Center.Z),
-                        new(part.Size.X, part.Size.Y, part.Size.Z), part.Color, anchor);
-            }
-            else
             {
                 float cornerReach = BuildingDetailLayout.TowerWidth - wallThickness / 2;
                 bool gaol = type.Name == "Gaol";
@@ -2699,8 +2756,7 @@ public partial class PerspectiveCity : Node
             }
             Box(center + new Vector3(0, 0.25f, d / 2 + BuildingEntranceLayout.GateFrontOffset - .0125f),
                 new(BuildingEntranceLayout.GateWidth, 0.46f, 0.025f),
-                palisade ? PalisadeArtwork.BarkShadeColor : 0x584738, anchor);
-            if (!palisade)
+                0x584738, anchor);
             {
                 var merlons = BuildingDetailLayout.Centers(BuildingDetailLayout.TowerCapWidth,
                     BuildingDetailLayout.MerlonWidth, 0.25f);
@@ -2713,6 +2769,7 @@ public partial class PerspectiveCity : Node
                     Box(p + new Vector3(0, 0.08f, 0), new(0.68f, 0.16f, 0.68f), material, anchor);
                     Box(p + new Vector3(0, 1.1f, 0), new(BuildingDetailLayout.TowerCapWidth, 0.1f,
                         BuildingDetailLayout.TowerCapWidth), 0x969d8f, anchor);
+                    TowerDetails(p, sx, sz, anchor);
                     for (int ix = 0; ix < merlons.Length; ix++)
                         for (int iz = 0; iz < merlons.Length; iz++)
                         {
@@ -2722,8 +2779,7 @@ public partial class PerspectiveCity : Node
                         }
                 }
             }
-            if (palisade) { w *= 0.7f; d *= 0.6f; h = 0.7f; }
-            else if (type.Name == "Gaol") { center.Z -= d * 0.2f; w *= 0.65f; d *= 0.5f; h = 0.85f; }
+            if (type.Name == "Gaol") { center.Z -= d * 0.2f; w *= 0.65f; d *= 0.5f; h = 0.85f; }
             else { w *= 0.46f; d *= 0.5f; h = 1.05f; }
         }
         w = Math.Max(.45f, w);
@@ -2731,9 +2787,8 @@ public partial class PerspectiveCity : Node
         int wall = castle || church ? 0xa4a599 : 0xc6bf9c;
         int roof = church ? 0x586b71 : 0x956b50;
         FacadedBody(center, w, d, h, type.Level > 1 ? 2 : 1, wall, !castle && !church, anchor);
-        Roof(center + new Vector3(0, h, 0), w + .18f, d + .18f, .35f, roof, anchor);
-        foreach (float x in BuildingDetailLayout.Centers(w + 0.12f, 0.22f, 0.24f))
-            Box(center + new Vector3(x, h + 0.36f, 0), new(0.22f, 0.035f, 0.08f), roof, anchor);
+        CivicRoof(center + Vector3.Up * h, w + .18f, d + .18f, .35f, roof, wall, anchor);
+        CivicDetails(center, w, d, h, type, church, anchor);
         if (church || type.Name == "Fire Watch")
         {
             float towerHeight = type.Name == "Chapel" ? 1.3f : type.Name == "Fire Watch" ? 1.45f : 1.6f;

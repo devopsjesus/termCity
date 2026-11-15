@@ -14,7 +14,8 @@ public partial class PerspectiveCity
         key.Y * 16 <= bounds.Bottom && (key.Y + 1) * 16 > bounds.Y;
     private bool NativeNodeLimitReached => !_recentRegionEnabled && !_persistentResidency && SceneObjectCount >= 480;
     internal int ActiveSceneObjectCount => _world.GetChildCount() + _retainedSolids.GetChildCount() +
-        _objectPools.Values.Count(pool => pool.Node.Visible) + _objectRoofPages.Values.Count(node => node.Visible) +
+        _objectPools.Values.Count(pool => pool.Node is { Visible: true }) + _objectRoofPages.Values.Count(node => node.Visible) +
+        (_quaterniusModules is { Visible: true } ? QuaterniusRenderNodes : 0) +
         _paths.GetChildCount() + _indicators.GetChildCount() + _fortifications.GetChildCount() +
         _siegeActors.GetChildCount() + (_groundDrawPagesEnabled
             ? _groundDrawPages.Values.Where(page => page.Root.Visible).Sum(page => page.Root.GetChildCount())
@@ -61,16 +62,20 @@ public partial class PerspectiveCity
         }
         // Resident pools remain allocated, but only requested material pages submit drawing.
         foreach (var pair in _objectPools)
-            pair.Value.Node.Visible =
+        {
+            bool requested =
                 _visibleObjectChunks.Values.Any(chunk => _wantedObjectChunks.Contains(chunk.Key) && chunk.Slots.ContainsKey(pair.Key)) ||
                 _uploadingObject is { } upload && upload.Slots.ContainsKey(pair.Key);
+            if (requested) MountObjectPoolNode(pair.Key, pair.Value).Visible = true;
+            else if (pair.Value.Node is { } node) node.Visible = false;
+        }
         foreach (var (page, node) in _objectRoofPages)
             node.Visible = _wantedObjectChunks.Any(key => key.X / 2 == page.X && key.Y / 2 == page.Y);
     }
 
     private void RestoreNativeVisibility()
     {
-        foreach (var pool in _objectPools.Values) pool.Node.Visible = true;
+        foreach (var (key, pool) in _objectPools) MountObjectPoolNode(key, pool).Visible = true;
         foreach (var node in _objectRoofPages.Values) node.Visible = true;
     }
 }

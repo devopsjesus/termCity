@@ -1,0 +1,103 @@
+Quaternius Medieval Village MegaKit - house trial and normal-gameplay pilot subset
+
+Author: Quaternius
+License: CC0 1.0 Universal; see the unmodified License_Standard.txt.
+Official pack: https://quaternius.com/packs/medievalvillagemegakit.html
+Official download: https://quaternius.itch.io/medieval-village-megakit
+Edition: free Standard, downloaded 2026-11-12.
+Archive: Medieval Village MegaKit[Standard].zip
+Archive SHA256: e60dea67c10f30dccccfbff92a7933f5ea5cfe99be0e2a0fa5118cceabeec5c4
+
+Only the selected glTF modules, their external buffers and referenced textures
+are included. These source files are unmodified. No Pro/Source-tier assets or
+engine projects are included. TermCity assembles the modules locally at runtime.
+These imported source files are Quaternius artwork, not original TermCity artwork.
+
+The earlier timber cottage, narrow stone cottage and two-story
+jettied merchant house are TermCity assemblies of 29 selected Standard modules.
+The architectural revision adds 17 modules and three stone textures from the
+same official archive. All 77 retained source files and the original license
+were verified byte-identical to it.
+
+The earlier reference-driven trial used licensed wall, door, window
+and floor modules with original TermCity hipped/thatch/gabled roof,
+closure, fireplace/flue, support and shop-counter geometry.
+Static stone wall panels are thickened only along their wall-normal axis;
+source bytes and door/window width and height are unchanged.
+Original continuous masonry flues use the shared imported stone material,
+not the earlier decorative floating chimney props.
+Roof and closure textures reuse TermCity's
+original coarse pixel-material palettes with full mipmaps.
+The reference photographs remain outside the repository and are not textures,
+traced facades or imported assets. They informed proportions and construction
+types only: Bayleaf hall-house, Muchelney Priest's House and Southampton's
+Medieval Merchant's House.
+The opt-in trial does not replace normal buildings, terrain, the UI or the hall.
+Source interior faces and standard PBR materials are retained; there are no
+custom shaders or copied texture sets.
+No exterior-only geometry optimization or performance improvement is claimed.
+
+TermCity's project-owned PNG import metadata enables desktop GPU block
+compression: BC1 color/mask maps, BC5 normal maps and BC3 vine alpha.
+Original PNG bytes and dimensions are unchanged, with full mip chains retained.
+For the original 16-texture subset, this lossy import optimization reduced
+measured unique texture payload from
+264,241,135 to 56,273,872 bytes on the validated GL Compatibility renderer.
+The earlier 19-texture layout used 67,458,736 bytes (64.33MiB).
+The earlier reference-driven layout loaded 15 of those source maps plus six shared
+original palette textures, totaling 55,952,984 bytes (53.36MiB).
+It is not a claim of lossless compression, an FPS gain or pack-wide scalability.
+
+The household-scale revision enlarged the stone house's ground footprint
+from 8x4 to 10x6 local units and adds a wider merchant floor plate.
+Design occupancy targets are four in the stone house and twelve in each
+larger house, not changes to simulation population formulas.
+Roofs use muted original palette multipliers; fireplaces, hollow flues,
+floor/roof cutouts, flashing, hearth foundations, venting and timber supports
+are original TermCity geometry. Reference photographs are not material inputs.
+
+PACK-NATIVE ROOF RETRY
+The user rejected the mixed homegrown roof/pixel-material look. Visible main
+roofs and gables now use the Standard pack's Roof_RoundTiles_6x14,
+Roof_RoundTiles_6x10 and Roof_Front_Brick6 meshes. The merchant also uses the
+authored Roof_Dormer_RoundTile. Roof_Wooden_2x1 and
+Roof_Wooden_2x1_Center_Mirror provide the awning and hall vent covering.
+All 89 retained glTF/bin/PNG source files and the original license are verified
+byte-identical to the same official Standard archive above (35 modules,
+19 source PNGs retained; 18 maps loaded by the current assemblies).
+
+Runtime roof edits are limited to architectural vent/flue penetrations.
+Retained geometry preserves source UV/UV2, normals and tangents; merged and
+module-node modes use identical edited triangles. Source files are not edited.
+Original Standard PBR maps, anisotropic mip sampling and modest brown tints
+provide the roof appearance, not TermCity's pixel palettes. Remaining small
+closure/support/hearth/flue meshes use the same loaded pack PBR materials.
+There are no homegrown roof/gable skins, no invented thatch material and no
+new generated textures. Loaded payload is 67,109,184 bytes (64.00MiB).
+Household-scale layouts, hollow grounded flues, window-free fireplace bays
+and population-formula isolation remain unchanged. No FPS gain is claimed.
+
+CURRENT WALL/CORNER AND ROOFTOP REVISION
+The retained subset now has 40 Standard modules and 19 original PNGs:
+99 glTF/bin/PNG files verified byte-identical against the existing local
+Downloads/Medieval Village MegaKit[Standard].zip. Reuse and retain that archive;
+do not download it again for another selection or verification.
+Added selections are Wall_Plaster_Straight_Base, Wall_Plaster_Window_Wide_Flat2,
+Corner_Exterior_Wood, Corner_Exterior_Brick and Roof_RoundTiles_6x12.
+Hall timber panels contain no masonry patches. Merchant walls use a stone
+lower shell and a supported projecting timber upper, with the 6x12 pack roof.
+Authored masonry corner modules are scaled to 95% height so they stop below
+the continuous timber header/sill; source files and PBR maps remain unchanged.
+The hall roof is complete and uncut: the rooftop vent/hood and its unvented
+open hearth are removed, and the central floor panel is restored. Only the
+two masonry fireplace flues require roof penetrations. No new artwork,
+textures or package downloads were needed for this correction.
+
+NORMAL-GAMEPLAY STONE HOME PILOT
+The opt-in Standard housing pilot reuses the approved stone assembly at its
+unchanged 5/6 source scale on 10x10 normal growth plots. It loads only that
+house and shares seven construction-stage meshes using the original pack
+surfaces/materials. Original PBR images are shared, not copied per stage/home.
+Terrain foundation boxes use the same loaded pack stone maps and support the
+actual wall/corner envelope. Service/path entrances match the imported door.
+No new source modules, images, downloads or paid-tier assets were added.

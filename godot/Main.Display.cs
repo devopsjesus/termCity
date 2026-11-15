@@ -403,6 +403,7 @@ public partial class Main
         _panel = new CityPanel { Session = Session, ZoomBy = delta => Map.ZoomBy(delta),
             TiltMap = Map.TiltMap, RotateMap = Map.RotateMap,
             JumpFromMinimap = Map.JumpFromMinimap,
+            HeroLookYaw = () => Map.Perspective?.HeroLookYaw ?? _heroYaw,
             CameraOrientation = () => Map.PerspectiveEnabled && Map.Perspective is { } camera
                 ? camera.PresentedOrientation : null,
             CameraFootprint = () => Map.PerspectiveEnabled && Map.Perspective is { } camera

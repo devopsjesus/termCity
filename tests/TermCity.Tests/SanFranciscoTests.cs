@@ -132,7 +132,7 @@ public class SanFranciscoTests
         AssertRegion(80, 76, ZoneType.Residential); // Alameda
         foreach (var zone in Zones.Placeable)
         {
-            Assert.True(game.Stats.For(zone).Filled > 100);
+            Assert.True(game.Stats.For(zone).Filled * WorldScale.ArchitectureScale * WorldScale.ArchitectureScale > 100);
             Assert.True(game.Stats.For(zone).Served > game.Stats.For(zone).Zoned * 0.8);
         }
         Assert.True(game.Stats.Population > 1_000);
@@ -151,7 +151,8 @@ public class SanFranciscoTests
         void AssertRegion(int x, int y, ZoneType zone)
         {
             var center = At(map, x, y);
-            Assert.Contains(new CellRect(center.X - 2, center.Y - 2, 5, 5).Cells(),
+            int reach = 2 * WorldScale.ArchitectureScale;
+            Assert.Contains(new CellRect(center.X - reach, center.Y - reach, 2 * reach + 1, 2 * reach + 1).Cells(),
                 p => map.ZoneAt(p.X, p.Y) == zone && map.BuildingAt(p.X, p.Y) is not null &&
                     game.Network.IsServed(map, p.X, p.Y));
         }
