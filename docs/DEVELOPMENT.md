@@ -7357,6 +7357,12 @@ Export paths are relative to the project directory when not absolute; prefer abs
 if launching from a different working directory. macOS signing/distribution is a separate release step.
 Retain the bundled font license in exports.
 
+After a successful Windows CI job, download `termcity-windows-x64` from the workflow run's
+**Artifacts** section. Extract the entire ZIP on a Windows x86-64 machine and run
+`termcity-godot.exe`, keeping its `.pck` and accompanying data folders beside it.
+The artifact is a Godot .NET Release export, not the unit-test build output, and is retained
+for 14 days.
+
 ## Diagnostics and performance
 
 F12 shows the last input and loop-gap measurements in the bottom status line.
