@@ -11,6 +11,7 @@ public sealed partial class SettlementState
     public Pos? RepairingWall => DamagedRepairTarget?.Cell;
     public WallComponent? RepairingSection => DamagedRepairTarget;
     public WallComponent? VisibleRepairingSection => !AssaultUnfinished &&
+        !EnemyList.Any(enemy => !IsCaveScout(enemy.Id)) &&
         DamagedRepairTarget is { RepairAnimationActive: true } wall ? wall : null;
     public Pos? VisibleRepairingWall => VisibleRepairingSection?.Cell;
     public double RepairAnimationPhase => RepairingWall is not null ? RepairPhase : 0;
