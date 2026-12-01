@@ -23,7 +23,7 @@ public class StandardHousingPilotTests(ITestOutputHelper output)
         if (noHero) arguments.Add("--no-hero");
         if (legacyHousing) arguments.Add("--legacy-housing");
         var config = GodotOptions.Parse(arguments.ToArray()).Config;
-        var game = TestCity.Flat(config: config with { MapWidth = 128, MapHeight = 128 });
+        var game = TestCity.Flat(config: config with { MapWidth = 192, MapHeight = 192 });
         foreach (int cell in game.Map.RoadCells.ToArray())
             game.Map.SetRoad(cell % game.Map.Width, cell / game.Map.Width, false);
         game.Touch();
@@ -31,7 +31,8 @@ public class StandardHousingPilotTests(ITestOutputHelper output)
                     from y in Enumerable.Range(2, game.Map.Height - size - 3).Where(value => value % 8 == 2)
                     from x in Enumerable.Range(2, game.Map.Width - size - 3).Where(value => value % 8 == 2)
                     select new CellRect(x, y, size, size))
-            .FirstOrDefault(area => game.SettlementPlacementError(area) is null);
+            .FirstOrDefault(area => game.Map.CaveFoundingPlacementError(area) is null &&
+                game.SettlementPlacementError(area) is null);
         Assert.True(site.Area > 0, "Fresh normal settings must leave an eligible enclosure away from generated caves.");
         var founded = game.FoundSettlement(site);
         Assert.True(founded.Success, founded.Message);
