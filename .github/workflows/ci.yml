@@ -45,6 +45,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $env:GODOT_EXE --headless --path godot --export-release "Windows" exports/windows/termcity-godot.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check exported Windows startup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $player = (Resolve-Path godot/exports/windows/termcity-godot.exe).Path
+          Push-Location $env:RUNNER_TEMP
+          try {
+            & $player --headless --quit-after 1 -- --smoke-test --seed 42 --size large 2>&1 |
+              Tee-Object -FilePath "$env:RUNNER_TEMP/windows-export-smoke.log"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (!(Select-String -Path "$env:RUNNER_TEMP/windows-export-smoke.log" -SimpleMatch "TERMCITY_GODOT_STARTUP_OK" -Quiet)) {
+              throw "Exported Windows game did not complete startup."
+            }
+          } finally {
+            Pop-Location
+          }
       - name: Upload Windows game
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4.6.2

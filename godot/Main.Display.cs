@@ -223,6 +223,13 @@ public partial class Main
     private static FontFile LoadBundledFont()
     {
         const string path = "res://Assets/DejaVuSansMono.ttf";
+        if (!Godot.FileAccess.FileExists(path))
+        {
+            var imported = ResourceLoader.Load<FontFile>(path);
+            if (imported is null || imported.Data.Length == 0)
+                throw new IOException($"Could not load the bundled map font resource at {path}.");
+            return imported;
+        }
         byte[] data = Godot.FileAccess.GetFileAsBytes(path);
         if (data.Length == 0)
         {

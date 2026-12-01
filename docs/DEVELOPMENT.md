@@ -7256,7 +7256,9 @@ Grain management and Market Cross/Granary placement begin at the permanent Villa
 milestone (500). `CityGame.GrainRequired` gates imports and hunger effects; locked
 grain appears as an unlock label instead of a warning gauge in the sidebar and reports.
 
-The raw bundled DejaVu Sans Mono bytes load directly, without depending on an import cache.
+The raw bundled DejaVu Sans Mono bytes load directly during source-project runs.
+Exported players load Godot's imported `FontFile` resource when the source `.ttf` is absent;
+export include filters do not guarantee that imported source files remain available as raw bytes.
 Startup verifies registered map glyph coverage. Export presets include the font and
 [DejaVu license](../godot/Assets/DejaVu-LICENSE.txt).
 
@@ -7361,7 +7363,10 @@ After a successful Windows CI job, download `termcity-windows-x64` from the work
 **Artifacts** section. Extract the entire ZIP on a Windows x86-64 machine and run
 `termcity-godot.exe`, keeping its `.pck` and accompanying data folders beside it.
 The artifact is a Godot .NET Release export, not the unit-test build output, and is retained
-for 14 days.
+for 14 days. Before uploading, CI checks the exported Windows executable's headless
+startup from outside the source tree, including font loading, glyph coverage and UI
+initialization. It requires `TERMCITY_GODOT_STARTUP_OK` before exiting after one frame;
+this is separate from the full engine smoke suite.
 
 ## Diagnostics and performance
 
