@@ -84,6 +84,8 @@ internal static class QuaterniusHouseSmoke
                     }
                     if (imported && zoom == 0 && rotation == 0)
                         ValidateExterior(view, session, plot, rotation, variant, packet);
+                    if (imported && variant == 1 && zoom == 0)
+                        await VerifyOpenDoor(plot, rotation);
                     if (capture is not null && rotation == 0 && zoom == 0)
                         await Capture(host, Variant(capture, $"layout-{variant}"));
                 }
@@ -173,6 +175,50 @@ internal static class QuaterniusHouseSmoke
         if (imported) ValidateTextureQuality(view);
         if (game.Stats.Population >= 100)
             await HeroPerformanceSmoke.Run(host, capture is null ? null : Variant(capture, "populated"), requireSiege: false);
+
+        async Task VerifyOpenDoor(CellRect plot, int rotation)
+        {
+            int owner = game.Map.Index(plot.X, plot.Y);
+            int original = game.Map.DoorState(owner);
+            var before = view.CaptureHeroCollision(session, game.Hero!.Position);
+            int staticBuilds = view.HeroStaticCollisionBuilds;
+            int houseBuilds = view.HeroHouseCollisionBuilds;
+            var world = view.QuaterniusPlacement(game.Map, plot, rotation);
+            NVector3 At(Vector3 local)
+            {
+                var point = world * local;
+                return new(point.X, point.Y, point.Z);
+            }
+            var outside = At(new(-2, 1, 4));
+            var inside = At(new(-2, 1, 2));
+            Require(before.Obstructed(outside, inside), "The unchanged imported leaf must remain physically closed.");
+            try
+            {
+                typeof(GameMap).GetMethod("SetDoorOpen",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(game.Map, [owner, 0, true]);
+                HeroSmoke.NotifyDoorGeometry(game);
+                await Show();
+                var opened = view.CaptureHeroCollision(session, game.Hero.Position);
+                Require(!opened.Obstructed(outside, inside) && before.Obstructed(outside, inside),
+                    "Opening must move the actual imported leaf while the old collision packet remains closed.");
+                Require(view.HeroStaticCollisionBuilds == staticBuilds &&
+                    view.HeroHouseCollisionBuilds == houseBuilds + 1,
+                    "A door change must not re-index terrain or unrelated retained houses.");
+                Require(view.QuaterniusOpenFaces(1).Count == view.QuaterniusFaces(1).Count &&
+                    view.BuildingRoofGeometry.Any(face => face.Anchor == new Pos(plot.X, plot.Y)),
+                    "The open state must retain all authored triangles and actual picking geometry.");
+                view.ValidateObjectBuffers();
+                if (capture is not null) await Capture(host, Variant(capture, $"door-open-{rotation}"));
+                GD.Print($"TERMCITY_IMPORTED_DOOR rotation={rotation} actual-leaf=moved old-packet=closed static-rebuilds=0 house-rebuilds=1");
+            }
+            finally
+            {
+                HeroSmoke.RestoreDoorState(game.Map, owner, original);
+                HeroSmoke.NotifyDoorGeometry(game);
+                await Show();
+            }
+        }
 
         async Task Show()
         {

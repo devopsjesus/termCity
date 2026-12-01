@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Clipper2" Version="2.0.0" />
     <InternalsVisibleTo Include="TermCity.Tests" />
     <EmbeddedResource Include="../../godot/Assets/OrcMotion/hammer.orcmotion" LogicalName="TermCity.OrcMotion" />
   </ItemGroup>

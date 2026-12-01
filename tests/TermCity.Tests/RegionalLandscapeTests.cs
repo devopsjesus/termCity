@@ -26,15 +26,29 @@ public class RegionalLandscapeTests
         int exterior = trees.Count(cell => !forests.Mask[cell]);
         Assert.True(exterior <= land.Length * .003, $"Exterior trees must remain sparse: {exterior}/{land.Length}.");
         var components = Components(map, forests.Mask);
-        Assert.True(components.Count >= 2, "Forest regions must be distributed rather than one giant patch.");
+        Assert.NotEmpty(components);
         Assert.True(components.Where(size => size >= 16).Sum() >= forests.TargetCells * .9,
             "Forest coverage must form coherent patches, not scattered pixels.");
         var hillMask = new bool[width * height];
         foreach (int cell in hills) hillMask[cell] = true;
         var hillComponents = Components(map, hillMask);
-        Assert.True(hillComponents.Count >= 2, "Hill areas must be distributed around the map.");
+        Assert.NotEmpty(hillComponents);
         Assert.True(hillComponents.Where(size => size >= 16).Sum() >= hills.Length * .9,
             "Hill terrain must form substantial groups, not isolated single-cell peaks.");
+    }
+
+    [Fact]
+    public void BroaderRegionsKeepCoverageButConcentrateSmallMapsIntoOneSubstantialArea()
+    {
+        var map = new GameMap(160, 96, new GameContent());
+        foreach (int seed in new[] { 7, 42, 1234 })
+            foreach (string stage in new[] { "hills", "forest:Tree" })
+            {
+                var regions = LandscapeRegions.Create(new(map, seed), stage, .125);
+                Assert.Equal(1920, regions.Mask.Count(value => value));
+                var components = Components(map, regions.Mask);
+                Assert.InRange(components.Max(), (int)(regions.TargetCells * .85), regions.TargetCells);
+            }
     }
 
     [Fact]

@@ -31,6 +31,38 @@ public class BuildingEntranceTests
     }
 
     [Fact]
+    public void WellKeepsItsPublicPlotButUsesHumanScaleAccessAtEveryRotation()
+    {
+        var game = Flat();
+        var type = game.Map.Content.Buildings.Get("Town Well");
+        for (int rotation = 0; rotation < 4; rotation++)
+        {
+            var area = Place(game, "Town Well", new(40, 40), rotation);
+            Assert.Equal(type.Width * type.Height, area.Area);
+            Assert.Equal(1, BuildingEntranceLayout.ModelScale(type, area, rotation));
+            var entrance = Assert.Single(BuildingEntranceLayout.ForBuilding(game.Map, area, type));
+            Assert.InRange(entrance.Width, WorldScale.HumanRadius * 2, 1.2f);
+            var center = BuildingEntranceLayout.Center(game.Map, area, type);
+            Assert.InRange(Vector3.Distance(center, entrance.Threshold), .6f, 1.1f);
+            Assert.NotEmpty(BuildingEntranceLayout.Accesses(game.Map, area));
+        }
+    }
+
+    [Fact]
+    public void LegacyWellFitsItsSavedSmallPlotWithoutChangingTheFootprint()
+    {
+        var game = Flat();
+        var type = game.Map.Content.Buildings.Get("Town Well");
+        var area = new CellRect(40, 40, 1, 1);
+        game.Map.SetBuildingFootprint(type, area);
+        game.Touch();
+        var entrance = Assert.Single(BuildingEntranceLayout.ForBuilding(game.Map, area, type));
+        Assert.Equal(area, game.Map.BuildingFootprintAt(40, 40));
+        Assert.InRange(entrance.Threshold.Z, 40, 41);
+        Assert.InRange(BuildingEntranceLayout.ModelScale(type, area, 0), .3f, .4f);
+    }
+
+    [Fact]
     public void FoundedHallEntrancesFaceClearSidesRatherThanTheAdjacentWellAndWoodlot()
     {
         var game = Flat();

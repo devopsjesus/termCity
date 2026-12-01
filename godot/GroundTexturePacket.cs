@@ -40,10 +40,12 @@ internal sealed record GroundTexturePacket(int Width, int Height, byte[] Terrain
             {
                 float x = cx * span + column - .5f, y = cy * span + row - .5f;
                 int pixel = (row * shoreSize + column) * 4;
-                shorePixels[pixel] = ShorelineLayout.BankCell(map, cx * span + column - 1, cy * span + row - 1) ? 1 : 0;
+                shorePixels[pixel] = (float)TerrainSprite.WaterDensity(map, cx * span + column - 1, cy * span + row - 1);
                 shorePixels[pixel + 1] = ShorelineLayout.CoastalCellDistance(map, cx * span + column - 1, cy * span + row - 1);
                 shorePixels[pixel + 2] = ShorelineLayout.BeachStrength(x, y);
-                shorePixels[pixel + 3] = 1;
+                shorePixels[pixel + 3] = map.TerrainAt(Math.Clamp(cx * span + column - 1, 0, map.Width - 1),
+                    Math.Clamp(cy * span + row - 1, 0, map.Height - 1)).Name ==
+                    TermCity.Core.Terrain.DefaultTerrains.HillName ? 0 : 1;
             }
         return new(WorldTerrainTexture.DataPixels, WorldTerrainTexture.DataPixels, terrainPixels,
             System.Runtime.InteropServices.MemoryMarshal.AsBytes(flowPixels.AsSpan()).ToArray(),

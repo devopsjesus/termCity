@@ -107,10 +107,16 @@ public partial class PerspectiveCity
         _viewport.AddChild(_selectionHighlightRoof);
     }
 
+    private void SyncSelectionHighlightVisibility(bool heroView)
+    {
+        _selectionHighlightBoxes.Visible = _selectionHighlightRoof.Visible = !heroView;
+    }
+
     private void SyncSelectionHighlight(GameSession session)
     {
+        SyncSelectionHighlightVisibility(session.HeroControlled);
         bool wall = _selection is not null && _selectedWallTop is not null;
-        Pos? selected = session.FixedPlacementToolActive || session.Selection is null || _selection is null ? null :
+        Pos? selected = session.HeroControlled || session.FixedPlacementToolActive || session.Selection is null || _selection is null ? null :
             wall ? session.SelectedWallComponent?.SectionAnchor : _selectedPropertyAnchor;
         int? wallId = wall ? session.SelectedWallComponent?.SectionId : null;
         int geometry = wall ? SiegeGeometryBuilds : GeometryBuilds;

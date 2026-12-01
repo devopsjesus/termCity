@@ -10,6 +10,21 @@ namespace TermCity.GodotApp;
 
 internal static class HeroSmoke
 {
+    internal static void NotifyDoorGeometry(CityGame game) =>
+        typeof(CityGame).GetMethod("Notify",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(game, [false, true, true]);
+
+    internal static void RestoreDoorState(TermCity.Core.World.GameMap map, int owner, int state)
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        if (typeof(TermCity.Core.World.GameMap).GetField("DoorStates", flags)!.GetValue(map) is not Dictionary<int, int> states)
+            throw new InvalidOperationException("The diagnostic doorway state is unavailable.");
+        if (state == 0) states.Remove(owner);
+        else states[owner] = state;
+        typeof(TermCity.Core.World.GameMap).GetMethod("InvalidateTravel", flags)!.Invoke(map, null);
+    }
+
     internal static void VerifyShieldPresentation(Main host)
     {
         var view = host.Map.Perspective!;
@@ -89,8 +104,22 @@ internal static class HeroSmoke
             .Where(mesh => mesh.Name.ToString().StartsWith("HeroArt", StringComparison.Ordinal)).ToArray();
         Require(parts.Length > 0 && parts.All(part => part.Mesh is ArrayMesh mesh && mesh.GetSurfaceCount() == 1 &&
             part.MaterialOverride is StandardMaterial3D { VertexColorUseAsAlbedo: true,
-                Transparency: BaseMaterial3D.TransparencyEnum.Disabled }),
-            "Detailed hero pieces must stay merged, opaque and vertex-colored, not create a node per detail.");
+                Transparency: BaseMaterial3D.TransparencyEnum.Disabled, NoDepthTest: false,
+                CullMode: BaseMaterial3D.CullModeEnum.Back }),
+            "Detailed hero pieces must stay merged, opaque, depth-tested and back-face-culled, not create a node per detail.");
+        foreach (var part in parts.DistinctBy(part => part.Mesh.GetInstanceId()))
+        {
+            using var arrays = part.Mesh.SurfaceGetArrays(0);
+            var vertices = arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array();
+            var normals = arrays[(int)Mesh.ArrayType.Normal].AsVector3Array();
+            for (int i = 0; i < vertices.Length; i += 3)
+            {
+                var winding = (vertices[i + 1] - vertices[i]).Cross(vertices[i + 2] - vertices[i]).Normalized();
+                Require(winding.Dot(normals[i]) < -.999f &&
+                    winding.Dot(normals[i + 1]) < -.999f && winding.Dot(normals[i + 2]) < -.999f,
+                    $"{part.Name}: outward lighting normals must agree with Godot's clockwise front faces, including shield layers and weapon tips.");
+            }
+        }
         var tunic = parts.Single(part => part.Name == "HeroArtTunic");
         using (var arrays = tunic.Mesh.SurfaceGetArrays(0))
         {
@@ -284,9 +313,170 @@ internal static class HeroSmoke
         await Frames(host);
         Require(session.HeroControlled && game.Speed == GameSpeed.Slow, "Possession must force existing Slow/1x.");
         await Entered();
+        await Ready();
+        await VerifyEnemyHealthBars();
+        await VerifyDoorInteraction();
+        var selectionProbe = game.Map.BuildingFootprints.Values.First();
+        var selectionCell = new Pos(selectionProbe.X, selectionProbe.Y);
+        int selectionCityBuilds = view.GeometryBuilds, selectionSiegeBuilds = view.SiegeGeometryBuilds;
+        var selectionCursor = session.Cursor;
+        bool selectionHasCursor = session.HasCursor;
+        try
+        {
+            session.BeginDrag(selectionCell);
+            session.EndSelection();
+            view.Sync(session, host.Map.Size);
+            Require(session.Selection is not null && view.HighlightedStructure is null &&
+                view.HighlightedBoxCount == 0 && view.HighlightedRoofTriangleCount == 0 &&
+                view.IndicatorObjectCount == 0 && view.SelectionVisualFootprint is null && !view.WeaponRangeVisible,
+                "Hero view must suppress command selection tints, outlines and range guides even when a command selection remains in the session.");
+            Require(view.GeometryBuilds == selectionCityBuilds && view.SiegeGeometryBuilds == selectionSiegeBuilds,
+                "Suppressing command selection in hero view must not rebuild city or fortification geometry.");
+        }
+        finally
+        {
+            // Viewport resizing follows visible cursors; restore the fixture, not the camera.
+            session.PlaceCursor(selectionCursor);
+            session.ClearSelection();
+            session.GetType().GetProperty(nameof(session.HasCursor))!.SetValue(session, selectionHasCursor);
+            view.Sync(session, host.Map.Size);
+        }
+        Require(previousCamera == (session.CameraX, session.CameraY, session.ZoomLevel, view.Azimuth, view.Elevation),
+            "The command-selection smoke fixture must not navigate the saved RTS camera.");
         await HeroChartSmoke.Run(host, capture);
         await VerifySky();
         await VerifyShieldLook(frozen: true);
+
+        async Task VerifyEnemyHealthBars()
+        {
+            bool paused = game.Paused;
+            float yaw = view.HeroLookYaw, pitch = view.HeroLookPitch;
+            try
+            {
+                var enemy = game.Settlement!.Enemies.First(enemy => enemy.Health > 0);
+                float targetYaw = MathF.Atan2((float)(hero.X - enemy.X), (float)(hero.Z - enemy.Y));
+                Look(targetYaw, 0);
+                await Frames(host);
+                Require(host.Map.HeroEnemyHealthBarsDrawn > 0,
+                    "A visible living enemy must have a health bar in first person, including at full health.");
+                Require(!host.HeroStatusText.Contains("PAUSED", StringComparison.Ordinal),
+                    "Pausing must remain in the header, not repeat inside the map.");
+                await CaptureScene(Variant("enemy-health"));
+                Look(targetYaw + Mathf.Pi, 0);
+                await Frames(host);
+                Require(host.Map.HeroEnemyHealthBarsDrawn == 0,
+                    "Enemies behind the hero must not project health bars onto the screen.");
+            }
+            finally
+            {
+                Look(yaw, pitch);
+                await Frames(host);
+                game.Paused = paused;
+            }
+
+            void Look(float targetYaw, float targetPitch)
+            {
+                game.Paused = false;
+                host._Input(new InputEventMouseMotion
+                {
+                    Relative = new((view.HeroLookYaw - targetYaw) / .0025f,
+                        (view.HeroLookPitch - targetPitch) / .0025f),
+                });
+                game.Paused = true;
+            }
+        }
+
+        async Task VerifyDoorInteraction()
+        {
+            bool paused = game.Paused;
+            game.Paused = true;
+            session.InteractHeroEntrance(view.HeroLookYaw, view.HeroLookPitch);
+            var retainedPosition = hero.Position;
+            bool retainedGrounded = hero.Grounded;
+            float retainedVelocity = hero.VelocityY, retainedYaw = hero.Yaw;
+            float originalYaw = view.HeroLookYaw, originalPitch = view.HeroLookPitch;
+            var window = host.GetWindow();
+            bool headless = DisplayServer.GetName() == "headless";
+            var originalSize = headless ? window.ContentScaleSize : window.Size;
+            var hall = game.Map.BuildingFootprints.Values.Single(area =>
+                game.Map.BuildingAt(area.X, area.Y)!.Name == "Motte and Bailey");
+            int owner = game.Map.Index(hall.X, hall.Y), originalDoors = game.Map.DoorState(owner);
+            var door = EntranceInteractionLayout.Building(game.Map, hall, game.Map.BuildingAt(hall.X, hall.Y)!)[0];
+            try
+            {
+                SetPosition(door.Threshold + new System.Numerics.Vector3(door.Outward.X, 0, door.Outward.Y) * 1.3f);
+                Set(nameof(HeroState.Grounded), true);
+                Set(nameof(HeroState.VelocityY), 0f);
+                session.SetHeroCollision(view.CaptureHeroCollision(session, hero.Position));
+                float yaw = MathF.Atan2(door.Outward.X, door.Outward.Y);
+                game.Paused = false;
+                host._Input(new InputEventMouseMotion
+                {
+                    Relative = new((view.HeroLookYaw - yaw) / .0025f, view.HeroLookPitch / .0025f),
+                });
+                host.UpdateHeroInteractionHud();
+                Require(host.HeroInteractionFrame.Visible && host.HeroInteractionText == "[E] Close door" &&
+                    host.HeroInteractionFrame.GetThemeStylebox("panel").ContentMarginLeft == TerminalFrame.Inset,
+                    "A reachable actual hall door must display the shared terminal-framed contextual E prompt.");
+                var originalPacket = view.CaptureHeroCollision(session, hero.Position);
+                host._Input(new InputEventKey { Keycode = Key.E, PhysicalKeycode = Key.E, Pressed = true });
+                Require(!game.Map.DoorOpen(owner, 0, true), $"Actual E input must close the aimed hall door: " +
+                    $"message={session.Message} state={host.HeroDiagnosticStatus} feet={hero.Position} target={door.Threshold}.");
+                var closed = view.CaptureHeroCollision(session, hero.Position);
+                Require(originalPacket.Contains(door.Threshold, HeroState.Radius, HeroState.Height) &&
+                    !closed.Contains(door.Threshold, HeroState.Radius, HeroState.Height),
+                    "The E action must update real collision without modifying an old published packet.");
+                host._Input(new InputEventKey { Keycode = Key.E, PhysicalKeycode = Key.E, Pressed = true });
+                Require(game.Map.DoorOpen(owner, 0, true), "A second E input must reopen that same physical door.");
+                await Frames(host);
+                if (capture is not null) await Capture(host, Variant("interaction"));
+                if (headless) window.ContentScaleSize = new(640, Main.MinimumWindowHeight);
+                else window.Size = new(640, 480);
+                await Frames(host);
+                await FocusWindow(host);
+                host.UpdateHeroInteractionHud();
+                var promptBounds = host.HeroInteractionFrame.GetGlobalRect();
+                var mapBounds = host.Map.GetGlobalRect();
+                Require(host.HeroInteractionFrame.Visible &&
+                    promptBounds.Position.X >= mapBounds.Position.X && promptBounds.End.X <= mapBounds.End.X &&
+                    promptBounds.Position.Y >= mapBounds.Position.Y && promptBounds.End.Y <= mapBounds.End.Y &&
+                    !host.HeroInteractionFrame.JoinLeft && !host.HeroInteractionFrame.JoinRight,
+                    "The compact contextual prompt must keep its closed terminal frame inside a narrow map panel.");
+                if (capture is not null) await Capture(host, Variant("interaction-narrow"));
+                GD.Print("TERMCITY_HERO_INTERACTION input=E hall=close/open frame=TerminalFrame collision=authoritative");
+            }
+            finally
+            {
+                game.Paused = true;
+                session.InteractHeroEntrance(view.HeroLookYaw, view.HeroLookPitch);
+                SetPosition(retainedPosition);
+                Set(nameof(HeroState.Grounded), retainedGrounded);
+                Set(nameof(HeroState.VelocityY), retainedVelocity);
+                Set(nameof(HeroState.Yaw), retainedYaw);
+                RestoreDoorState(game.Map, owner, originalDoors);
+                NotifyDoorGeometry(game);
+                session.SetHeroCollision(view.CaptureHeroCollision(session, hero.Position));
+                game.Paused = false;
+                host._Input(new InputEventMouseMotion
+                {
+                    Relative = new((view.HeroLookYaw - originalYaw) / .0025f,
+                        (view.HeroLookPitch - originalPitch) / .0025f),
+                });
+                game.Paused = paused;
+                if (headless) window.ContentScaleSize = originalSize;
+                else window.Size = originalSize;
+                await Frames(host);
+                await FocusWindow(host);
+            }
+
+            void Set(string property, object value) => typeof(HeroState).GetProperty(property)!.SetValue(hero, value);
+            void SetPosition(System.Numerics.Vector3 position)
+            {
+                Set(nameof(HeroState.X), position.X);
+                Set(nameof(HeroState.Y), position.Y);
+                Set(nameof(HeroState.Z), position.Z);
+            }
+        }
         game.Paused = false;
         await Ticks(10);
         var start = hero.Position;
@@ -345,6 +535,7 @@ internal static class HeroSmoke
             session.UpdateResponsive(0);
             await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
         }
+
         long pausedTick = hero.Tick;
         await Frames(host);
         Require(hero.Tick == pausedTick, "Pause must freeze hero ticks after retained work drains.");
@@ -594,6 +785,7 @@ internal static class HeroSmoke
             var position = hero.Position;
             long tick = hero.Tick;
             double mismatch = 0;
+            int sample = 0;
             try
             {
                 foreach (float offset in new[] { .02f, .04f, .06f, .04f, .02f, 0, .6f, -.6f, .6f, -.6f, 0 })
@@ -608,6 +800,8 @@ internal static class HeroSmoke
                     await Frames(host);
                     VerifyShieldPresentation(host);
                     mismatch = Math.Max(mismatch, Math.Abs(MathF.IEEERemainder(view.HeroLookYaw - hero.Yaw, MathF.Tau)));
+                    Require(frozen || hero.Blocking, "Raised shield look samples must retain actual held block input.");
+                    await Capture(host, Variant($"shield-look-{(frozen ? "lowered" : "raised")}-{sample++:00}"));
                 }
                 if (frozen)
                     Require(hero.Position == position && hero.Tick == tick && mismatch > .5,

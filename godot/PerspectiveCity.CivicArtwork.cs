@@ -15,18 +15,38 @@ public partial class PerspectiveCity
             Box(center + new Vector3(part.Center.X, part.Center.Y, part.Center.Z),
                 new(part.Size.X, part.Size.Y, part.Size.Z), part.Color, anchor);
         var hall = HallArtwork.Layout(width, depth, _buildingModelScale);
+        var steps = HallEntranceLayout.Steps(hall, _buildingModelScale);
         float courtWidth = area.Width * .93f, courtDepth = area.Height * .93f;
         float sideWidth = (courtWidth - hall.Width) / 2, endDepth = (courtDepth - hall.Depth) / 2;
         foreach (int side in new[] { -1, 1 })
         {
             if (sideWidth > 0)
-                Box(center + new Vector3(side * (courtWidth + hall.Width) / 4, .035f, 0),
-                    new(sideWidth, .06f, courtDepth), 0x8c8b74, anchor);
+            {
+                float x = side * (courtWidth + hall.Width) / 4;
+                if (side < 0)
+                    Box(center + new Vector3(x, .035f, 0),
+                        new(sideWidth, .06f, courtDepth), 0x8c8b74, anchor);
+                else
+                {
+                    float opening = steps[0].Size.Z + .04f;
+                    float wing = (courtDepth - opening) / 2;
+                    if (wing > 0)
+                        foreach (int end in new[] { -1, 1 })
+                            Box(center + new Vector3(x, .035f, end * (opening + wing) / 2),
+                                new(sideWidth, .06f, wing), 0x8c8b74, anchor);
+                }
+            }
             if (endDepth > 0)
                 Box(center + new Vector3(0, .035f, side * (courtDepth + hall.Depth) / 4),
                     new(Math.Min(courtWidth, hall.Width), .06f, endDepth), 0x8c8b74, anchor);
         }
-        foreach (var part in HallArtwork.Parts(hall))
+        int owner = _constructionGame?.Map.Index(anchor.X, anchor.Y) ?? -1;
+        foreach (var part in HallArtwork.Parts(hall,
+            _constructionGame?.Map.DoorOpen(owner, 0, true) ?? true,
+            _constructionGame?.Map.DoorOpen(owner, 1, true) ?? true))
+            Box(center + new Vector3(part.Center.X, part.Center.Y, part.Center.Z),
+                new(part.Size.X, part.Size.Y, part.Size.Z), part.Color, anchor);
+        foreach (var part in steps)
             Box(center + new Vector3(part.Center.X, part.Center.Y, part.Center.Z),
                 new(part.Size.X, part.Size.Y, part.Size.Z), part.Color, anchor);
         CivicRoof(center + Vector3.Up * hall.Eaves, hall.Width + .14f, hall.Depth + .14f,
@@ -73,15 +93,28 @@ public partial class PerspectiveCity
         }
     }
 
-    private void WellDetails(Vector3 center, Pos anchor)
+    private void WellDetails(Vector3 center, CellRect area, Pos anchor)
     {
-        Box(center + new Vector3(0, .74f, 0), new(.61f, .045f, .045f), HouseAppearance.TimberColor, anchor);
-        Box(center + new Vector3(0, .62f, 0), new(.016f, .24f, .016f), 0xa69666, anchor);
-        Box(center + new Vector3(.33f, .69f, 0), new(.035f, .14f, .035f), HouseAppearance.TimberColor, anchor);
-        Box(center + new Vector3(.36f, .63f, 0), new(.09f, .035f, .035f), HouseAppearance.SillColor, anchor);
-        var trough = center + new Vector3(-.39f, .10f, .12f);
-        Box(trough, new(.16f, .12f, .40f), 0xa4a599, anchor);
-        Box(trough + Vector3.Up * .065f, new(.10f, .015f, .32f), 0x304b53, anchor);
+        Box(center + new Vector3(0, 1.75f, 0), new(1.52f, .10f, .10f), HouseAppearance.TimberColor, anchor);
+        Box(center + new Vector3(0, 1.25f, 0), new(.035f, .90f, .035f), 0xa69666, anchor);
+        Box(center + new Vector3(.82f, 1.60f, 0), new(.08f, .30f, .08f), HouseAppearance.TimberColor, anchor);
+        Box(center + new Vector3(.93f, 1.45f, 0), new(.24f, .08f, .08f), HouseAppearance.SillColor, anchor);
+        var trough = center + new Vector3(-1.12f, .20f, .18f);
+        Box(trough, new(.40f, .30f, .90f), 0xa4a599, anchor);
+        Box(trough + Vector3.Up * .16f, new(.28f, .025f, .76f), 0x304b53, anchor);
+        if (area.Width < 4 || area.Height < 4) return;
+        foreach (int side in new[] { -1, 1 })
+        {
+            var bed = center + new Vector3(side * (area.Width / 2f - .55f), .035f, -.65f);
+            Box(bed, new(.70f, .06f, 1.40f), 0x4d6241, anchor);
+            foreach (float z in new[] { -.42f, 0, .42f })
+            {
+                var flower = bed + new Vector3(side * .10f, .13f, z);
+                Box(flower, new(.045f, .22f, .045f), 0x536b42, anchor);
+                Box(flower + Vector3.Up * .12f, new(.18f, .065f, .18f),
+                    z == 0 ? 0xb5a570 : 0x9e8593, anchor);
+            }
+        }
     }
 
     private void CommonLandDetails(Vector3 center, float width, float depth, bool charcoal, Pos anchor)

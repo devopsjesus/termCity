@@ -135,7 +135,7 @@ public sealed partial class GameSession
     }
     public string? FixedPlacementWarning => WallToolActive ? WallPlacementHint : SettlementToolActive
         ? _settlementAnchor is null ? "Motte and Bailey: click the first corner of the enclosure."
-            : $"{Preview!.Area.Width}x{Preview.Area.Height} bailey, {Fmt.Money(Preview.Quote.Cost)}; click or Enter to found; Esc cancels."
+            : $"{Preview!.Area.Width}x{Preview.Area.Height} bailey, {Fmt.Money(Preview.Quote.Cost)}; click or Enter to found; Esc resets the first corner."
         : WallDefenseToolActive ? $"{Preview!.Name}: choose an intact wall top; R flips a new wall's defended face; Enter mounts; Esc cancels."
         : Preview?.Template is not null ? Preview.Summary + "; click or Enter to place."
         : BuildingPlacementWarning;

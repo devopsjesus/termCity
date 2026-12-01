@@ -168,6 +168,7 @@ public partial class PerspectiveCity
     }
 
     private Material ObjectPoolMaterial(ObjectPoolKey key) =>
+        TryNaturalMaterial(key.Material, out var natural) ? natural :
         _quaterniusModelMaterials.TryGetValue(key.Model, out var imported) ? imported :
         key.Material == -1 ? _instanceUnshadedMaterial :
         key.Material == -2 ? _instanceColorMaterial : Material(key.Material, solid: true);

@@ -85,10 +85,13 @@ public class HeroMovementTests
     }
 
     [Theory]
-    [InlineData(30)]
-    [InlineData(60)]
-    [InlineData(120)]
-    public void MovementUsesFixedStepsAcrossInputRates(int rate)
+    [InlineData(30, false)]
+    [InlineData(60, false)]
+    [InlineData(120, false)]
+    [InlineData(30, true)]
+    [InlineData(60, true)]
+    [InlineData(120, true)]
+    public void MovementUsesFixedStepsAcrossInputRates(int rate, bool sprint)
     {
         var game = HeroPrototypeTests.Founded();
         game.Paused = false; game.Speed = GameSpeed.Slow;
@@ -96,11 +99,11 @@ public class HeroMovementTests
         float start = game.Hero.Z;
         for (int i = 1; i <= rate; i++)
         {
-            game.ApplyHeroInput(new(i, 1, 0, 0, HeroButtons.None), true, Floor());
+            game.ApplyHeroInput(new(i, 1, 0, 0, sprint ? HeroButtons.Sprint : HeroButtons.None), true, Floor());
             game.Update(1.0 / rate);
         }
         Assert.Equal(60, game.Hero.Tick);
-        Assert.Equal(start - 2.5f, game.Hero.Z, 3);
+        Assert.Equal(start - (sprint ? 5.2f : 3.2f), game.Hero.Z, 3);
     }
 
     [Fact]
@@ -110,6 +113,7 @@ public class HeroMovementTests
         game.Paused = false; game.Speed = GameSpeed.Slow;
         var floor = Floor();
         var hero = game.Hero!;
+        hero.SetPosition(new(35, 0, 40));
         game.ApplyHeroInput(new(1, 0, 0, 0, HeroButtons.Jump), true, floor);
         game.Update(1.0 / 60);
         Assert.False(hero.Grounded);
@@ -151,7 +155,10 @@ public class HeroMovementTests
         int money = game.Money;
         game.Update(1.0 / 60);
         Assert.True(hero.Incapacitated);
-        game.HeroCollision = Floor();
+        game.HeroCollision = new(Floor().Bounds, boxes: [
+            new(new(64, -.5f, 64), new(128, 1, 128), Quaternion.Identity),
+            new(new(hero.RallyX, hero.RallyY / 2, hero.RallyZ),
+                new(1, hero.RallyY, 1), Quaternion.Identity)]);
         for (int i = 0; i < 61; i++) game.Update(1.0 / 60);
         Assert.False(hero.Incapacitated);
         Assert.Equal(money, game.Money);
@@ -160,7 +167,7 @@ public class HeroMovementTests
     }
 
     [Fact]
-    public void WaterContactIncapacitatesButStandingAboveItDoesNot()
+    public void ShallowWaterWadesAtFiftyFivePercentWithoutSprintOrRollButDecksStayDry()
     {
         var game = HeroPrototypeTests.Founded();
         game.Paused = false; game.Speed = GameSpeed.Slow;
@@ -170,12 +177,22 @@ public class HeroMovementTests
         game.ApplyHeroInput(new(1, 0, 0, 0, HeroButtons.None), true, Floor());
         game.Update(1.0 / 60);
         Assert.False(hero.Incapacitated);
+        Assert.False(hero.IsWading);
         hero.SetPosition(new(35.5f, -.04f, 40.5f));
         game.HeroCollision = new(new(new(0, -10, 0), new(128, 100, 128)),
             boxes: [new(new(64, -.54f, 64), new(128, 1, 128), Quaternion.Identity)]);
-        game.Update(1.0 / 60);
-        Assert.True(hero.Incapacitated);
-        Assert.Equal(15, hero.RecoverySeconds);
+        game.ApplyHeroInput(new(2, 1, 0, 0, HeroButtons.Sprint | HeroButtons.Roll), true, game.HeroCollision);
+        for (int i = 0; i < 12; i++) game.Update(1.0 / 60);
+        Assert.True(hero.IsWading);
+        Assert.Equal(40.5f - 3.2f * .55f * .2f, hero.Z, 3);
+        Assert.Equal(0, hero.RollSeconds);
+        Assert.Equal(HeroState.MaximumStamina, hero.Stamina);
+        Assert.Equal(HeroState.MaximumHealth, hero.Health);
+        Assert.Equal(0, hero.WaterRescueSequence);
+        Assert.True(game.CreateSimulationSnapshot().Hero!.IsWading);
+        var loaded = TermCity.Core.Persistence.SaveGameStore.Deserialize(TermCity.Core.Persistence.SaveGameStore.Serialize(game));
+        Assert.True(loaded.Hero!.IsWading);
+        Assert.Equal(hero.Position, loaded.Hero.Position);
     }
 
     [Fact]

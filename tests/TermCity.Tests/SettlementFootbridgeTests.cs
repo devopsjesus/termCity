@@ -94,6 +94,100 @@ public class SettlementFootbridgeTests
     }
 
     [Fact]
+    public void IncompleteProgressRetainsRoutesWhileCompletionPublishesAnIndependentCrossing()
+    {
+        var game = RiverTown();
+        Assert.True(SettlementFootbridges.Advance(game.Map));
+        var bridge = Assert.Single(game.Map.Footbridges);
+        int source = game.Map.Index(bridge.Start.X, bridge.Start.Y);
+        int destination = game.Map.Index(bridge.End.X, bridge.End.Y);
+        var before = TravelRoutes.Compute(game.Map, [source]);
+        var costs = (double[])before.Cost.Clone();
+        var owners = (int[])before.Source.Clone();
+        var next = (int[])before.Next.Clone();
+        Assert.True(double.IsPositiveInfinity(costs[destination]));
+        var worker = game.CreateSimulationSnapshot();
+        var oldSnapshot = game.CreateSimulationSnapshot();
+        int navigation = worker.Map.NavigationVersion;
+        for (int progress = 1; progress < SettlementFootbridge.ConstructionDays; progress++)
+        {
+            Assert.True(SettlementFootbridges.Advance(worker.Map));
+            Assert.Equal(progress, Assert.Single(worker.Map.Footbridges).Progress);
+            Assert.Equal(navigation, worker.Map.NavigationVersion);
+            Assert.Same(before, TravelRoutes.Compute(worker.Map, [source]));
+            Assert.False(worker.Settlement!.AcceptsArrivals(worker, new(55, 60)));
+            Assert.All(bridge.Cells().Skip(1).SkipLast(1), cell =>
+                Assert.False(TravelRoutes.Walkable(worker.Map, worker.Map.Index(cell.X, cell.Y))));
+            CheckFresh();
+        }
+        Assert.True(SettlementFootbridges.Advance(worker.Map));
+        Assert.True(worker.Map.NavigationVersion > navigation);
+        var completed = TravelRoutes.Compute(worker.Map, [source]);
+        Assert.NotSame(before, completed);
+        Assert.True(double.IsFinite(completed.Cost[destination]));
+        Assert.True(worker.Settlement!.AcceptsArrivals(worker, new(55, 60)));
+        CheckFresh();
+        game.PublishSimulationSnapshot(worker, []);
+        Assert.True(Assert.Single(game.Map.Footbridges).Complete);
+        Assert.Same(completed, TravelRoutes.Compute(game.Map, [source]));
+        Assert.Equal(0, Assert.Single(oldSnapshot.Map.Footbridges).Progress);
+        Assert.Same(before, TravelRoutes.Compute(oldSnapshot.Map, [source]));
+        Assert.Equal(costs, before.Cost);
+        Assert.Equal(owners, before.Source);
+        Assert.Equal(next, before.Next);
+
+        void CheckFresh()
+        {
+            var fresh = worker.CreateSimulationSnapshot();
+            fresh.Map.InvalidateTravel();
+            var expected = TravelRoutes.Compute(fresh.Map, [source]);
+            var actual = TravelRoutes.Compute(worker.Map, [source]);
+            Assert.Equal(expected.Cost, actual.Cost);
+            Assert.Equal(expected.Source, actual.Source);
+            Assert.Equal(expected.Next, actual.Next);
+        }
+    }
+
+    [Fact]
+    public void ServiceRoutingAcrossBridgeProgressMatchesFreshAnalysisWithoutMutatingPriorServices()
+    {
+        var game = RiverTown();
+        Assert.True(SettlementFootbridges.Advance(game.Map));
+        var bridge = Assert.Single(game.Map.Footbridges);
+        var well = game.Map.Content.Buildings.Get("Town Well");
+        game.Map.SetBuildingFootprint(well, well.FootprintAt(bridge.Start.X < bridge.End.X ? 60 : 80, 60));
+        game.Touch();
+        var services = CityServices.Compute(game.Map, game.Network, game.Config, _ => 1, elapsedDays: 100);
+        int destination = game.Map.Index(bridge.End.X, bridge.End.Y);
+        double before = services.ResponseDays(TermCity.Core.Buildings.ServiceKind.Water, destination);
+        Assert.True(double.IsPositiveInfinity(before));
+        var retained = game.Map.TravelCache.ToArray();
+        for (int progress = 1; progress <= SettlementFootbridge.ConstructionDays; progress++)
+        {
+            Assert.True(SettlementFootbridges.Advance(game.Map));
+            var actual = CityServices.Compute(game.Map, game.Network, game.Config, _ => 1,
+                elapsedDays: 100 + progress, previous: services);
+            if (progress < SettlementFootbridge.ConstructionDays)
+                foreach (var (key, routes) in retained) Assert.Same(routes, game.Map.TravelCache[key]);
+            var fresh = game.CreateSimulationSnapshot();
+            fresh.Map.InvalidateTravel();
+            var expected = CityServices.Compute(fresh.Map, fresh.Network, fresh.Config, _ => 1,
+                elapsedDays: 100 + progress);
+            foreach (var kind in TermCity.Core.Buildings.ServiceKinds.All)
+                for (int cell = 0; cell < game.Map.Width * game.Map.Height; cell++)
+                {
+                    Assert.Equal(expected.ResponseDays(kind, cell), actual.ResponseDays(kind, cell));
+                    Assert.Equal(expected.HasArrived(kind, cell), actual.HasArrived(kind, cell));
+                    Assert.Equal(expected.WorkloadAt(kind, cell), actual.WorkloadAt(kind, cell));
+                    Assert.Equal(expected.Coverage(kind, cell), actual.Coverage(kind, cell));
+                }
+            Assert.Equal(progress == SettlementFootbridge.ConstructionDays,
+                double.IsFinite(actual.ResponseDays(TermCity.Core.Buildings.ServiceKind.Water, destination)));
+            Assert.Equal(before, services.ResponseDays(TermCity.Core.Buildings.ServiceKind.Water, destination));
+        }
+    }
+
+    [Fact]
     public void WideCrossingsAndWallGratesCannotBecomeFootbridges()
     {
         var game = RiverTown(9);

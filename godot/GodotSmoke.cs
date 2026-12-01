@@ -354,19 +354,113 @@ internal static class GodotSmoke
     internal static async Task VerifyInterface(Main host, string? capture)
     {
         var window = host.GetWindow();
+        host.Session.Game.Paused = true;
+        while (host.Session.BackgroundSimulationPending || host.Session.PendingSimulationSeconds > 0)
+        {
+            host.Session.UpdateResponsive(0);
+            await Task.Delay(1);
+        }
         host.Session.SetZoom(GameSession.ThreeQuarterZoom);
         bool headless = DisplayServer.GetName() == "headless";
+        var panel = Descendants(host).OfType<CityPanel>().Single();
+        var sidebarScroll = Descendants(panel).OfType<ScrollContainer>().Single();
+        var map = host.Session.Game.Map;
+        var building = map.Content.Buildings.Get("Stone Home");
+        Pos AddInspectionFixture(BuildingType type)
+        {
+            var cell = Enumerable.Range(0, map.Width * map.Height).Select(map.PosOf).First(candidate =>
+                type.FootprintAt(candidate.X, candidate.Y).Cells().All(p => map.InBounds(p) &&
+                    host.Session.Game.CanBuildOn(p.X, p.Y) && map.FeatureAt(p.X, p.Y) is null));
+            map.SetBuildingFootprint(type, type.FootprintAt(cell.X, cell.Y));
+            return cell;
+        }
+        static void VerifyKeyColumn(GridContainer city, GridContainer building)
+        {
+            float divider = city.GetChild<Control>(0).GetGlobalRect().End.X;
+            foreach (var cell in building.GetChildren().OfType<Control>().Where((_, index) => index % 2 == 0))
+                Require(Math.Abs(cell.GetGlobalRect().End.X - divider) < .1f,
+                    $"Building key borders must align with CITY. city={divider} building={cell.GetGlobalRect().End.X}");
+        }
+        var buildingCell = AddInspectionFixture(building);
+        var serviceCell = AddInspectionFixture(map.Content.Buildings.Get("Fire Watch"));
+        host.Session.Game.Touch();
         foreach (int width in new[] { 960, 640 })
         {
             foreach (int fontSize in new[] { Main.MinFontSize, Main.DefaultFontSize, Main.MaxFontSize })
             {
+                host.Session.ClearSelection();
+                sidebarScroll.ScrollVertical = 0;
                 host.SetFontSize(fontSize);
                 var size = new Vector2I(width, Main.MinimumWindowHeight) * fontSize / Main.MinFontSize;
                 if (headless) window.ContentScaleSize = size;
                 else window.Size = size;
                 await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
                 await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+                var unselectedMinimapSize = panel.Minimap.Picture.Size;
+                host.Session.BeginDrag(buildingCell);
+                host.Session.EndSelection();
+                await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+                await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+                Require(panel.Minimap.Picture.Size.DistanceTo(unselectedMinimapSize) < 1,
+                    $"Selecting a building must preserve the minimap's visible unselected size; details scroll instead. " +
+                    $"width={width} font={fontSize} before={unselectedMinimapSize} after={panel.Minimap.Picture.Size}");
                 VerifySidebarTables(host);
+                var selection = Descendants(panel).OfType<VBoxContainer>()
+                    .Single(node => node.Name == "SelectedBuildingSection");
+                var heading = selection.GetNode<PanelContainer>("SelectedBuildingHeader");
+                var name = heading.GetChild<Label>(0);
+                var table = selection.GetNode<GridContainer>("SelectedBuildingTable");
+                var labels = table.GetChildren().OfType<PanelContainer>().Select(cell => cell.GetChild<Label>(0)).ToArray();
+                var expectedCells = SidebarReport.SelectedBuildingRows(host.Session).SelectMany(row => row).ToArray();
+                var city = Descendants(panel).OfType<GridContainer>().Single(node => node.Name == "CityTable");
+                bool selectionFits = selection.IsVisibleInTree() &&
+                    name.Text == SidebarReport.SelectedBuilding(host.Session) &&
+                    heading is TerminalFrame && heading.GetGlobalRect().Encloses(name.GetGlobalRect()) &&
+                    name.GetThemeColor("font_color") == new Color("#70b7ff") &&
+                    labels[0].Text == "Type" && labels[1].Text == "Homesteads" &&
+                    !Descendants(selection).OfType<Label>().Any(label => label.Text == "SELECTED BUILDING") &&
+                    labels.Length == expectedCells.Length &&
+                    labels.Zip(expectedCells).All(pair => pair.First.Text == pair.Second.Text &&
+                        pair.First.GetThemeColor("font_color") == new Color(pair.Second.Color.R / 255f,
+                            pair.Second.Color.G / 255f, pair.Second.Color.B / 255f)) &&
+                    selection.GlobalPosition.Y >= city.GetGlobalRect().End.Y &&
+                    table.GlobalPosition.Y >= name.GetGlobalRect().End.Y &&
+                    selection.GlobalPosition.X >= panel.GlobalPosition.X - 1 &&
+                    selection.GetGlobalRect().End.X <= panel.GetGlobalRect().End.X + 1 &&
+                    labels.Append(name).All(label => label.GetVisibleLineCount() == label.GetLineCount()) &&
+                    labels.All(label => label.MouseDefaultCursorShape != Control.CursorShape.PointingHand &&
+                        !label.Text.Contains("day journey", StringComparison.Ordinal));
+                if (!selectionFits)
+                    await SettlementSmoke.Capture(host, capture is null ? null :
+                        Path.ChangeExtension(capture, ".selection-failure.png"));
+                Require(selectionFits,
+                    $"Selected building details must wrap beneath CITY without horizontal clipping or report links. " +
+                    $"width={width} font={fontSize} visible={selection.IsVisibleInTree()} " +
+                    $"cursor={host.Session.Cursor} building={buildingCell} " +
+                    $"name='{name.Text}' expected='{SidebarReport.SelectedBuilding(host.Session)}' " +
+                    $"panel={panel.GetGlobalRect()} section={selection.GetGlobalRect()} city={city.GetGlobalRect()} " +
+                    $"cells={labels.Length}/{expectedCells.Length} " +
+                    $"name-lines={name.GetVisibleLineCount()}/{name.GetLineCount()}");
+                VerifyKeyColumn(city, table);
+                for (int index = 0; index < labels.Length; index++)
+                {
+                    var style = (StyleBoxFlat)labels[index].GetParent<Control>().GetThemeStylebox("panel");
+                    Require(style.BorderColor == Colors.White &&
+                        style.BgColor == (index / 2 % 2 == 0 ? Colors.Black : new Color("#101010")) &&
+                        style.BorderWidthLeft == (index % 2 == 0 ? 1 : 0) &&
+                        style.BorderWidthTop == (index < 2 ? 1 : 0) &&
+                        style.BorderWidthRight == 1 && style.BorderWidthBottom == 1,
+                        "Selected building details must reuse CITY's single-white grid and alternating black rows.");
+                }
+                var footer = Descendants(host).OfType<Label>().Single(label => label.Name == "Status");
+                string expectedFooter = host.Session.HasCursor
+                    ? $"Inspect: {CellInspector.Location(host.Session.Game, host.Session.Cursor)}" : "";
+                Require(footer.Text == expectedFooter &&
+                    !Descendants(host).OfType<Label>().Any(label =>
+                        (label.Name == "PeasantStatus" || label.Name == "PlacementStatus") && label.IsVisibleInTree()),
+                    "The normal footer must contain only coordinates and terrain, not selection, petitions or notices.");
+                Require(!host.HeroStatusText.Contains("PAUSED", StringComparison.Ordinal),
+                    "The map must not repeat the header's paused indicator.");
                 var zoom = Descendants(host).OfType<Label>().Single(label => label.Name == "ZoomIndicator");
                 Require(zoom.Text == "0.75x" && zoom.GetParent<Control>().GetGlobalRect().Encloses(zoom.GetGlobalRect()),
                     "The 0.75x zoom label must fit its terminal frame at narrow widths and every font scale.");
@@ -380,7 +474,49 @@ internal static class GodotSmoke
                     "The enlarged debug toolbar must fit inside the map.");
                 await SettlementSmoke.Capture(host, capture is null ? null :
                     Path.ChangeExtension(capture, $".sidebar-{width}-font{fontSize}.png"));
+                sidebarScroll.EnsureControlVisible(labels[^1]);
+                await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+                await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+                Require(sidebarScroll.GetGlobalRect().Grow(1).Encloses(labels[^1].GetGlobalRect()),
+                    "The final building detail must remain fully accessible by scrolling, including narrow windows.");
+                await SettlementSmoke.Capture(host, capture is null ? null :
+                    Path.ChangeExtension(capture, $".sidebar-details-{width}-font{fontSize}.png"));
+                if (width == 640 && fontSize == Main.MinFontSize)
+                {
+                    host.Session.BeginDrag(serviceCell);
+                    host.Session.EndSelection();
+                    await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+                    await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+                    labels = table.GetChildren().OfType<PanelContainer>().Select(cell => cell.GetChild<Label>(0)).ToArray();
+                    expectedCells = SidebarReport.SelectedBuildingRows(host.Session).SelectMany(row => row).ToArray();
+                    Require(labels.Select(label => label.Text).SequenceEqual(expectedCells.Select(cell => cell.Text)) &&
+                        labels.Any(label => label.Text == "Staffing") && labels.Any(label => label.Text == "Workload") &&
+                        labels.All(label => label.GetVisibleLineCount() == label.GetLineCount() &&
+                            label.GetGlobalRect().End.X <= panel.GetGlobalRect().End.X + 1),
+                        "Switching from housing to a service must refresh and wrap its applicable details at narrow width.");
+                    VerifyKeyColumn(city, table);
+                    sidebarScroll.EnsureControlVisible(labels[^1]);
+                    await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+                    await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+                    bool workloadVisible = sidebarScroll.GetGlobalRect().Grow(1).Encloses(labels[^1].GetGlobalRect());
+                    if (!workloadVisible)
+                        await SettlementSmoke.Capture(host, capture is null ? null :
+                            Path.ChangeExtension(capture, ".service-scroll-failure.png"));
+                    Require(workloadVisible,
+                        $"Staffing/workload details must remain accessible through the sidebar scroll. " +
+                        $"scroll={sidebarScroll.GetGlobalRect()} workload={labels[^1].GetGlobalRect()} " +
+                        $"offset={sidebarScroll.ScrollVertical} range={sidebarScroll.GetVScrollBar().MaxValue} " +
+                        $"page={sidebarScroll.GetVScrollBar().Page} table={table.GetRect()}/{table.GetCombinedMinimumSize()}");
+                    await SettlementSmoke.Capture(host, capture is null ? null :
+                        Path.ChangeExtension(capture, ".sidebar-service-640.png"));
+                }
             }
+            var empty = Enumerable.Range(0, map.Width * map.Height).Select(map.PosOf)
+                .First(cell => map.BuildingAt(cell.X, cell.Y) is null);
+            host.Session.BeginDrag(empty);
+            host.Session.EndSelection();
+            Require(!Descendants(panel).OfType<VBoxContainer>().Single(node => node.Name == "SelectedBuildingSection").Visible,
+                "Selecting empty ground must clear the building sidebar.");
         }
         host.SetFontSize(Main.MinFontSize);
         if (headless) window.ContentScaleSize = new(960, Main.MinimumWindowHeight);
@@ -427,6 +563,9 @@ internal static class GodotSmoke
         await VerifyRoadPlacementWorkflow(host, capturePath);
         await VerifyHighwayBorderCoverage(host, capturePath);
         await VerifyBankColors(host, capturePath);
+        await VerifyClosedTerrainEdges(host, capturePath);
+        await VerifyRiverBeaches(host, capturePath);
+        await VerifyShoreRoadSeams(host, capturePath);
         await VerifyNaturalInclineBanks(host, capturePath);
         await VerifyNaturalBridgeBanks(host, capturePath);
         map = session.Game.Map;
@@ -682,9 +821,6 @@ internal static class GodotSmoke
         await VerifyPlacementMapNavigation(host, capturePath);
         await VerifyZoneTerraceTops(host, capturePath);
         await VerifyZonesExcludeRoads(host, capturePath);
-        await VerifyClosedTerrainEdges(host, capturePath);
-        await VerifyRiverBeaches(host, capturePath);
-        await VerifyShoreRoadSeams(host, capturePath);
         await VerifyHillRoadRamps(host, capturePath);
         await VerifyDiagonalHillCuts(host, capturePath);
         await VerifyBridgeRendering(host, capturePath);
@@ -2722,43 +2858,64 @@ internal static class GodotSmoke
         var map = session.Game.Map;
         var view = host.Map.Perspective!;
         double originalZoom = session.ZoomLevel;
+        float originalAzimuth = view.Azimuth;
         var origin = Enumerable.Range(0, map.Width * map.Height).Select(map.PosOf).Where(p =>
-            p.X >= 4 && p.X < map.Width - 16 && p.Y >= 4 && p.Y < map.Height - 12 &&
-            new CellRect(p.X, p.Y, 13, 9).Cells().All(cell => session.Game.CanBuildOn(cell.X, cell.Y)))
+            p.X >= 4 && p.X < map.Width - 16 && p.Y >= 4 && p.Y < map.Height - 18 &&
+            new CellRect(p.X, p.Y, 13, 15).Cells().All(cell => session.Game.CanBuildOn(cell.X, cell.Y)))
             .OrderBy(p => Math.Abs(p.X - map.Width / 2) + Math.Abs(p.Y - map.Height / 2)).First();
-        var area = new CellRect(origin.X, origin.Y, 13, 9);
+        var area = new CellRect(origin.X, origin.Y, 13, 15);
         var original = area.Cells().Select(p => (Position: p, Feature: map.FeatureAt(p.X, p.Y))).ToArray();
-        foreach (var cell in area.Cells()) map.SetFeature(cell.X, cell.Y, null);
-        foreach (var shape in Enum.GetValues<TreeShape>())
+        try
         {
-            var target = new Pos(origin.X + 2 + (int)shape % 3 * 4, origin.Y + 2 + (int)shape / 3 * 4);
-            var cell = area.Cells().Where(p => TreeAppearance.At(p.X * 5 + 2, p.Y * 5 + 2).Shape == shape)
-                .OrderBy(p => Math.Abs(p.X - target.X) + Math.Abs(p.Y - target.Y)).First();
-            map.SetFeature(cell.X, cell.Y, map.Content.Features.Get("Tree"));
+            foreach (var cell in area.Cells()) map.SetFeature(cell.X, cell.Y, null);
+            foreach (var shape in Enum.GetValues<TreeShape>())
+            {
+                var target = new Pos(origin.X + 2 + (int)shape % 3 * 4, origin.Y + 2 + (int)shape / 3 * 4);
+                var cell = area.Cells().Where(p => TreeAppearance.At(p.X * 5 + 2, p.Y * 5 + 2).Shape == shape)
+                    .OrderBy(p => Math.Abs(p.X - target.X) + Math.Abs(p.Y - target.Y)).First();
+                map.SetFeature(cell.X, cell.Y, map.Content.Features.Get("Tree"));
+            }
+            for (int variant = 0; variant < 6; variant++)
+            {
+                var target = new Pos(origin.X + 1 + variant * 2, origin.Y + 12);
+                var cell = area.Cells().Where(p => map.FeatureAt(p.X, p.Y) is null && CellHash.Pick(p.X, p.Y, 6) == variant)
+                    .OrderBy(p => Math.Abs(p.X - target.X) + Math.Abs(p.Y - target.Y)).First();
+                map.SetFeature(cell.X, cell.Y, map.Content.Features.Get("Rock"));
+            }
+            session.Game.Touch();
+            session.PlaceCursor(origin);
+            foreach (int zoom in new[] { 0, 1 })
+                for (int turn = 0; turn < 4; turn++)
+                {
+                    session.SetZoom(zoom);
+                    host.Map.RefreshCells();
+                    session.CenterOn(new(origin.X + 6, origin.Y + 7));
+                    view.ResetCameraOffset();
+                    view.Rotate(originalAzimuth + turn * 90 - view.Azimuth);
+                    view.Sync(session, host.Map.Size);
+                    await view.AwaitFootpathMesh();
+                    await RenderedFrame(host);
+                    Require(view.TreeShapesDrawn.SetEquals(Enum.GetValues<TreeShape>()),
+                        "The perspective woodland must render all four broad-leaf crowns and both pine silhouettes.");
+                    view.ValidateNaturalArtwork();
+                    if (capturePath is not null && DisplayServer.GetName() != "headless")
+                    {
+                        using var image = view.CaptureDisplayImage();
+                        Require(image.SavePng(Path.ChangeExtension(capturePath, $".environment-z{zoom}-r{turn}.png")) == Error.Ok,
+                            "Natural environment screenshots must save successfully.");
+                    }
+                }
         }
-        session.Game.Touch();
-        session.PlaceCursor(origin);
-        session.SetZoom(0);
-        host.Map.RefreshCells();
-        session.CenterOn(new(origin.X + 6, origin.Y + 4));
-        view.ResetCameraOffset();
-        view.Sync(session, host.Map.Size);
-        await view.AwaitFootpathMesh();
-        Require(view.TreeShapesDrawn.SetEquals(Enum.GetValues<TreeShape>()),
-            "The perspective woodland must render all four broad-leaf crowns and both pine silhouettes.");
-        if (capturePath is not null && DisplayServer.GetName() != "headless")
+        finally
         {
-            await RenderedFrame(host);
-            using var image = view.CaptureDisplayImage();
-            Require(image.SavePng(Path.ChangeExtension(capturePath, ".trees.png")) == Error.Ok,
-                "Tree variation screenshot must save successfully.");
+            foreach (var entry in original) map.SetFeature(entry.Position.X, entry.Position.Y, entry.Feature);
+            session.Game.Touch();
+            session.SetZoom(originalZoom);
+            view.Rotate(originalAzimuth - view.Azimuth);
+            host.Map.RefreshCells();
+            view.Sync(session, host.Map.Size);
         }
-        foreach (var entry in original) map.SetFeature(entry.Position.X, entry.Position.Y, entry.Feature);
-        session.Game.Touch();
-        session.SetZoom(originalZoom);
-        host.Map.RefreshCells();
-        view.Sync(session, host.Map.Size);
-        GD.Print("TERMCITY_TREE_VARIATION_OK");
+        GD.Print("TERMCITY_TREE_VARIATION_OK trees=6 rocks=6 headings=4 zooms=2");
     }
 
     private static async Task VerifyZoneRendering(Main host, string? capturePath)
@@ -4271,10 +4428,10 @@ internal static class GodotSmoke
         var view = host.Map.Perspective!;
         double originalZoom = session.ZoomLevel;
         var origin = Enumerable.Range(0, map.Width * map.Height).Select(map.PosOf)
-            .Where(p => p.X >= 2 && p.Y >= 2 && p.X < map.Width - 13 && p.Y < map.Height - 11)
+            .Where(p => p.X >= 2 && p.Y >= 2 && p.X < map.Width - 17 && p.Y < map.Height - 11)
             .OrderBy(p => Math.Abs(p.X - map.Width / 2) + Math.Abs(p.Y - map.Height / 2))
-            .First(p => new CellRect(p.X, p.Y, 11, 9).Cells().All(cell => session.Game.CanBuildOn(cell.X, cell.Y)));
-        var fixture = new CellRect(origin.X, origin.Y, 11, 9);
+            .First(p => new CellRect(p.X, p.Y, 15, 9).Cells().All(cell => session.Game.CanBuildOn(cell.X, cell.Y)));
+        var fixture = new CellRect(origin.X, origin.Y, 15, 9);
         var original = fixture.Cells().Select(p => (Position: p, Terrain: map.TerrainAt(p.X, p.Y),
             Feature: map.FeatureAt(p.X, p.Y), Sea: map.IsSea(p.X, p.Y), River: map.IsRiver(p.X, p.Y))).ToArray();
         foreach (var cell in fixture.Cells())
@@ -4285,12 +4442,13 @@ internal static class GodotSmoke
             map.SetRiverWater(cell.X, cell.Y, cell.Y >= edge);
         }
         session.Game.Touch();
-        session.PlaceCursor(new(origin.X + 5, origin.Y + 4));
+        session.PlaceCursor(new(origin.X + 7, origin.Y + 4));
         session.SetZoom(0);
         host.Map.RefreshCells();
-        session.CenterOn(new(origin.X + 5, origin.Y + 4));
+        session.CenterOn(new(origin.X + 7, origin.Y + 4));
         view.ResetCameraOffset();
         int samples = 0;
+        var bankGreenness = new Dictionary<Pos, float>();
         for (int heading = 0; heading < 4; heading++)
         {
             view.Sync(session, host.Map.Size);
@@ -4302,7 +4460,8 @@ internal static class GodotSmoke
                 Require(image.SavePng(Path.ChangeExtension(capturePath, $".bank-color-{heading}.png")) == Error.Ok,
                     "Stepped-bank color captures must save successfully.");
             foreach (var cell in fixture.Cells().Where(p => p.X > fixture.X && p.X < fixture.Right &&
-                p.Y > fixture.Y && p.Y < fixture.Bottom && ShorelineLayout.BankCell(map, p.X, p.Y)))
+                p.Y > fixture.Y && p.Y < fixture.Bottom && ShorelineLayout.BankCell(map, p.X, p.Y) &&
+                TerrainSprite.WaterSurface(map, p.X + .5f, p.Y + .5f) < ShorelineLayout.WaterThreshold))
             {
                 float centerX = cell.X + 0.5f, centerY = cell.Y + 0.5f;
                 var pointer = view.ScreenPoint(new(centerX, view.RenderedGroundHeight(map, centerX, centerY), centerY));
@@ -4312,12 +4471,12 @@ internal static class GodotSmoke
                 var color = image.GetPixel((int)pointer.X, (int)pointer.Y);
                 Require(color.R > color.G * 0.75f && color.G > color.B * 1.15f,
                     $"Every block adjoining river water must share the earthy bank palette: {cell}, heading {heading}, {color}.");
+                if (heading == 0) bankGreenness.Add(cell, color.G / color.R);
                 samples++;
             }
             view.Rotate(90);
         }
-        var hillCells = fixture.Cells().Where(p => p.X > fixture.X && p.X < fixture.Right &&
-            p.Y > fixture.Y && p.Y < fixture.Bottom && ShorelineLayout.BankCell(map, p.X, p.Y)).Take(3).ToArray();
+        var hillCells = bankGreenness.Keys.Take(3).ToArray();
         foreach (var hill in hillCells) map.SetTerrain(hill.X, hill.Y, map.Content.Terrains.Get("Hill"));
         session.Game.Touch();
         host.Map.RefreshCells();
@@ -4330,7 +4489,8 @@ internal static class GodotSmoke
                 var pointer = view.ScreenPoint(new(hill.X + 0.5f,
                     view.RenderedGroundHeight(map, hill.X + 0.5f, hill.Y + 0.5f), hill.Y + 0.5f));
                 var color = hillImage.GetPixel((int)pointer.X, (int)pointer.Y);
-                Require(color.G > color.R * 1.2f && color.G > color.B * 1.3f,
+                Require(color.G > color.R * 1.05f &&
+                    color.G > color.R * (bankGreenness[hill] + .03f) && color.G > color.B * 1.3f,
                     $"River-adjacent hilltops must keep their grass palette, not the earthy shore color: {hill}, {color}.");
             }
             if (capturePath is not null)
@@ -4371,6 +4531,7 @@ internal static class GodotSmoke
         bankVectors.Sync(session.Game);
         var bankLayout = new RoadMeshLayout(map, bankVectors.Paths);
         var bankMeshes = new RoadSurfaceMeshes(bankLayout);
+        var natural = TerrainSprite.CaptureNaturalSurface(map);
         int shoreSamples = 0;
         int upperCoastalTriangles = 0;
         for (int cy = fixture.Y / TerrainSprite.ChunkCells; cy <= fixture.Bottom / TerrainSprite.ChunkCells; cy++)
@@ -4380,7 +4541,7 @@ internal static class GodotSmoke
                 using var groundMesh = bank.Ground;
                 using var pavingMesh = bank.Roads;
                 using var cliffMesh = bank.Banks;
-                var vertices = RoadSurfaceMeshes.MeshData.TrianglePoints(groundMesh);
+                var vertices = bank.LandFaces.Values.SelectMany(points => points).ToArray();
                 for (int vertex = 0; vertex < vertices.Length; vertex += 3)
                 {
                     var center = (vertices[vertex] + vertices[vertex + 1] + vertices[vertex + 2]) / 3;
@@ -4390,12 +4551,12 @@ internal static class GodotSmoke
                         TerrainSprite.WaterSurface(map, center.X, center.Z) >= ShorelineLayout.WaterThreshold ||
                         bankLayout.InCorridor(new(center.X, center.Z)) ||
                         bankMeshes.IsRemnant(map, new(center.X, center.Z))) continue;
-                    float level = TerrainSprite.Elevation(map, cellX, cellY);
                     for (int corner = 0; corner < 3; corner++)
                     {
                         var point = vertices[vertex + corner];
-                        Require(Math.Abs(point.Y - level) < 0.001f,
-                            $"Upper ridge panels must remain level at their coastal edges, not slope down: {point}, expected {level}.");
+                        float expected = natural.BoundarySample(point.X, point.Z).Height;
+                        Require(Math.Abs(point.Y - expected) < 0.001f,
+                            $"Coastal ridge panels must retain the shared natural surface: {point}, expected {expected}.");
                         if (TerrainSprite.WaterSurface(map, point.X, point.Z) > 0.02)
                             upperCoastalTriangles++;
                     }
@@ -4411,9 +4572,10 @@ internal static class GodotSmoke
                 {
                     var start = bank.ShoreSamples[sample].Top;
                     var end = bank.ShoreSamples[sample + 1].Top;
-                    Require(start.X == end.X && start.X == MathF.Round(start.X) ||
-                        start.Z == end.Z && start.Z == MathF.Round(start.Z),
-                        "Rendered water's edges must follow whole-cell block boundaries, not smoothed diagonals.");
+                    foreach (var point in new[] { start, end })
+                        Require(Math.Abs(TerrainSprite.WaterSurface(map, point.X, point.Z) -
+                            ShorelineLayout.WaterThreshold) < .04,
+                            "Rendered bank faces must follow the shared shore contour, not whole-cell block boundaries.");
                 }
             }
         Require(shoreSamples > 0, "The hill/river fixture must contain actual vertical shoreline walls.");
@@ -4429,15 +4591,17 @@ internal static class GodotSmoke
                 TerrainSprite.WaterSurface(map, p.X, p.Y + 1) == 0 &&
                 TerrainSprite.WaterSurface(map, p.X + 1, p.Y + 1) == 0 &&
                 !view.GradedPanelAt(map, p.X + 0.5f, p.Y + 0.5f))
-                Require(Math.Abs(center - TerrainSprite.Elevation(map, p.X, p.Y)) < 0.001f,
-                    "Coastal hill tops must stay level, not collapse into shoreline wedges.");
+                Require(Math.Abs(center - natural.Sample(p.X + 0.5f, p.Y + 0.5f).Height) < 0.001f,
+                    "Coastal hill tops must follow the authoritative natural surface.");
         }
         Require(view.CliffEdges.All(edge =>
         {
             var midpoint = (edge.A + edge.B) / 2;
             var normal = new Vector2(-(edge.B - edge.A).Y, (edge.B - edge.A).X).Normalized() * 0.001f;
             bool Land(Vector2 point) => map.InBounds((int)Math.Floor(point.X), (int)Math.Floor(point.Y)) &&
-                map.TerrainAt((int)Math.Floor(point.X), (int)Math.Floor(point.Y)).Buildable;
+                ShorelineLayout.Cell(map, (int)Math.Floor(point.X), (int)Math.Floor(point.Y))
+                    .Any(patch => !patch.Water && Geometry2D.IsPointInPolygon(point,
+                        patch.Polygon.Select(vertex => new Vector2(vertex.X, vertex.Y)).ToArray()));
             return Land(midpoint + normal) || Land(midpoint - normal);
         }),
             "No land cliff may extend into the visible river surface.");
@@ -4554,8 +4718,8 @@ internal static class GodotSmoke
                         beachVertices++;
                     var vertex = vertices[i];
                     if (colors[i].A < 0.5f || vertex.X < x - 4 || vertex.X >= x || Math.Abs(vertex.Z - y) >= 3) continue;
-                    float expected = TerrainSprite.WaterCornerLevel(map, (int)vertex.X, (int)vertex.Z) *
-                        ShorelineLayout.BankAmount(map, vertex.X, vertex.Z);
+                    float expected = TerrainSprite.CaptureNaturalSurface(map)
+                        .BoundarySample(vertex.X, vertex.Z).Height;
                     Require(Math.Abs(vertex.Y - expected) < 0.002f,
                         $"Beach and inland terrain must share slope heights at every mesh vertex: {vertex}, expected {expected}.");
                 }
@@ -4701,7 +4865,7 @@ internal static class GodotSmoke
                         var start = chunk.ShoreSamples[sample].Top;
                         var end = chunk.ShoreSamples[sample + 1].Top;
                         var center = (start + end) / 2;
-                        if (Math.Abs(center.Z - y) > 3 || Math.Abs(center.X - x - 1) > 0.001f) continue;
+                        if (Math.Abs(center.Z - y) > 3 || Math.Abs(center.X - x - 1) > .75f) continue;
                         foreach (float amount in new[] { 0.25f, 0.5f, 0.75f })
                         {
                             var point = start.Lerp(end, amount);
@@ -4712,14 +4876,14 @@ internal static class GodotSmoke
                                     layout.HeightAt(new(start.X - 0.0001f, start.Z)),
                                     layout.HeightAt(new(end.X - 0.0001f, end.Z)), amount);
                             Require(Math.Abs(point.Y - expected) < 0.001f,
-                                $"Block-bank walls beside the road must close against its actual land/shoulder surface: " +
+                                $"Contoured bank walls beside the road must close against its actual land/shoulder surface: " +
                                 $"{point}, expected {expected}, road={layout.RoadAt(surfacePoint)?.Type.Name}, " +
                                 $"bridge={layout.RoadAt(surfacePoint)?.Bridge}.");
                         }
                         tested++;
                     }
                 }
-            Require(tested > 0, "The shoreline-road fixture must test actual block-bank faces alongside the road.");
+            Require(tested > 0, "The shoreline-road fixture must test actual contoured bank faces alongside the road.");
             for (int frame = 0; frame < 3; frame++)
                 await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
             if (capturePath is not null && DisplayServer.GetName() != "headless")
@@ -5574,19 +5738,9 @@ internal static class GodotSmoke
         session.EndSelection();
         var status = Descendants(host).OfType<Label>().Single(l => l.Name == "Status");
         var petition = Descendants(host).OfType<Label>().Single(label => label.Name == "PeasantStatus");
-        string originalStatusText = status.Text, originalPetitionText = petition.Text;
-        status.Text = "Cell";
-        float petitionCharacterWidth = petition.GetThemeFont("font")
-            .GetStringSize("M", fontSize: petition.GetThemeFontSize("font_size")).X;
-        petition.Text = new string('M', (int)(host.Size.X * 0.65f / petitionCharacterWidth));
-        host.FitStatusRow();
-        float petitionTextWidth = petition.GetThemeFont("font")
-            .GetStringSize(petition.Text, fontSize: petition.GetThemeFontSize("font_size")).X;
-        Require(petition.CustomMinimumSize.X > host.Size.X / 2 &&
-            petition.CustomMinimumSize.X >= petitionTextWidth,
-            "Petitions must reserve their full text width when available, even beyond half the screen.");
-        status.Text = originalStatusText;
-        petition.Text = originalPetitionText;
+        await Frames();
+        Require(status.Text == $"Inspect: {CellInspector.Location(session.Game, session.Cursor)}" && !petition.IsVisibleInTree(),
+            "Selections must not append dimensions or petitions to the terrain-only footer.");
         var savePathLabel = Descendants(host).OfType<Label>().Single(l => l.Name == "QuickSavePath");
         Require(!Descendants(host).Any(node => node.Name == "WeeklyStatus"),
             "Recurring weekly updates must not have a bottom-bar display.");
@@ -7264,8 +7418,8 @@ internal static class GodotSmoke
         host.GetWindow().EmitSignal(Window.SignalName.FocusEntered);
         var session = host.Session;
         Require(!session.HasCursor && session.Selection is null && session.Anchor is null &&
-            Descendants(host).OfType<Label>().Single(l => l.Name == "Status").Text == "Press F1 for HELP",
-            "Startup must have no selected cell and show the F1 help hint.");
+            Descendants(host).OfType<Label>().Single(l => l.Name == "Status").Text.Length == 0,
+            "Startup must have no selected cell and no verbose footer hint.");
         host.Map.RefreshCells();
         for (int y = 0; y < host.Map.Grid.Rows; y++)
             for (int x = 0; x < host.Map.Grid.Columns; x++)

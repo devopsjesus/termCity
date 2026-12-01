@@ -39,7 +39,7 @@ public sealed class SiegeEnemy
     internal HeroCollisionWorld? TraversalCollisionWorld;
     internal double TraversalRetry;
     public Vector3 WorldFeet(GameMap map) => new((float)X,
-        TerrainSprite.Elevation(map, (int)X, (int)Y) + Elevation, (float)Y);
+        TerrainSprite.ActorGroundElevation(map, (float)X, (float)Y, Elevation, IsClimbing) + Elevation, (float)Y);
     public double Health { get; internal set; }
     public double MaxHealth { get; internal set; }
     public int Tier { get; internal set; }

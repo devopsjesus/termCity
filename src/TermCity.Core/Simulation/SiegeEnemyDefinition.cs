@@ -1,6 +1,6 @@
 namespace TermCity.Core.Simulation;
 
-public enum SiegeEnemyKind { Goblin, Orc, TreeTroll, StoneTroll, MudTroll }
+public enum SiegeEnemyKind { Goblin, Orc, TreeTroll, StoneTroll, MudTroll, ArmoredGoblin }
 
 public sealed record SiegeEnemyDefinition(string Name, double BaseHealth, int BaseTier, double HealthPerTier,
     double HealthPerWave, double BaseDamage, double DamagePerTier, double BaseSpeed, double SpeedPerTier,
@@ -21,6 +21,8 @@ public sealed record SiegeEnemyDefinition(string Name, double BaseHealth, int Ba
 public static class SiegeEnemies
 {
     public static SiegeEnemyDefinition Goblin { get; } = new("Goblin", 96, 1, 36, 6, 4, 2, 1.4, 0.1, 1);
+    public static SiegeEnemyDefinition ArmoredGoblin { get; } = new("Armored goblin", 176, 1, 36, 6, 4, 2, 1.4, 0.1, 1)
+        { ThreatWeight = 2 };
     public static SiegeEnemyDefinition Orc { get; } = new("Orc", 420, 2, 65, 12, 46, 8, 1.05, 0, 4d / 3)
         { ThreatWeight = 2 };
     public static SiegeEnemyDefinition TreeTroll { get; } = new("Tree troll", 650, 4, 90, 14, 52, 9, 0.9, 0, 16d / 9)
@@ -33,6 +35,7 @@ public static class SiegeEnemies
     public static SiegeEnemyDefinition Get(SiegeEnemyKind kind) => kind switch
     {
         SiegeEnemyKind.Goblin => Goblin,
+        SiegeEnemyKind.ArmoredGoblin => ArmoredGoblin,
         SiegeEnemyKind.Orc => Orc,
         SiegeEnemyKind.TreeTroll => TreeTroll,
         SiegeEnemyKind.StoneTroll => StoneTroll,

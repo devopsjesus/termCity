@@ -9,6 +9,8 @@ namespace TermCity.GodotApp;
 public partial class TerminalMap
 {
     internal int WallHealthBarsDrawn { get; private set; }
+    internal int HeroEnemyHealthBarsDrawn { get; private set; }
+    internal double HeroEnemyHealthWorstMilliseconds { get; private set; }
     internal Dictionary<int, Vector2> RenderedProjectilePoints { get; } = [];
     internal IReadOnlyList<Vector2> DefenderSelectionPath { get; set; } = [];
 
@@ -42,8 +44,30 @@ public partial class TerminalMap
             (float)(y - Session.CameraY) * Grid.PixelHeight / Session.Stride);
     }
 
+    private void DrawHeroEnemyHealth()
+    {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        HeroEnemyHealthBarsDrawn = 0;
+        try
+        {
+            if (Perspective is not { } view || Session.PresentedSiege is not { } siege) return;
+            foreach (var enemy in siege.Enemies)
+            {
+                if (enemy.Health <= 0 || !view.TryEnemyHealthPoint(siege, enemy, out var point)) continue;
+                DrawSiegeHealth(point - new Vector2(18, 0), enemy.Health / enemy.MaxHealth, 36);
+                HeroEnemyHealthBarsDrawn++;
+            }
+        }
+        finally
+        {
+            HeroEnemyHealthWorstMilliseconds = Math.Max(HeroEnemyHealthWorstMilliseconds,
+                System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        }
+    }
+
     private void DrawSiegeOverlay()
     {
+        HeroEnemyHealthBarsDrawn = 0;
         WallHealthBarsDrawn = 0;
         RenderedProjectilePoints.Clear();
         var settlement = Session.PresentedSiege;
@@ -64,6 +88,7 @@ public partial class TerminalMap
                     Session.Game.Map.InBounds((int)Math.Floor(bx), (int)Math.Floor(by)))
                     DrawLine(SiegeScreenPoint(ax, ay), SiegeScreenPoint(bx, by), new Color(.56f, .78f, .83f, .4f), 1);
             }
+
             DrawString(CellFont, new Vector2(12, Size.Y - 12),
                 selectedFighter.Kind == DefenderKind.Archer ? "MAXIMUM REACH - supported post and clear shot required" :
                     "MELEE CONTACT - reach, height and cover rechecked at strike",
@@ -218,6 +243,13 @@ public partial class TerminalMap
             }
             if (!PerspectiveEnabled)
             {
+                if (settlement.Cave is { } cave)
+                    foreach (var part in CaveArtwork.Parts(cave).OrderBy(part => part.Center.Y))
+                    {
+                        var a = SiegeScreenPoint(part.Center.X - part.Size.X / 2, part.Center.Z - part.Size.Z / 2);
+                        var b = SiegeScreenPoint(part.Center.X + part.Size.X / 2, part.Center.Z + part.Size.Z / 2);
+                        DrawRect(new(a, b - a), new Color((uint)(part.Color << 8) | 0xff));
+                    }
                 foreach (var unit in settlement.Defenders)
                 {
                     var center = SiegeScreenPoint(

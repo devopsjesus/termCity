@@ -300,7 +300,11 @@ public partial class TerminalMap : Control
             if (_perspectiveComposite.DiffuseTexture != perspective.PresentedTexture)
                 _perspectiveComposite.DiffuseTexture = perspective.PresentedTexture;
             DrawTextureRect(_perspectiveComposite, new Rect2(Vector2.Zero, Size), false);
-            if (Session.HeroControlled) return;
+            if (Session.HeroControlled)
+            {
+                DrawHeroEnemyHealth();
+                return;
+            }
             if (MinimapJumpPending) return;
             DrawPerspectiveAreas(perspective);
             DrawSiegeOverlay();

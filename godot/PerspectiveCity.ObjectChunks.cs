@@ -184,16 +184,22 @@ public partial class PerspectiveCity
 
     private void UpdateObjectStatistics()
     {
-        _builtCount = VisibleObjectData.Sum(chunk => chunk.Buildings);
+        _builtCount = DoorApproachTrianglesDrawn = ZonePlotsDrawn = ZoneTrianglesChecked = 0;
+        ZoneRoadOverlapArea = ZoneFootpathOverlapArea = 0;
+        MaximumZoneTriangleRoadOverlapArea = MaximumZoneTriangleFootpathOverlapArea = 0;
+        foreach (var chunk in VisibleObjectData)
+        {
+            _builtCount += chunk.Buildings;
+            DoorApproachTrianglesDrawn += chunk.DoorTriangles;
+            ZonePlotsDrawn += chunk.ZonePlots;
+            ZoneTrianglesChecked += chunk.ZoneTriangles;
+            ZoneRoadOverlapArea += chunk.RoadOverlap;
+            ZoneFootpathOverlapArea += chunk.FootpathOverlap;
+            MaximumZoneTriangleRoadOverlapArea = Math.Max(MaximumZoneTriangleRoadOverlapArea, chunk.MaximumRoadOverlap);
+            MaximumZoneTriangleFootpathOverlapArea = Math.Max(MaximumZoneTriangleFootpathOverlapArea, chunk.MaximumFootpathOverlap);
+            _sceneTrees.UnionWith(chunk.Geometry.Trees);
+        }
         BuildingsDrawn = _builtCount;
-        DoorApproachTrianglesDrawn = VisibleObjectData.Sum(chunk => chunk.DoorTriangles);
-        ZonePlotsDrawn = VisibleObjectData.Sum(chunk => chunk.ZonePlots);
-        ZoneTrianglesChecked = VisibleObjectData.Sum(chunk => chunk.ZoneTriangles);
-        ZoneRoadOverlapArea = VisibleObjectData.Sum(chunk => chunk.RoadOverlap);
-        ZoneFootpathOverlapArea = VisibleObjectData.Sum(chunk => chunk.FootpathOverlap);
-        MaximumZoneTriangleRoadOverlapArea = VisibleObjectData.Select(chunk => chunk.MaximumRoadOverlap).DefaultIfEmpty().Max();
-        MaximumZoneTriangleFootpathOverlapArea = VisibleObjectData.Select(chunk => chunk.MaximumFootpathOverlap).DefaultIfEmpty().Max();
-        foreach (var chunk in VisibleObjectData) _sceneTrees.UnionWith(chunk.Geometry.Trees);
     }
 
     private async Task AwaitObjectStreaming()
@@ -258,6 +264,10 @@ public partial class PerspectiveCity
         ulong hash = 14695981039346656037;
         void Mix(int value) => hash = unchecked((hash ^ (uint)value) * 1099511628211);
         void MixGround(int x, int y) => MixGroundDependency(ref hash, map, x, y);
+        var naturalSurface = TerrainSprite.CaptureNaturalSurface(map);
+        ulong natural = naturalSurface.DependencyStamp(bounds);
+        Mix(unchecked((int)natural));
+        Mix(unchecked((int)(natural >> 32)));
         Mix(_objectCacheEpoch);
         Mix(_overviewLodActive ? 1 : 0);
         Mix((int)TerrainTreatment);
@@ -288,7 +298,11 @@ public partial class PerspectiveCity
         foreach (var area in _ownedBuildings.GetValueOrDefault(key) ?? [])
             {
                 int owner = map.Index(area.X, area.Y);
+                ulong foundation = naturalSurface.DependencyStamp(area);
+                Mix(unchecked((int)foundation));
+                Mix(unchecked((int)(foundation >> 32)));
                 Mix(owner); Mix(area.Width); Mix(area.Height);
+                Mix(map.DoorState(owner));
                 Mix((session.Game.ConstructionAt(new(area.X, area.Y))?.Step ?? -1) + 1);
                 Mix(map.BuildingRotations.GetValueOrDefault(owner));
                 foreach (var cell in area.Cells())
@@ -533,6 +547,14 @@ public partial class PerspectiveCity
                 if (CanReleaseGroundReplay && _roadChunks.ContainsKey((x, y)) &&
                     _groundGpuStamps.GetValueOrDefault((x, y)) == GroundStamp(session, (x, y))) continue;
                 if (_preparationGround.Contains((x, y)) && _preparedGround.ContainsKey((x, y))) continue;
+                while (session.Game.CanSnapshotSimulation && !_cameraGroundFailed &&
+                    !_preparedGround.ContainsKey((x, y)) && !_roadChunks.ContainsKey((x, y)))
+                {
+                    PrepareCameraGround(session, new(left, top, right - left + 1, bottom - top + 1));
+                    if (_preparedGround.ContainsKey((x, y)) || _roadChunks.ContainsKey((x, y))) break;
+                    _objectGroundWaiting = true;
+                    yield return true;
+                }
                 while (WaitingForGround((x, y), session))
                 {
                     _objectGroundWaiting = true;

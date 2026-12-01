@@ -5,12 +5,12 @@ Draw a motte-and-bailey enclosure, welcome settlers and defend its walls against
 The earlier city-building sandbox and populated scenarios remain available.
 It runs in a desktop window on Windows, macOS, or Linux.
 Godot is the game's only frontend; no interactive console is required.
-The default 3D view keeps its block-built pixel style with directional shadows,
+The default 3D view pairs textured natural scenery with medieval architecture and directional shadows,
 recessed house openings, deeper eaves, log-built wooden defenses and projecting
 stone-wall details.
 Timber Homes now select three original detail variants with window flower
 planters and coursed, open-topped chimneys, using reusable meshes and shared materials.
-New random maps use three-times taller block terraces (up to about 18 feet).
+New random maps retain prominent hill relief (up to about 18 feet).
 Their elevation profile is saved with the map; older saves and populated scenarios
 retain their original heights. The shared lighting, foliage, rock, bridge and
 building-detail improvements apply across maps without replacing the terminal UI.
@@ -90,15 +90,26 @@ godot --path godot -- --seed 42 --size medium
 Press **F4** to possess the founder or return to command view. **F2** selects and
 centers the founder; right-click open ground to give a ground move order. The
 unpossessed founder defends locally without pursuing enemies.
+Freshly founded settlements place the founder on the front hall steps, facing
+out into the settlement. The steps and their approach stay reserved for access.
 
 The founder wears green cloth and leather with restrained steel fittings.
 Detailed gloves, bracers, a wood-backed shield, sword, bow/arrows and a layered
 ember/fire-bolt trail share the original block-built world style. This is the
 starter appearance; earning armor and additional equipment remains future work.
+The default bow uses Quaternius's CC0 `Bow_Wooden2`, retaining its original
+wood/string geometry and material palette with the approved current framing.
+`--quaternius-bow-trial` opens an isolated inspection playground with separate
+saves; it does not convert hero-free saves or accept `--load`.
 
 In first person: **WASD** move, **Shift** sprint, **Space** jump, **Ctrl** roll,
 **1/2/3** select sword-and-shield/bow/fire bolt; **mouse wheel** cycles them.
 **Left mouse** swings the sword; **right mouse** holds the shield only with that loadout.
+**E** opens or closes an aimed, reachable hall door, Stone Home door or gate.
+A framed prompt names the available action. Decorative facades without real
+openings are not interactive. Leaf poses change atomically with collision and
+navigation; this is not a timed swing animation. Obstructed changes or closures
+that remove resident access are refused with an explanation.
 With the bow, **hold left mouse to draw, release to fire**. Arrows are unlimited
 for this prototype; draws shorter than 0.15 seconds do not fire, and a full draw
 takes one second. With fire bolt, **left click** casts a single-target projectile:
@@ -157,7 +168,15 @@ returning restores the previous command speed and leaves the RTS camera intact.
 Construction and speed changes require command view. Losing focus or pausing
 releases the mouse and clears held movement/shield inputs.
 
-High falls hurt; entering deep water incapacitates the founder. Defeat returns
+Walking and sprinting use 3.2 and 5.2 world units per second. Water immediately
+beside a dry bank is wadeable at 55% walking speed, without sprinting or rolling.
+This is a hero-only shoreline rule, not a physical water-depth simulation.
+Interior water requests rescue to the last safe bank, costing up to 20 health
+(never reducing health below one) and 25 stamina. A notice explains the penalty;
+rescue waits explicitly if safe bank geometry or support is unavailable.
+Bridges remain usable and ordinary residents still need them to cross water.
+
+High falls hurt. Defeat returns
 to command view and starts a short recovery cooldown, without a gold penalty.
 Recovery waits for a dry, clear rally location away from living enemies.
 Founder state survives save/load; loading returns to command view without held
@@ -196,16 +215,20 @@ godot --path godot -- --seed 42
 ```
 
 Stone Homes take 10x10 plots without shrinking their
-doors or rooms. They replace Cottage/Timber Home candidates in organic
-settlement growth; other housing grades, trades and civic artwork are unchanged.
-Found an enclosure of at least 64x64, then let families arrive normally and
-extend its walls when more land is needed. Construction uses shared pack-native
+doors or rooms. Automatic normal-play housing, including redevelopment and
+zoned growth, is limited to the approved pack homes; unapproved procedural
+grades do not appear. Existing saved houses are not removed.
+Found an enclosure that fits the hall, clear approaches and at
+least two complete future Stone Home plots. Compact 40x40 or 48x48 layouts can
+work on suitable land; 64x64 remains comfortable guidance, not a hard minimum.
+The fit check does not build or populate starter homes. Let families arrive
+normally and extend the walls when more land is needed. Construction uses shared pack-native
 stages, paths reach the real doors, and foundations support terrace-spanning
 walls and stone corners. Existing Stone Home capacity and economic formulas
 are unchanged. Only the Stone Home tier is integrated so far. Use
 `--legacy-housing` and/or `--no-hero` to opt out when starting a normal settlement.
-Full-size housing needs at least 68 cells on each map side to leave room outside
-the founding enclosure; smaller custom maps require `--legacy-housing`.
+Smaller custom maps can use full-size housing when an actual founding layout
+fits; there is no separate 68-cell map-side restriction.
 The former opt-in flags remain compatibility aliases. **New city** applies
 these defaults; **Restart** and loaded games retain their existing rules.
 Geographic scenarios, isolated artwork trials and diagnostic fixtures are not
@@ -214,17 +237,50 @@ silently converted or enabled.
 New random maps start paused. Open **Garrison** with **G** or the shield icon.
 Choose **Motte and Bailey enclosure**, click a first corner, then move the mouse to
 size a closed rectangular bailey. A live wall preview follows the pointer; click again
-or press **Enter** to found it. **Esc** or right-click cancels without spending gold.
+or press **Enter** to found it. After choosing the first corner, **Esc** clears
+that corner so the next click can replace it; pressing **Esc** again exits the
+tool. Right-click or the explicit Cancel action exits without spending gold.
 Middle-drag, zoom, camera rotation and tilt remain available during placement.
 Choose clear land with dry, gate-reachable starter sites; water may cross the perimeter.
 Invalid terrain, occupied land and unaffordable enclosures
 are rejected as one action, not partially built.
 
-The founding cost includes the lord's hall, well, woodlot, walls, corner towers and
+In new normal cities the founding cost includes the lord's hall, walls, corner towers and
 additional arrow towers at roughly 15-cell intervals, shifted clear of the gateway
-while retaining complete arrow coverage. A gate is generated on the viewer-facing
+and other towers to avoid adjacent footprints. Place the well and woodlot
+yourself; neither is supplied automatically. A gate is generated on the viewer-facing
 wall. Homes, shops and workshops then grow naturally **inside the walls** as families
 arrive and business demand grows. **No roads or manual zoning are required.**
+
+Fresh normal random maps seed caves across the landscape rather than beside
+the future settlement. Starting density guides are one on small maps, two or
+three on medium maps and four or more on large maps; actual suitable sites and
+scouting pressure are evaluated in seeded simulations, not treated as fixed
+promises. New caves use an original faceted rock shell with pack-native stone
+materials, a genuinely open mouth and matching collision/picking.
+
+Goblins initially scout at **1.5x ordinary goblin speed**, recognizing visible
+settlement structures from up to **40 map cells** with real line of sight.
+Their combat ranges are not increased. They must physically
+discover the settlement and return home before their cave learns its location.
+Killing a scout before it reports delays discovery; replacements leave later.
+A successful report is remembered permanently. Raids need both that report and
+the permanent **100-person milestone**, with preparation time after reporting.
+These raids may include Orcs and armored goblins from the first attack.
+The global raid budget is shared across caves instead of multiplying by cave
+count. Raid goblin speed and individual attack timings are not increased.
+
+Enemy approach is more direct, and archers allocate distinct reachable posts
+against actual raid threats and known cave approaches. Enemy health bars remain
+visible in hero mode when their owners are visible, without adding defender bars.
+Scouting missions, reported knowledge, raid origin, queued roster and release
+progress survive saves and pause/speed changes. Existing saves, restarts and
+geographic scenarios retain their rules; requested-count debug waves remain
+immediate. Cave count and raid pressure remain playtest balance concerns.
+
+The normal footer shows coordinates and terrain only. Detailed inspection stays
+in reports; placement errors and warnings remain visible outside the footer.
+Pause is shown in the header, not as a second notice inside the map.
 Repeated journeys wear connected paths between buildings within the bailey, including
 neighboring homes. These paths stay inside the walls rather than leading to exterior roads.
 In perspective, human-scale dirt trails reach actual doors, courtyard entrances,
@@ -649,8 +705,11 @@ the whole road width rather than selecting just one half.
 Paved roads have raised stone edging, while dirt tracks have low earthy verges.
 Local right-angle bends are compact, leaving both sides of their straight legs available
 for buildings instead of extending a broad curve into neighboring plots.
-Generated highways reject right-angle bends and use broad, tangent curves.
-Random maps start with a few long intercity highways spread across the map, with broad,
+New normal random maps do not generate roads. Manually placed roads remain
+optional travel-speed boosts, never settlement/connectivity requirements.
+Legacy generation and explicit diagnostic fixtures retain their highway rules:
+generated highways reject right-angle bends and use broad, tangent curves.
+Those maps start with a few long intercity highways spread across the map, with broad,
 well-separated intersections instead of a central hub or a lattice of short interchanges.
 Small, medium and large maps normally have two, three and five major highway corridors respectively.
 Routes use uneven bend locations, substantial meanders and staggered joins; intercity
@@ -668,6 +727,9 @@ Loading a city retains its saved camera view.
 These trunks span the map rather than clustering on one side. Some random maps also feature
 steep-sided river canyons. Rivers favor broad lateral lake/shore mouths and gentle downstream
 flow; lakes and coastal water remain level.
+New random maps concentrate the same hill and forest coverage into fewer,
+broader regions, leaving larger clearings rather than many small patches.
+Loaded maps retain their existing terrain and woodland.
 The visible surface reserves every cell it crosses; widening cannot consume an occupied
 or zoned plot. Cobblestone's firmer, more usable surface carries **20 trips per centerline
 cell per week**, versus **6** for dirt and **60** for King's Roads.
@@ -726,8 +788,8 @@ The tilted view's normal **1x** framing is 80% closer than the initial 3D view; 
 This changes map magnification, not the size of the sidebar or dialogs.
 Perspective panning includes half a viewport of space beyond map boundaries, so any edge
 can be brought into the middle of the map panel. Off-map placement remains blocked.
-Generated hill regions rise through four blocky terraces from their edges toward
-their interiors. Dedicated road meshes follow graded centerlines, with narrow
+Natural hill surfaces use continuous silhouettes and textured grass, earth and rock,
+with shared rendering, grounding and collision. Dedicated road meshes follow graded centerlines, with narrow
 shoulders and cut/fill walls derived from their actual edges. Junctions share
 nonoverlapping surfaces rather than stacked road pieces.
 Road types meet at ordinary intersections, not invented highway on-ramps.
@@ -735,36 +797,37 @@ Shallow-angle minor-road junctions slow travel. The Roads menu also offers a
 prebuilt **Traffic Circle**: a 5x5 cobbled ring with a grassy center.
 Water crossings and short, deep gaps between hills have bridge decks and supports.
 Rivers have consistent downstream flow with gentle gradients; water never inherits
-hill terrace levels. Coarse downstream motion remains visible with low effects at normal
+hill levels. Downstream motion remains visible with low effects at normal
 and close zoom, including while paused. Effects-off and reduced-motion settings still stop it.
 Rocks vary between boulders, slabs, standing stones, split pairs, scattered stones
 and layered outcrops. Trees and rocks stay clear of the visible curved road bed.
-The 3D map renders at twice native panel resolution per axis with 8x MSAA and smooth
-downsampling. Linear mipmapped anisotropic textures soften pixel steps while keeping
-the original block-built shapes and palettes. Terminal text and borders remain crisp.
+The environment artwork retains configured rendering resolution and antialiasing.
+Full mipmapped anisotropic textures support the detailed surfaces without changing
+terminal text or borders.
+The world uses restrained ambient fill and a cooler overcast sky; this does not
+darken the terminal interface or replace imported building materials.
 3D service range guides are circular screen-space overlays, unaffected by camera tilt or terminal-cell aspect.
-Grass and water use visible coarse, restrained-color blocks rather than smooth gradients,
-bright pixel flecks or thin wave lines. Tree canopies have clustered pixel-leaf textures and
-layered cubic foliage matching the buildings. Woodland mixes spreading oaks, rounded
-and tall broad-leaf crowns, and two stepped pine silhouettes, with stable variations
+Grass, earth and water use coherent surface textures and relief, not featureless gradients,
+bright pixel flecks or thin wave lines. Trees use connected trunks and branches with
+textured foliage matching the building-pack palette. Woodland mixes spreading oaks, rounded
+and tall broad-leaf crowns, and two pine silhouettes, with stable variations
 in height, width and leaf palette. Tree positions and gameplay remain unchanged.
 Riverbanks use a smoothed
 visual water contour instead of cell-shaped teeth; logical terrain and bridge rules are unchanged.
 The visual direction takes cues from late-1990s medieval strategy games: original
 pixel-textured stone, warm timber framing, thatch/slate roofs, and subdued countryside colors.
-Subtle voxel-style details extend to varied cubic tree canopies, clustered angular boulders,
-stepped hill/bank faces, stone pier bases and well rims, raised grain-store supports,
-roof ridge blocks, and castle battlements. These are decorative; footprints and gameplay are unchanged.
+Natural rocks use detailed weathered forms instead of stacked boxes. This environment
+revision does not restyle other buildings, defenses or the terminal interface.
 Facade glazing uses centered bays aligned with the timber posts and floor bands, with a clear
 central doorway. Battlements use spaced square blocks around open tower tops.
 Watch House, Apothecary, Chapel and Tavern now use roomier **2x1** plots; costs and service
 outputs are unchanged. Existing saved 1x1 versions retain their original footprints.
 The minimap and text map retain representative glyphs.
-Grass, water, shorelines, raised hills, trees and rocks use the same shaded pixel-art treatment.
-Water edges use whole-cell blocky steps matching the hill terraces; roads retain
+Grass, water, shorelines, raised hills, trees and rocks share a restrained textured treatment.
+Water retains its logical shoreline and closed banks; roads retain
 their existing curves and widths. Dry bank road endings stay ordinary roads,
 not partial bridges, and their endcaps stop inside the last dry cell before water.
-Coarse blue river patches travel downstream even while
+River surface motion travels downstream even while
 gameplay is paused; effects-off and reduced-motion modes still freeze them.
 Highway loops straighten grid staircases just like open roads, without repeated ripples.
 Click any opaque part of a building, including raised roofs and overhangs, to select it;
@@ -1155,3 +1218,5 @@ Engine integration tests, export commands and extension examples are in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 TermCity is MIT licensed; see [LICENSE](LICENSE). The bundled DejaVu font retains its
 [license](godot/Assets/DejaVu-LICENSE.txt).
+Road-support polygon unions use [Clipper2](https://github.com/AngusJohnson/Clipper2)
+under the [Boost Software License 1.0](https://www.boost.org/LICENSE_1_0.txt).

@@ -278,9 +278,9 @@ public sealed partial class CityGame
         foreach (var point in nodes.Distinct())
         {
             if (!WorldScale.HasDryTowerFootprint(Map, point)) continue;
-            if (state.Walls.Any(w => w.IsTower && Vector2.Distance(w.Center, point) < WorldScale.TowerWidth + .1f ||
-                w.IsGate && Vector2.Distance(w.Center, point) < (WorldScale.GateWidth + WorldScale.TowerWidth) / 2)) continue;
-            if (result.Any(other => Vector2.Distance(other, point) < WorldScale.TowerWidth + .1f)) continue;
+            if (!WorldScale.TowerSiteClear(point, state.Walls.Where(w => w.IsTower).Select(w => w.Center).Concat(result),
+                state.Walls.Where(w => w.IsGate).Select(w => (w.Start ?? w.Center - w.Tangent * WorldScale.GateWidth / 2,
+                    w.End ?? w.Center + w.Tangent * WorldScale.GateWidth / 2)))) continue;
             var directions = spans.Where(s => WallNetwork.PointSegmentDistance(point, s.A, s.B) < .001f)
                 .SelectMany(s => new[] { s.A - point, s.B - point }).Where(d => d.LengthSquared() > .0001f)
                 .Select(Vector2.Normalize).ToArray();

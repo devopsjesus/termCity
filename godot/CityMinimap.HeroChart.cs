@@ -74,6 +74,14 @@ public partial class CityMinimap
             center + new Vector2(-4, 4)], Colors.White);
         _chartContacts.Clear();
         if (Session.PresentedSiege is not { } siege) return;
+        if (siege.Cave is { } cave &&
+            System.Numerics.Vector2.Distance(projection.Center, new(cave.Mouth.X + .5f, cave.Mouth.Y + .5f)) <= HeroChartProjection.Radius)
+        {
+            var point = ChartScreenPoint(new(cave.Mouth.X + .5f, cave.Mouth.Y + .5f));
+            DrawCircle(point, 4, Colors.Black);
+            DrawArc(point, 4, Mathf.Pi, Mathf.Tau, 12, new Color("#d2bea0"), 2);
+            CaveMarkerPoint = point;
+        }
         foreach (var enemy in siege.Enemies)
         {
             if (!projection.TryContact(map, hero, siege, enemy, out var contact)) continue;

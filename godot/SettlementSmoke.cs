@@ -38,9 +38,16 @@ internal static class SettlementSmoke
         await Frames(host);
         session.CenterOn(firstCorner);
         await Frames(host);
-        ClickWorld(host, firstCorner);
+        int beforeCornerReset = game.Money;
+        ClickWorld(host, firstCorner.Offset(-1, -1));
         Require(game.Settlement is null && session.SettlementToolActive,
             "The first real mouse click must anchor the enclosure without purchasing it.");
+        host._Input(new InputEventKey { Keycode = Key.Escape, PhysicalKeycode = Key.Escape, Pressed = true });
+        await Frames(host);
+        Require(session.SettlementToolActive && session.Preview?.Area.Area == 1 &&
+            session.Selection is null && session.Anchor is null && game.Money == beforeCornerReset,
+            "Escape after the first real corner must clear selection and keep an unpaid first-corner tool.");
+        ClickWorld(host, firstCorner);
         session.CenterOn(lastCorner);
         await Frames(host);
         int previewBuilds = previewView.GeometryBuilds;
@@ -424,9 +431,10 @@ internal static class SettlementSmoke
         var window = host.GetWindow();
         window.GrabFocus();
         var timeout = System.Diagnostics.Stopwatch.StartNew();
+        if (!window.HasFocus()) GD.Print("TERMCITY_NATIVE_FOCUS_WAIT click the diagnostic window; waiting up to 300 seconds.");
         while (!window.HasFocus())
         {
-            Require(timeout.Elapsed.TotalSeconds < 2,
+            Require(timeout.Elapsed.TotalSeconds < 300,
                 $"The native diagnostic window did not receive focus: {host.HeroDiagnosticStatus}");
             await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
         }

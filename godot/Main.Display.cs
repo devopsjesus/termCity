@@ -583,29 +583,18 @@ public partial class Main
         FitHeaderFonts();
         UpdateMenuSizeControls();
         long inspectorStarted = _options.CameraPerformanceTest ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-        string cellInfo = Session.SelectedEnemySummary ?? (Session.HasCursor ? CellInspector.Summary(game, Session.Cursor,
-            Map.PerspectiveEnabled ? Map.Perspective?.SelectedSurfacePoint(Session.Cursor) : null) : "Press F1 for HELP");
+        string cellInfo = Session.HasCursor ? $"Inspect: {CellInspector.Location(game, Session.Cursor)}" : "";
         bool gameMenu = Session.Prompt?.Title == GameDialogTitle;
-        if (Session.Selection is { Area: > 1 } selection)
-            cellInfo += $" | Selection {selection.Width}x{selection.Height} ({selection.Area} cells)";
-        _status.Text = gameMenu ? $"Seed {game.Config.Seed} | {game.Map.Width}x{game.Map.Height}" : Session.InputDebug
+        _status.Text = Session.InputDebug
             ? $"{_lastInput} | loop {Session.LoopGapMs} ms, worst {Session.LoopWorstGapMs} ms"
-            : Session.MessageVisible ? (Session.HasCursor || Session.SelectedEnemy is not null
-                ? $"{cellInfo} | {Session.Message}" : Session.Message) : cellInfo;
+            : cellInfo;
         _status.TooltipText = _status.Text;
-        var buildingStatus = Session.HasCursor ? CellInspector.Status(game, Session.Cursor) : null;
-        _status.Modulate = gameMenu ? Colors.White : Session.MessageVisible && Session.MessageKind is MessageKind.Error or MessageKind.Warning
-            ? Session.MessageKind switch
-        {
-            MessageKind.Error => new Color("#ff7777"),
-            MessageKind.Warning => new Color("#ffe066"),
-            _ => Colors.White,
-        } : buildingStatus is { } status ? ToColor(status.Color) : Colors.White;
+        _status.Modulate = Colors.White;
         string? placementError = Session.FixedPlacementError;
         _placementStatus.Text = placementError ?? Session.FixedPlacementWarning ?? "";
         _placementStatus.Modulate = placementError is not null ? new Color("#ff7777") : new Color("#ffe066");
         _placementStatus.TooltipText = _placementStatus.Text;
-        _placementStatus.Visible = Session.FixedPlacementToolActive && _placementStatus.Text.Length > 0;
+        _placementStatus.Visible = false;
         _savePathLabel.Visible = gameMenu || Session.Prompt?.IsSaveDialog == true;
         if (_options.CameraPerformanceTest)
             CameraInspectorMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(inspectorStarted).TotalMilliseconds;
@@ -636,11 +625,10 @@ public partial class Main
         if (!ConstructionMenuVisible || _constructionChoices.Length == 0 ||
             _constructionChoices[_constructionIndex].Building is null)
         {
-            _peasantStatus.Text = need?.Text ?? "";
+            _peasantStatus.Text = need is null ? "" : $"Petition: {need.Text}";
             _peasantStatus.TooltipText = need is null ? "" : $"{need.Text}\n\n{need.Hint}";
             _peasantStatus.Modulate = need is null ? Colors.White : ToColor(need.Color);
-            _peasantStatus.Visible = need is not null && !_savePathLabel.Visible &&
-                !_placementStatus.Visible && !Session.InputDebug && Session.Prompt is null;
+            _peasantStatus.Visible = false;
         }
         if (!_savePathLabel.Visible) _modalShield.TooltipText = "";
         if (_options.CameraPerformanceTest)
@@ -684,7 +672,7 @@ public partial class Main
             var color = ToColor(status.Color);
             if (_peasantStatus.Modulate != color) _peasantStatus.Modulate = color;
         }
-        _peasantStatus.Visible = !Session.InputDebug && !_savePathLabel.Visible && !_placementStatus.Visible;
+        _peasantStatus.Visible = false;
     }
 
     internal void FitHeaderFonts()

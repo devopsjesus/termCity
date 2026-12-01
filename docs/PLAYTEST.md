@@ -1,5 +1,52 @@
 # City Grew! progression playtest report
 
+## Random-map caves and scouting
+
+- Fresh normal random cities generate cave sites before the bailey is chosen.
+  Small maps aim near one site, medium near two or three, and large near four
+  or more; terrain suitability and dry reachability determine actual activity,
+  not a hard active-cave quota. Founding must leave 28 cells between the bailey
+  and the cave's full reserved outcrop.
+- Scouts are ordinary goblins in a scouting role, moving at 1.5 times normal
+  goblin speed. They must physically emerge from the hollow cave, explore dry
+  routes, and acquire visible fortification or building surfaces within 40 map
+  cells through real line of sight, respecting terrain, caves, rocks and trees.
+  They then physically follow a dry route back to their own cave. Killing a
+  scout before arrival prevents its report; a replacement waits 45 simulation
+  seconds. Obstructed scouts wait rather than reporting or teleporting.
+- Knowledge is permanent per cave only after a live scout returns. Preparation
+  lasts 15 simulation seconds. The first raid additionally requires the existing
+  permanent 100-soul milestone. Reported caves share the existing finite global
+  wave budget and population bands; cave count never multiplies that budget.
+  New scouting-mode raids may include Orcs and armored goblins from that first
+  reported 100-soul raid. Legacy waves retain the 250-soul Orc gate.
+  Seeing the settlement across water can establish a report without making a
+  raid route possible. Before committing a queue, consider other reported,
+  prepared caves with viable routes; a committed queue retains its own origin.
+- Fresh normal maps do not generate roads. Manually built roads and their speed
+  bonuses remain available. Missing configuration fields retain generated roads,
+  legacy cave behavior, and diagnostic/geographic fixture defaults; loading
+  never deletes roads or houses.
+- Run the focused `CaveScoutingTests` and existing `SettlementCaveTests` after
+  obtaining the shared validation slot. The `CavePlaytest` category evaluates
+  small/medium/large random maps at seeds 1, 7 and 42, reporting seeded,
+  dry-reachable and isolated cave counts plus actual simulation-clock discovery
+  and report times at a 600-second observation checkpoint, not a gameplay
+  deadline. Keep missing discoveries/reports visible as measurements; a known
+  physical route or geometric lower bound does not include unaware exploration
+  and cannot establish a report deadline. An observation run passing its
+  physical invariants is not proof every cave has discovered or reported.
+  `MediumSeedOneExtendedScoutingObservation` separately records later discovery,
+  physical return, coverage and planning waits, stopping after the reachable
+  caves report or a bounded 2,400-second observation. Neither observation limit
+  changes game rules. Planner-latency optimization is a separate task.
+  The controlled-route cases retain strict checks for scout
+  speed, death/replacement, return-before-report, preparation, raid counts,
+  routes exceeding 64 steps, pause, snapshots, undo and save/load.
+- Check native cave geometry, shots, picking and placement separately after the
+  art integration is ready. Headless logic checks do not establish artwork or
+  large-map frame/interaction performance.
+
 ## Residence construction checklist
 
 - Inspect cottage, timber, stone, courtyard and dense residences at hero eye

@@ -53,6 +53,13 @@ internal static class CivicArtworkSmoke
         var body = BuildingEntranceLayout.Body(type.ModelWidth, type.ModelDepth, type.Level);
         float scale = BuildingEntranceLayout.ModelScale(type, area, 0);
         var hall = HallArtwork.Layout(body.Width, body.Depth, scale);
+        var hallEntrance = HallEntranceLayout.ForBuilding(map, area, type);
+        Require(NVector3.Distance(hero.Position, hallEntrance.Feet) < .002f,
+            "Founding must place the hero on the actual front hall steps.");
+        var stepCollision = view.CaptureHeroCollision(session, hallEntrance.Feet);
+        Require(stepCollision.Ready && stepCollision.Contains(hero.Position, HeroState.Radius, HeroState.Height) &&
+            stepCollision.Move(hero.Position, -NVector3.UnitY * .02f, HeroState.Radius, HeroState.Height).Grounded,
+            "The founded hero must have body clearance and real step support, not a terrain-height approximation.");
         string founded = SaveGameStore.Serialize(game);
         Require(SaveGameStore.Deserialize(founded).Settlement!.Bounds == game.Settlement!.Bounds,
             "Hall artwork must preserve normal settlement saves.");
@@ -195,6 +202,28 @@ internal static class CivicArtworkSmoke
             var owner = new Pos(plot.X, plot.Y);
             Require(view.BuildingGeometry.Any(part => part.Anchor == owner),
                 $"The catalogue must emit physical artwork for {building.Name}.");
+            if (building.Name == "Town Well")
+            {
+                var wellCenter = BuildingEntranceLayout.Center(map, plot, building);
+                float height = Math.Max(view.BuildingGeometry.Where(part => part.Anchor == owner)
+                    .Max(part => part.Bounds.End.Y), view.BuildingRoofVertices(owner).Max(vertex => vertex.Y)) - wellCenter.Y;
+                Require(height > 2.4f && height < 3,
+                    $"The well roof must remain human-scale within its unchanged public plot: height={height}, plot={plot}.");
+                var approach = BuildingEntranceLayout.ForBuilding(map, plot, building).Single();
+                var standing = approach.Threshold;
+                var wellCollision = view.CaptureHeroCollision(session, standing);
+                bool supported = wellCollision.TryGround(standing + NVector3.UnitY * .5f, 1,
+                    out var approachGround, out var approachNormal);
+                Require(wellCollision.Ready && supported &&
+                    approachNormal.Y >= HeroCollisionWorld.MinimumSupportNormalY,
+                    $"The well service approach must retain actual ground support: ready={wellCollision.Ready}, feet={standing}.");
+                standing = approachGround + NVector3.UnitY * .001f;
+                Require(wellCollision.Contains(standing, HeroState.Radius, HeroState.Height),
+                    $"The smaller well and flower beds must leave its service approach body-clear: feet={standing}, " +
+                    $"parts={string.Join(';', view.BuildingGeometry.Where(part => part.Anchor == owner &&
+                        part.Bounds.Grow(HeroState.Radius).HasPoint(new(standing.X, standing.Y + .5f, standing.Z)))
+                        .Select(part => part.Bounds))}.");
+            }
             session.SelectCell(owner);
             int builds = view.GeometryBuilds;
             await Show();

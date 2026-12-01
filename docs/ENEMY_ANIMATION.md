@@ -185,6 +185,23 @@ for export, sampling, rendering and validation commands.
   Never just pull its rendered body backward while damage/picking remain at
   the old location. Check terrain, walls and swept crowd separation, including
   an old embedded contact that needs to escape without penetrating farther.
+- Blocked assault ranks search nearby reachable wall lanes around actual bodies,
+  including cave raids. Prefer short body-clear approaches; preserve terrace and
+  feature clearance, first-orc approach side, saved cardinal waypoints and
+  species-specific contact distance; do not make separation radii larger to
+  produce an orderly queue. A physically closed approach may still require waiting.
+- Automatic archers reserve real firing destinations while travelling, not only
+  after arrival. Verify both reachable wall access and an unobstructed missile
+  path at the proposed post. Reassign ongoing raids from their current approach
+  axis without overriding manual movement or attack orders. Cave scouts are not
+  raid-staging evidence until their scouting mission reports back.
+  Elevated traversal resolves current support from the feet's actual walkway
+  containment and height, not only the containing cell's center; diagonal deck
+  offsets must not reset a valid route into a repeated ladder approach.
+- Scout presentation follows the mission's current waypoint and actual travel,
+  never generic hero/defender target queries or a nearby wall's attack loop.
+  Orc retreat waypoints retain the map-scale saved-route budget for cave scouting;
+  legacy routes and local crowd searches retain their 64-cell limit.
 - Diagnose corner jitter from positions, target IDs, route indices and
   headings over many ticks. The reported orc was alternating sideways steps
   against the same target, not continuously changing targets. Completing a

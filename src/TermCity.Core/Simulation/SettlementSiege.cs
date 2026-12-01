@@ -1,5 +1,6 @@
 using TermCity.Core.Util;
 using TermCity.Core.World;
+using TermCity.Core.Rendering;
 using System.Numerics;
 
 namespace TermCity.Core.Simulation;
@@ -97,6 +98,8 @@ public sealed class WallComponent
     public int SectionLength => Math.Max(1, SectionBounds.Area);
     public bool IsTower { get; internal set; }
     public bool IsGate { get; internal set; }
+    // Null retains historical closed artwork with civilian-only passage.
+    public bool? GateOpen { get; internal set; }
     public bool IsGateWing { get; internal set; }
     public bool BlocksEnclosure => Health > 0 && (!IsGate || MaxHealth <= 0 || Health / MaxHealth > .5);
     public WallDefenseKind Defense { get; internal set; }
@@ -126,6 +129,7 @@ public sealed class WallComponent
         SectionBounds = source.SectionBounds;
         IsTower = source.IsTower;
         IsGate = source.IsGate;
+        GateOpen = source.GateOpen;
         IsGateWing = source.IsGateWing;
         Defense = source.Defense;
         DefenseFacing = source.DefenseFacing;
@@ -197,6 +201,7 @@ public sealed partial class SettlementState
 {
     public const int MaximumEnemySwarm = 120;
     internal const int MaximumRouteLength = 64;
+    internal const int MaximumCaveRouteLength = MapSize.MaxWidth * MapSize.MaxHeight;
     public const int MinimumEnclosureSize = 12;
     public const int MaximumEnclosureSize = 160;
     internal const double StepSeconds = 0.1;
@@ -208,6 +213,7 @@ public sealed partial class SettlementState
     private readonly Dictionary<Pos, WallComponent> _wallAt = [];
     public CellRect Bounds { get; }
     public BaileyGateSide GateSide { get; }
+    public bool SpacedFoundingTowers { get; internal set; }
     public IReadOnlyList<WallComponent> Walls { get; }
     public IReadOnlyList<SiegeEnemy> Enemies { get; }
     public IReadOnlyList<SiegeProjectile> Projectiles { get; }
@@ -222,10 +228,11 @@ public sealed partial class SettlementState
     public double VisualSeconds => PresentationSeconds ?? (Revision + InterpolationFraction) * StepSeconds;
 
     internal SettlementState(CellRect bounds, BaileyGateSide gateSide = BaileyGateSide.Right, bool groupWallSections = true,
-        GameMap? terrain = null)
+        GameMap? terrain = null, bool spacedFoundingTowers = false)
     {
         Bounds = bounds;
         GateSide = gateSide;
+        SpacedFoundingTowers = spacedFoundingTowers;
         Walls = WallList.AsReadOnly();
         Enemies = EnemyList.AsReadOnly();
         Projectiles = ProjectileList.AsReadOnly();
@@ -236,16 +243,49 @@ public sealed partial class SettlementState
             BaileyGateSide.Left => new Pos(bounds.X, bounds.Y + bounds.Height / 2),
             _ => new Pos(bounds.X + bounds.Width / 2, bounds.Y),
         };
+        var spacedTowers = new HashSet<Pos>();
+        if (spacedFoundingTowers)
+        {
+            var candidates = new List<Pos>();
+            foreach (var side in Enum.GetValues<BaileyGateSide>())
+            {
+                bool vertical = side is BaileyGateSide.Right or BaileyGateSide.Left;
+                var positions = WorldScale.FoundingTowerPositions(vertical ? bounds.Y : bounds.X,
+                    vertical ? bounds.Bottom : bounds.Right, side == gateSide ? vertical ? gate.Y : gate.X : null);
+                foreach (int along in positions)
+                    candidates.Add(side switch
+                    {
+                        BaileyGateSide.Right => new(bounds.Right, along),
+                        BaileyGateSide.Left => new(bounds.X, along),
+                        BaileyGateSide.Bottom => new(along, bounds.Bottom),
+                        _ => new(along, bounds.Y),
+                    });
+            }
+            var center = new Vector2(gate.X + .5f, gate.Y + .5f);
+            var tangent = gateSide is BaileyGateSide.Right or BaileyGateSide.Left ? Vector2.UnitY : Vector2.UnitX;
+            var gates = new[] { (center - tangent * WorldScale.GateWidth / 2, center + tangent * WorldScale.GateWidth / 2) };
+            var towers = new List<Vector2>();
+            foreach (var candidate in candidates.Distinct().OrderBy(p =>
+                (p.X == bounds.X || p.X == bounds.Right) && (p.Y == bounds.Y || p.Y == bounds.Bottom) ? 0 : 1)
+                .ThenBy(p => p.Y).ThenBy(p => p.X))
+            {
+                var point = new Vector2(candidate.X + .5f, candidate.Y + .5f);
+                if (!WorldScale.TowerSiteClear(point, towers, gates) ||
+                    terrain is not null && !WorldScale.HasDryTowerFootprint(terrain, point)) continue;
+                spacedTowers.Add(candidate);
+                towers.Add(point);
+            }
+        }
         foreach (var p in bounds.Cells())
         {
             if (p.X != bounds.X && p.X != bounds.Right && p.Y != bounds.Y && p.Y != bounds.Bottom) continue;
             bool corner = (p.X == bounds.X || p.X == bounds.Right) && (p.Y == bounds.Y || p.Y == bounds.Bottom);
-            bool tower = corner ||
+            bool tower = spacedFoundingTowers ? spacedTowers.Contains(p) : corner ||
                 (p.Y == bounds.Y || p.Y == bounds.Bottom) && WorldScale.TowerPosition(p.X, bounds.X, bounds.Right) ||
                 (p.X == bounds.X || p.X == bounds.Right) && WorldScale.TowerPosition(p.Y, bounds.Y, bounds.Bottom);
             bool gateSideCell = gateSide is BaileyGateSide.Right or BaileyGateSide.Left
                 ? p.X == gate.X : p.Y == gate.Y;
-            if (!corner && gateSideCell)
+            if (!spacedFoundingTowers && !corner && gateSideCell)
             {
                 var location = gateSide is BaileyGateSide.Right or BaileyGateSide.Left
                     ? WorldScale.GateTower(bounds.Y, bounds.Bottom) : WorldScale.GateTower(bounds.X, bounds.Right);
@@ -293,19 +333,27 @@ public sealed partial class SettlementState
 
     internal void EnsureFirstWave(CityGame game)
     {
-        if (WaveNumber == 0 && game.HighestPopulation >= 100) SpawnWave(game);
+        if (game.Config.CaveScouting) return;
+        if (WaveNumber == 0 && game.HighestPopulation >= 100 && (!CaveExitBlocked || CaveRetrySeconds <= 1e-8))
+            SpawnWave(game);
     }
 
     internal void Advance(CityGame game, double seconds)
     {
+        InitializeCaveScouting(game);
         PlanFirstOrcApproach(game);
         PlanFirstTrollApproach(game);
+        if (WaveNumber == 0 && !game.Config.CaveScouting)
+        {
+            CaveWarningSeconds = Math.Max(0, CaveWarningSeconds - seconds);
+            CaveRetrySeconds = Math.Max(0, CaveRetrySeconds - seconds);
+        }
         var initialSpeed = game.Speed;
         EnsureFirstWave(game);
         if (game.Speed != initialSpeed)
             seconds *= game.Config.SecondsPerWeek(initialSpeed) / game.Config.SecondsPerWeek(game.Speed);
         AdvanceUpgrades(game, seconds);
-        if (WaveNumber == 0) return;
+        if (WaveNumber == 0 && !game.Config.CaveScouting) return;
         Accumulator += seconds;
         while (Accumulator + 1e-9 >= StepSeconds)
         {
@@ -319,6 +367,12 @@ public sealed partial class SettlementState
 
     internal bool SpawnWave(CityGame game, int? requestedCount = null)
     {
+        if (game.Config.CaveScouting && requestedCount is null)
+        {
+            if (AssaultUnfinished || game.HighestPopulation < 100 || PreparedRaidCave(game) is not { } origin) return false;
+            Cave = origin;
+        }
+        if (Cave is not null && requestedCount is null) return QueueCaveAssault(game);
         int tier = 1 + (game.HighestPopulation >= 250 ? 1 : 0) + (game.HighestPopulation >= 500 ? 1 : 0) +
             (game.HighestPopulation >= 1_000 ? 1 : 0) + (game.HighestPopulation >= 2_500 ? 1 : 0);
         var (spawns, previous) = BuildCrowdRoutes(game);
@@ -370,6 +424,7 @@ public sealed partial class SettlementState
         if (requestedCount is not null && selected.Count != count) return false;
         if (requestedCount is not null)
         {
+            ClearAssault();
             EnemyList.Clear();
             ProjectileList.Clear();
             Accumulator = 0;
@@ -442,6 +497,7 @@ public sealed partial class SettlementState
 
     private void Tick(CityGame game)
     {
+        AdvanceCaveAssault(game);
         AdvanceDeaths(StepSeconds);
         bool breached = false;
         long phase = game.ProfileUpdates ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -476,9 +532,11 @@ public sealed partial class SettlementState
         }
         EnemyList.RemoveAll(g => g.Health <= 0);
         PrepareCrowdMovement();
+        AdvanceCaveScouting(game);
         foreach (var goblin in _movementOrder)
         {
             if (goblin.Health <= 0) continue;
+            if (IsCaveScout(goblin.Id)) continue;
             if (AdvanceHeroEnemy(game, goblin)) continue;
             goblin.PursuingHero = false;
             double attackDamage = goblin.Definition.AttackDamage(goblin.Tier);
@@ -501,7 +559,7 @@ public sealed partial class SettlementState
                 }
                 continue;
             }
-            if (AttackableWall(goblin) is { } wall)
+            if (AttackableWall(goblin) is { } wall && !(wall.IsGate && wall.GateOpen == true))
             {
                 goblin.BlockedSeconds = 0;
                 double damage;
@@ -532,7 +590,13 @@ public sealed partial class SettlementState
             {
                 if (goblin.Kind == SiegeEnemyKind.Orc) OrcCombatAnimation.Stop(goblin);
                 var next = goblin.Route[goblin.RouteIndex];
-                double dx = next.X + 0.5 - goblin.X, dy = next.Y + 0.5 - goblin.Y;
+                var destination = new Vector2(next.X + .5f, next.Y + .5f);
+                // Retain the saved siege route, but cross its opened terminal gate into the interior.
+                if (goblin.RouteIndex == goblin.Route.Count - 1 &&
+                    WallAt(next) is { IsGate: true, GateOpen: true, Health: > 0 } gate)
+                    destination = gate.Center - new Vector2(-gate.Tangent.Y, gate.Tangent.X) *
+                        WallDamageLayout.ExteriorSide(gate);
+                double dx = destination.X - goblin.X, dy = destination.Y - goblin.Y;
                 double length = Math.Sqrt(dx * dx + dy * dy),
                     movement = goblin.Definition.MovementSpeed(goblin.Tier) * StepSeconds;
                 double travel = Math.Min(length, movement);
@@ -544,7 +608,9 @@ public sealed partial class SettlementState
                     goblin.BlockedSeconds = Math.Min(0.6, goblin.BlockedSeconds + StepSeconds);
                     if (goblin.BlockedSeconds >= 0.6 - 1e-8)
                     {
-                        RerouteBlockedGoblin(game, goblin);
+                        if (game.Config.CaveScouting && EnemyCaveOrigins.ContainsKey(goblin.Id))
+                            RerouteCaveRaider(game, goblin);
+                        else RerouteBlockedGoblin(game, goblin);
                         goblin.BlockedSeconds = 0;
                     }
                 }
@@ -558,9 +624,12 @@ public sealed partial class SettlementState
             game.LastEnemyMovementMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
             phase = System.Diagnostics.Stopwatch.GetTimestamp();
         }
-        NextWaveSeconds = Math.Max(0, NextWaveSeconds - StepSeconds);
-        if (NextWaveSeconds <= 1e-8 && EnemyList.Count == 0 && !ProjectileList.Any(s => s.Id > 0 && !s.Applied)) SpawnWave(game);
-        if (!breached) AdvanceRepairs(game, StepSeconds);
+        if (WaveNumber > 0)
+        {
+            NextWaveSeconds = Math.Max(0, NextWaveSeconds - StepSeconds);
+            if (NextWaveSeconds <= 1e-8 && !AssaultUnfinished && !ProjectileList.Any(s => s.Id > 0 && !s.Applied)) SpawnWave(game);
+            if (!breached) AdvanceRepairs(game, StepSeconds);
+        }
         if (game.ProfileUpdates)
             game.LastSiegeRepairMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
         Revision++;

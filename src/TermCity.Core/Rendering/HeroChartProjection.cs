@@ -45,8 +45,7 @@ public readonly struct HeroChartProjection
             contact = default;
             return false;
         }
-        float feet = TerrainSprite.Elevation(map, (int)point.X, (int)point.Y) +
-            SiegeMotion.EnemyElevation(siege, enemy);
+        float feet = SiegeMotion.EnemyWorldHeight(map, siege, enemy);
         float difference = feet - hero.Y;
         // Feet converted to world floats can straddle the exact threshold after subtracting terrain.
         const float tolerance = .00001f;

@@ -34,6 +34,9 @@ public sealed partial class GameMap
         Replace(_houseYardCells, source._houseYardCells);
         Replace(_houseYardOwners, source._houseYardOwners);
         Replace(BuildingRotations, source.BuildingRotations);
+        Replace(DoorStates, source.DoorStates);
+        CaveList.Clear();
+        CaveList.AddRange(source.CaveList);
         _roadCells.Clear();
         _roadCells.UnionWith(source._roadCells);
         _serviceCells.Clear();

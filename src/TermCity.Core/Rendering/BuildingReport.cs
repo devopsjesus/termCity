@@ -15,10 +15,14 @@ public static class BuildingReport
         if (!map.InBounds(position) || map.BuildingAt(position.X, position.Y) is not { } building)
             throw new ArgumentException("No building at the selected position.", nameof(position));
         var footprint = map.BuildingFootprintAt(position.X, position.Y);
-        var status = CellInspector.Status(game, position)!;
+        var status = CellInspector.Status(game, position, concise: true)!;
         var rows = new List<ReportCell[]>();
         ReportCell[] Row(string label, string value, Rgb? color = null) =>
             [new(label, Rgb.Hex(0x70d7ff)), new(value, color ?? Rgb.Hex(0x9fb4c7))];
+        string type = building.Zone != World.ZoneType.None ? World.Zones.Get(building.Zone).Name :
+            building.Service != ServiceKind.None ? CityReport.ServiceName(building.Service) :
+            building.IsMonument ? "Monument" : "Civic building";
+        rows.Add(Row("Type", type));
         rows.Add(Row("Status", status.Text, status.Color));
         rows.Add(Row("Description", building.Description));
         rows.Add(Row("Location", $"{footprint.X}, {footprint.Y}"));
@@ -48,9 +52,9 @@ public static class BuildingReport
         }
         if (building.Radius > 0 && roster == 0)
         {
-            rows.Add(Row("Staffing", $"{building.StaffingCapacity:N0} residents at full funding"));
+            rows.Add(Row("Staffing", $"{building.StaffingCapacity:N0} residents max"));
             rows.Add(Row("Response target", $"{building.ResponseTargetDays:0.00} days; no distance cutoff"));
-            rows.Add(Row("Workload", $"{game.Services.Workload(building.Service):P0}; more staff/buildings shorten queues"));
+            rows.Add(Row("Workload", $"{game.Services.Workload(building.Service):P0}"));
         }
         if (building.Zone != World.ZoneType.None && game.Config.FullRules)
             foreach (var kind in ServiceKinds.All.Where(k => k != ServiceKind.Granary))
@@ -61,7 +65,7 @@ public static class BuildingReport
                     !CityProgression.IsServiceUnlocked(game, kind, game.Stats.Population)
                         ? $"Locked until {CityProgression.ServiceUnlockPopulation(game, kind):N0} souls; not expected" :
                     double.IsPositiveInfinity(days) ? "No reachable dispatch" :
-                    $"{days:0.00} day journey; {(game.Services.HasArrived(kind, index) ? "arriving" : "awaiting first arrival")}"));
+                    game.Services.HasArrived(kind, index) ? "arriving" : "awaiting first arrival"));
             }
         if (building.Service == ServiceKind.Granary && game.Config.FullRules)
         {

@@ -42,6 +42,12 @@ public sealed record WeeklyFinance(int Income, int ServiceUpkeep, int RoadUpkeep
 
 public sealed record GrowthState(bool Planned, int Homes, int Shops, int Factories, int WeekHomes, int WeekShops, int WeekFactories);
 
+public sealed record PendingHomePressure(Pos Anchor, int Capacity, double Progress, double RemainingSeconds, bool Blocked);
+public sealed record ResidentialHousingPressure(int Residents, int CompletedHomes, int CompletedCapacity,
+    int CompletedSpareCapacity, int UsableSpareCapacity, int PendingHomes, int PendingCapacity,
+    int BlockedPendingHomes, int PlannedFamiliesThisWeek, double ExpectedFamiliesPerWeek,
+    IReadOnlyList<PendingHomePressure> Pending);
+
 public sealed class TaxRates
 {
     public double Residential { get; set; } = 0.05;
@@ -140,7 +146,8 @@ public sealed partial class CityGame
         }
         content = GameContent.ForScenario(config.Scenario, content, config.ScenarioLayoutVersion, config.StandardHousingPilot);
         var map = config.Scenario != CityScenario.Random ? CityScenarioMap.Generate(config, content)
-            : MapGenerator.Generate(config.MapWidth, config.MapHeight, config.Seed, content);
+            : MapGenerator.Generate(config.MapWidth, config.MapHeight, config.Seed, content,
+                config.GenerateRoads, config.CaveScouting && config.PersistentEnemyCave);
         if (config.Scenario == CityScenario.Random) map.SetElevationProfile(TerrainElevationProfile.Triple);
         RoadSeparation.Apply(map);
         var names = GameRandom.ForStage(config.Seed, "city-name");
@@ -273,6 +280,33 @@ public sealed partial class CityGame
     public double ExpectedGrowthArrivals(ZoneType zone) => zone == ZoneType.Residential
         ? WeeklyArrivalRate(zone)
         : Math.Min(WeeklyArrivalRate(zone), Math.Max(0, SupportedCells(zone) - Stats.For(zone).Occupied));
+
+    public ResidentialHousingPressure HousingPressure()
+    {
+        int residents = 0, homes = 0, capacity = 0, spare = 0, usable = 0;
+        foreach (int cell in Map.ZoneCells(ZoneType.Residential).Where(Map.IsBuildingAnchor))
+        {
+            var point = Map.PosOf(cell);
+            if (Map.BuildingAt(point.X, point.Y) is not { } type) continue;
+            int population = Map.HouseholdLayer[cell].Total;
+            residents += population;
+            if (ConstructionAt(point) is not null) continue;
+            homes++; capacity += type.Capacity;
+            int room = Math.Max(0, type.Capacity - population);
+            spare += room;
+            if (room >= 3 && CityAnalysis.Operating(this, cell) &&
+                (Settlement is null || Map.BuildingFootprintAt(point.X, point.Y).Cells()
+                    .All(p => Settlement.AcceptsArrivals(this, p))))
+                usable += room;
+        }
+        var pending = ResidentialConstruction.Values.Select(site => new PendingHomePressure(site.Anchor,
+            Map.Content.Buildings[site.BuildingId].Capacity, site.Progress,
+            Math.Max(0, site.Duration - site.Seconds), site.Blocked)).OrderBy(site => site.Anchor.Y)
+            .ThenBy(site => site.Anchor.X).ToArray();
+        return new(residents, homes, capacity, spare, usable, pending.Length, pending.Sum(site => site.Capacity),
+            pending.Count(site => site.Blocked), _planned ? _planHomes : 0,
+            ExpectedGrowthArrivals(ZoneType.Residential), Array.AsReadOnly(pending));
+    }
 
     /// <summary>Fraction (0-1) of the current week that has elapsed.</summary>
     public double WeekProgress => Math.Clamp((Day + Math.Clamp(_dayProgress / SecondsPerDay, 0, 1)) / Config.DaysPerWeek, 0, 1);
@@ -889,7 +923,7 @@ public sealed partial class CityGame
     {
         int count = Math.Min(limit, room);
         if (Settlement is not null) return GrowSettlement(zone, count);
-        var building = Map.Content.Buildings.ForZone(zone);
+        var building = GrowthBuildingType(zone);
         if (count <= 0 || building is null)
         {
             return 0;
@@ -982,13 +1016,14 @@ public sealed partial class CityGame
 
     public bool CanBuildOn(int x, int y) =>
         Map.InBounds(x, y) && !IsSettlementWall(x, y) && Map.TerrainAt(x, y).Buildable &&
+        !Map.CaveReserved(CellRect.Single(new(x, y))) && Settlement?.CaveReserved(CellRect.Single(new(x, y))) != true &&
         !Map.Footbridges.Any(bridge => bridge.Cells().Contains(new Pos(x, y))) && !Map.HasRoad(x, y) &&
         Map.ZoneAt(x, y) == ZoneType.None && Map.BuildingAt(x, y) is null &&
         !Network.RoadOverlapsCell(Map.Index(x, y));
 
     public IReadOnlyList<CellRect> VacantPlots(ZoneType zone)
     {
-        var type = Map.Content.Buildings.ForZone(zone);
+        var type = GrowthBuildingType(zone);
         if (type is null) return [];
         if (Settlement is { } settlement) return SettlementSites(settlement.GrowthBounds(this), type);
         var claimed = new HashSet<int>();
@@ -1009,9 +1044,14 @@ public sealed partial class CityGame
 
     internal (int Width, int Height) MinimumGrowthSize(ZoneType zone)
     {
-        var type = Map.Content.Buildings.ForZone(zone);
+        var type = GrowthBuildingType(zone);
         return (type?.Width ?? 1, type?.Height ?? 1);
     }
+
+    private BuildingType? GrowthBuildingType(ZoneType zone) =>
+        zone == ZoneType.Residential && Config.StandardHousingPilot
+            ? Map.Content.Buildings.Single(type => type.StandardHousePilot)
+            : Map.Content.Buildings.ForZone(zone);
 
     /// <summary>A road can go on open, unbuilt ground, or replace a smaller road type (an upgrade); see <see cref="RoadRules"/>.</summary>
     public bool CanPlaceRoad(int x, int y, RoadType? type = null) => PlanRoad([new Pos(x, y)], type).Count == 1;
@@ -1101,7 +1141,7 @@ public sealed partial class CityGame
     {
         var footprint = type.FootprintAt(x, y, rotation);
         return CityProgression.IsUnlocked(this, type) &&
-            !HeroOccupies(footprint) &&
+            !HeroOccupies(footprint) && !HallStepsReserved(footprint) &&
             (SettlementState.RosterCapacity(type) == 0 || Settlement?.GarrisonPlacementError(this, type, footprint) is null && Settlement is not null) &&
             footprint.Cells().All(p => CanBuildOn(p.X, p.Y)) &&
             (!type.RequiresWaterNearby || footprint.Cells().Any(p => Map.NearWater(p.X, p.Y, 1)));
@@ -1121,6 +1161,9 @@ public sealed partial class CityGame
 
         var footprint = type.FootprintAt(x, y, rotation);
         if (HeroOccupies(footprint)) return "Move the founder clear of this building plot first.";
+        if (HallStepsReserved(footprint)) return "Keep the hall steps and founder's rally approach clear.";
+        if (Map.CaveReserved(footprint) || Settlement?.CaveReserved(footprint) == true)
+            return "Keep the cave mouth and its approach corridor clear of buildings.";
         if (footprint.Cells().Any(p => !Map.InBounds(p)))
         {
             return $"Move the {type.Name} fully inside the map.";

@@ -57,6 +57,18 @@ public sealed partial class GameSession
         FollowCursor();
     }
 
+    public bool ResetSettlementPlacementCorner()
+    {
+        if (!SettlementToolActive || _settlementAnchor is null) return false;
+        _settlementAnchor = null;
+        Anchor = null;
+        Selection = null;
+        _selectionOrigin = null;
+        RefreshSettlementPlacement();
+        SelectionChanged?.Invoke();
+        return true;
+    }
+
     private void RefreshSettlementPlacement()
     {
         var bounds = CellRect.FromCorners(_settlementAnchor ?? Cursor, Cursor);
@@ -148,7 +160,9 @@ public sealed partial class GameSession
             {
                 BeginSettlementPlacement();
                 if (SettlementToolActive) ClosePrompt();
-            }, ["Found", "Two corners; automatic walls, towers, gate, homes and jobs"]),
+            }, ["Found", Game.Config.StandardHousingPilot
+                ? "Two corners; 64x64 is comfortable. Smaller sites must fit starters, two full-size home plots and clear access."
+                : "Two corners; automatic walls, towers, gate, homes and jobs"]),
         };
         choices.Add(new("Extend walls", () => { BeginWallPlacement(); if (WallToolActive) ClosePrompt(); },
             ["Draw", "Connected straight runs at any angle; closed, connected districts can attract settlers"]));
@@ -189,7 +203,9 @@ public sealed partial class GameSession
                 (settlement.UpgradeTargetMaterial is { } target ? $"Upgrading to {target}: {settlement.OverallUpgradeProgress:P0}. " : "") +
                 $"Wave {settlement.WaveNumber}; {settlement.Enemies.Count(g => g.Kind == SiegeEnemyKind.Goblin)} goblins, " +
                 $"{settlement.Enemies.Count(g => g.Kind == SiegeEnemyKind.Orc)} Orcs; {settlement.Defenders.Count} defenders; " +
-                $"next wave in {settlement.NextWaveSeconds:0}s.";
+                $"{settlement.QueuedEnemyCount} still in the cave; next wave in {settlement.NextWaveSeconds:0}s." +
+                (settlement.Cave is { } cave ? $" Known cave at {cave.Mouth.X}, {cave.Mouth.Y}." : "") +
+                (settlement.CaveExitBlocked ? " Cave exit blocked: assault deferred, not relocated." : "");
         ShowPrompt("Garrison", status + "\nTowers and troops fight automatically. Repairs continue during combat; gold repairs are immediate. " +
             "Recruit at 100 souls; Orcs appear from 250. Click/Shift-click defenders, right-click to command.",
             choices, columns: ["COMPONENT", "COST / ACTION", "CAPABILITY"]);

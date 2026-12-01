@@ -160,6 +160,19 @@ public sealed partial class SettlementState
             .MinBy(w => World.WallNetwork.PointSegmentDistance(point, w.Start!.Value, w.End!.Value));
     }
 
+    private WallComponent? ActualWallWalkSupport(CityGame game, SettlementDefender unit)
+    {
+        var point = new System.Numerics.Vector2((float)unit.X, (float)unit.Y);
+        float height = TerrainSprite.Elevation(game.Map, (int)unit.X, (int)unit.Y) + unit.Elevation;
+        return WallsNear(point, WallDamageLayout.WalkwayWidth)
+            .Where(wall => SupportsWallWalk(wall) && WallDamageLayout.ContainsWalkway(wall, unit.X, unit.Y))
+            .OrderBy(wall => Math.Abs(WallDamageLayout.ActorWalkHeight(wall, game.Map) +
+                TerrainSprite.Elevation(game.Map, wall.Cell.X, wall.Cell.Y) - height))
+            .ThenBy(wall => wall.IsTower ? 0 : 1)
+            .ThenBy(wall => System.Numerics.Vector2.DistanceSquared(wall.Center, point))
+            .FirstOrDefault();
+    }
+
     private WallComponent? LadderSupport(System.Numerics.Vector2 point) =>
         WallsNear(point, 1).Where(w => w.IsTower &&
             (WallDamageLayout.HasAccessLadder(w) &&
@@ -201,7 +214,11 @@ public sealed partial class SettlementState
     private readonly Dictionary<int, (Pos Cell, bool OnWall)[]> _defenderPathEdges = [];
     private readonly Dictionary<int, bool> _defenderInteriorCells = [];
     private readonly Dictionary<int, float> _defenderWalkHeights = [];
-    private readonly Dictionary<int, (double X, double Y, WallComponent[] Posts)> _archerRangePosts = [];
+    private readonly record struct ArcherPost(Pos Cell, WallComponent Support, System.Numerics.Vector2 Point)
+    {
+        public int OwnerId => Support.IsTower ? Support.Id : Support.SectionId;
+    }
+    private readonly Dictionary<int, (double X, double Y, ArcherPost[] Posts)> _archerRangePosts = [];
     private sealed record ArcherReachability(bool StayInside, BitArray Transit, BitArray Nodes, int[] Barriers);
     private readonly List<ArcherReachability> _archerReachability = [];
     private sealed record DefenderStaticReachability(DefenderKind Kind, bool StayInside, BitArray Nodes);
@@ -564,25 +581,75 @@ public sealed partial class SettlementState
             WallDamageLayout.ContainsFootprint(w, point.X, point.Y, .5f));
     }
 
-    private IOrderedEnumerable<WallComponent> ArcherPosts(SettlementDefender unit, SiegeEnemy enemy,
-        IEnumerable<WallComponent>? posts = null) =>
-        (posts ?? Walls.Where(w => SupportsWallWalk(w) && !w.IsGate && !w.IsGateWing))
-            .OrderBy(w => Math.Pow(w.Center.X - enemy.X, 2) + Math.Pow(w.Center.Y - enemy.Y, 2) +
-                    DefenderList.Where(other => other.Id != unit.Id).Sum(other =>
-                        80 / (1 + Math.Pow(other.X - w.Center.X, 2) + Math.Pow(other.Y - w.Center.Y, 2))))
-            .ThenBy(w => w.Cell.Y).ThenBy(w => w.Cell.X);
+    private ArcherPost? ArcherPostAt(Pos cell)
+    {
+        var support = WallWalkSupport(cell);
+        if (support is null || !SupportsWallWalk(support) || support.IsGate || support.IsGateWing) return null;
+        var point = WallWalkPoint(cell, support);
+        return WallDamageLayout.ContainsWalkway(support, point.X, point.Y) &&
+            (!support.IsTower || WallDamageLayout.ContainsFootprint(support, point.X, point.Y, -WorldScale.HumanRadius))
+            ? new ArcherPost(cell, support, point) : null;
+    }
 
-    private WallComponent[] ArcherRangePosts(SiegeEnemy enemy)
+    private int ArcherOwnerLoad(CityGame game, SettlementDefender unit, int ownerId) =>
+        DefenderList.Count(other =>
+        {
+            if (other.Id == unit.Id || other.Health <= 0 || other.Kind != DefenderKind.Archer) return false;
+            var support = (other.PathIndex < other.Path.Count || other.PathRetrySeconds > 0) && other.PathTarget is { } goal
+                ? ArcherPostAt(goal)?.Support
+                : other.Elevation > .5f ? ActualWallWalkSupport(game, other) : null;
+            return support is not null && (support.IsTower ? support.Id : support.SectionId) == ownerId;
+        });
+
+    private IOrderedEnumerable<ArcherPost> ArcherPosts(CityGame game, SettlementDefender unit, SiegeEnemy enemy,
+        IEnumerable<ArcherPost>? posts = null) =>
+        (posts ?? ArcherFiringPosts())
+            .OrderBy(post => ArcherOwnerLoad(game, unit, post.OwnerId))
+            .ThenBy(post => Math.Pow(post.Point.X - enemy.X, 2) + Math.Pow(post.Point.Y - enemy.Y, 2) +
+                    DefenderList.Where(other => other.Id != unit.Id).Sum(other =>
+                        80 / (1 + Math.Pow(other.X - post.Point.X, 2) + Math.Pow(other.Y - post.Point.Y, 2))))
+            .ThenBy(post => post.Cell.Y).ThenBy(post => post.Cell.X);
+
+    private IEnumerable<ArcherPost> ArcherFiringPosts() =>
+        Walls.Where(wall => SupportsWallWalk(wall) && !wall.IsGate && !wall.IsGateWing)
+            .SelectMany(PatrolSpots).Distinct().Select(ArcherPostAt)
+            .Where(post => post.HasValue).Select(post => post!.Value);
+
+    private static float ArcherPostHeight(CityGame game, ArcherPost post) =>
+        TerrainSprite.Elevation(game.Map, post.Support.Cell.X, post.Support.Cell.Y) +
+        WallDamageLayout.ActorWalkHeight(post.Support, game.Map);
+
+    private bool ArcherPostReserved(CityGame game, SettlementDefender unit, ArcherPost post)
+    {
+        float height = ArcherPostHeight(game, post);
+        double diameterSquared = Math.Pow(WorldScale.HumanRadius * 2, 2);
+        return DefenderList.Any(other =>
+        {
+            if (other.Id == unit.Id || other.Health <= 0) return false;
+            if (Math.Abs(TerrainSprite.ActorGroundElevation(game.Map, (float)other.X, (float)other.Y, other.Elevation) +
+                other.Elevation - height) < .3f &&
+                Math.Pow(other.X - post.Point.X, 2) + Math.Pow(other.Y - post.Point.Y, 2) < diameterSquared) return true;
+            return other.Kind == DefenderKind.Archer && (other.PathIndex < other.Path.Count || other.PathRetrySeconds > 0) &&
+                other.PathTarget is { } goal && ArcherPostAt(goal) is { } reserved &&
+                Math.Abs(ArcherPostHeight(game, reserved) - height) < .3f &&
+                System.Numerics.Vector2.DistanceSquared(post.Point, reserved.Point) < diameterSquared;
+        });
+    }
+
+    private bool ArcherPostHasShot(CityGame game, SettlementDefender unit, ArcherPost post, SiegeEnemy enemy) =>
+        Math.Pow(post.Point.X - enemy.X, 2) + Math.Pow(post.Point.Y - enemy.Y, 2) <=
+            Math.Pow(CombatProfiles.Archer.Range, 2) &&
+        TryMissile(game, enemy, WallDefenseKind.None,
+            new(post.Point.X, ArcherPostHeight(game, post) + WorldScale.Feet(4.5f), post.Point.Y),
+            CombatProfiles.Archer.Damage, post.Support.Id, unit.Id, commit: false);
+
+    private ArcherPost[] ArcherRangePosts(SiegeEnemy enemy)
     {
         if (_archerRangePosts.TryGetValue(enemy.Id, out var cached) && cached.X == enemy.X && cached.Y == enemy.Y)
             return cached.Posts;
-        var posts = Walls.Where(post => SupportsWallWalk(post) && !post.IsGate && !post.IsGateWing)
-            .Where(post =>
-            {
-                var point = WallWalkPoint(post.Cell, post);
-                return Math.Pow(point.X - enemy.X, 2) + Math.Pow(point.Y - enemy.Y, 2) <=
-                    Math.Pow(CombatProfiles.Archer.Range, 2);
-            }).ToArray();
+        var posts = ArcherFiringPosts()
+            .Where(post => Math.Pow(post.Point.X - enemy.X, 2) + Math.Pow(post.Point.Y - enemy.Y, 2) <=
+                Math.Pow(CombatProfiles.Archer.Range, 2)).ToArray();
         _archerRangePosts[enemy.Id] = (enemy.X, enemy.Y, posts);
         return posts;
     }
@@ -628,9 +695,8 @@ public sealed partial class SettlementState
     {
         RefreshDefenderPathCells(game);
         var candidates = DefenseTargets(unit).ToArray();
-        Dictionary<int, WallComponent[]>? eligiblePosts = null;
+        Dictionary<int, ArcherPost[]>? eligiblePosts = null;
         DefenderPathSearch? paths = null;
-        HashSet<Pos>? occupiedPosts = null;
         bool stayInside = unit.Elevation > .01f || EstablishedAt(new((int)unit.X, (int)unit.Y));
         var staticReachable = StaticDefenderReachability(game, unit, stayInside);
         var reachable = ArcherReachabilityUpperBound(game, unit, stayInside);
@@ -638,26 +704,27 @@ public sealed partial class SettlementState
         {
         foreach (var candidate in candidates)
         {
-            if (unit.PathEnemyId == candidate.Id && unit.PathIndex < unit.Path.Count &&
-                unit.PathTarget is { } goal && Math.Pow(goal.X + .5 - candidate.X, 2) +
-                    Math.Pow(goal.Y + .5 - candidate.Y, 2) <= Math.Pow(CombatProfiles.Archer.Range, 2))
-                return (candidate, null, null);
-            if (ArcherHasShot(game, unit, support, candidate)) return (candidate, null, null);
-            if (occupiedPosts is null)
+            ArcherPost? underway = unit.PathEnemyId == candidate.Id && unit.PathIndex < unit.Path.Count &&
+                unit.PathTarget is { } goal ? ArcherPostAt(goal) : null;
+            bool keepPath = underway is { } plannedPost && !ArcherPostReserved(game, unit, plannedPost) &&
+                ArcherPostHasShot(game, unit, plannedPost, candidate);
+            bool hasShot = ArcherHasShot(game, unit, support, candidate);
+            bool windingUp = ArcherFiringPositionValid(game, unit, support, candidate) &&
+                ArcherCommittedWindup(unit, candidate);
+            int currentLoad = (hasShot || windingUp) && support is not null
+                ? ArcherOwnerLoad(game, unit, support.IsTower ? support.Id : support.SectionId) : int.MaxValue;
+            int pathLoad = keepPath && underway is { } planned ? ArcherOwnerLoad(game, unit, planned.OwnerId) : int.MaxValue;
+            keepPath &= pathLoad <= currentLoad;
+            int incumbentLoad = keepPath ? pathLoad : currentLoad;
+            if (incumbentLoad == 0)
             {
-                occupiedPosts = [];
-                foreach (var other in DefenderList)
-                {
-                    if (other.Id == unit.Id) continue;
-                    int x = (int)Math.Floor(other.X), y = (int)Math.Floor(other.Y);
-                    if (Math.Pow(other.X - x - .5, 2) + Math.Pow(other.Y - y - .5, 2) <= .12)
-                        occupiedPosts.Add(new(x, y));
-                }
+                if (keepPath) return (candidate, null, null);
+                return (candidate, new((int)unit.X, (int)unit.Y), []);
             }
             eligiblePosts ??= candidates.ToDictionary(enemy => enemy.Id, enemy =>
             {
                 var posts = ArcherRangePosts(enemy).Where(post =>
-                    game.Map.InBounds(post.Cell) && !occupiedPosts.Contains(post.Cell) &&
+                    game.Map.InBounds(post.Cell) && !ArcherPostReserved(game, unit, post) &&
                     (staticReachable[game.Map.Index(post.Cell.X, post.Cell.Y) * 2] ||
                         staticReachable[game.Map.Index(post.Cell.X, post.Cell.Y) * 2 + 1])).ToArray();
                 if (posts.Length == 0) return posts;
@@ -669,26 +736,37 @@ public sealed partial class SettlementState
                 }).ToArray();
             });
             var posts = eligiblePosts[candidate.Id];
-            if (posts.Length == 0) continue;
-            paths ??= DefenderPaths(game, unit, eligiblePosts.Values.SelectMany(posts => posts)
-                .Select(post => post.Cell).Distinct().ToArray(), stayInside: stayInside);
-            foreach (var post in ArcherPosts(unit, candidate, posts.Where(post => paths.CanReach(post.Cell))))
+            foreach (var post in ArcherPosts(game, unit, candidate, posts)
+                .Where(post => ArcherOwnerLoad(game, unit, post.OwnerId) < incumbentLoad))
             {
+                if (!ArcherPostHasShot(game, unit, post, candidate)) continue;
+                paths ??= DefenderPaths(game, unit, eligiblePosts.Values.SelectMany(available => available)
+                    .Select(available => available.Cell).Distinct().ToArray(), stayInside: stayInside);
                 var path = paths.PathTo(post.Cell);
                 if (path is not null) return (candidate, post.Cell, path);
             }
+            if (keepPath) return (candidate, null, null);
+            if (hasShot || windingUp) return (candidate, new((int)unit.X, (int)unit.Y), []);
         }
         return null;
         }
         finally { paths?.Dispose(); }
     }
 
-    private bool ArcherHasShot(CityGame game, SettlementDefender unit, WallComponent? support, SiegeEnemy enemy) =>
+    private bool ArcherCommittedWindup(SettlementDefender unit, SiegeEnemy enemy) =>
+        unit.AttackCooldown > 0 && ProjectileList.Any(shot => shot.SourceDefenderId == unit.Id &&
+            shot.TargetId == enemy.Id && !shot.Applied && shot.Elapsed < shot.Windup);
+
+    private static bool ArcherFiringPositionValid(CityGame game, SettlementDefender unit,
+        WallComponent? support, SiegeEnemy enemy) =>
         support is not null && unit.Elevation > .5f && unit.Elevation == unit.PreviousElevation &&
         Math.Pow(unit.X - enemy.X, 2) + Math.Pow(unit.Y - enemy.Y, 2) <= Math.Pow(CombatProfiles.Archer.Range, 2) &&
         WallDamageLayout.ContainsWalkway(support, unit.X, unit.Y) &&
         (!support.IsTower || WallDamageLayout.ContainsFootprint(support, unit.X, unit.Y, -WorldScale.HumanRadius)) &&
-        Math.Abs(unit.Elevation - WallDamageLayout.ActorWalkHeight(support, game.Map)) < .1f &&
+        Math.Abs(unit.Elevation - WallDamageLayout.ActorWalkHeight(support, game.Map)) < .1f;
+
+    private bool ArcherHasShot(CityGame game, SettlementDefender unit, WallComponent? support, SiegeEnemy enemy) =>
+        support is not null && ArcherFiringPositionValid(game, unit, support, enemy) &&
         TryMissile(game, enemy, WallDefenseKind.None,
             new((float)unit.X, Ground(game, new((float)unit.X, (float)unit.Y)) + unit.Elevation +
                 WorldScale.Feet(4.5f), (float)unit.Y), CombatProfiles.Archer.Damage, support.Id, unit.Id, commit: false);
@@ -817,7 +895,9 @@ public sealed partial class SettlementState
             var supportCell = new Pos((int)unit.X, (int)unit.Y);
             var ladderSupport = unit.Kind == DefenderKind.Archer && unit.Elevation > .01f
                 ? LadderSupport(new((float)unit.X, (float)unit.Y)) : null;
-            var currentSupport = ladderSupport ?? WallWalkSupport(supportCell) ?? WallAt(supportCell);
+            var currentSupport = ladderSupport ??
+                (unit.Kind == DefenderKind.Archer && unit.Elevation > .01f ? ActualWallWalkSupport(game, unit) : null) ??
+                WallWalkSupport(supportCell) ?? WallAt(supportCell);
             if (unit.Elevation > .5f && currentSupport is { Health: <= 0 })
             {
                 RememberDeath(new(new((float)unit.X, (float)unit.Y), unit.Elevation, true, unit.Kind,
@@ -866,7 +946,13 @@ public sealed partial class SettlementState
             }
             var profile = CombatProfiles.Fighter(unit.Kind);
             double range = unit.Kind == DefenderKind.Archer ? profile.Range : enemy is null ? profile.Range : MeleeDistance(enemy);
+            bool repositioningArcher = unit.Kind == DefenderKind.Archer && unit.Order == DefenderOrder.Automatic &&
+                enemy is not null && unit.PathEnemyId == enemy.Id && unit.PathIndex < unit.Path.Count;
+            if (unit.Kind == DefenderKind.Archer && unit.Order == DefenderOrder.Automatic &&
+                enemy is not null && ArcherFiringPositionValid(game, unit, currentSupport, enemy) &&
+                ArcherCommittedWindup(unit, enemy)) continue;
             if (enemy is not null && unit.Order != DefenderOrder.Move &&
+                !repositioningArcher &&
                 Math.Pow(unit.X - enemy.X, 2) + Math.Pow(unit.Y - enemy.Y, 2) <= range * range &&
                 (unit.Kind != DefenderKind.Archer || ArcherHasShot(game, unit, currentSupport, enemy)) &&
                 (unit.Kind == DefenderKind.Archer || GroundFightVisible(game, unit.X, unit.Y, enemy.X, enemy.Y)))
@@ -902,9 +988,9 @@ public sealed partial class SettlementState
             {
                 goal = enemy is null ? unit.PatrolCell ?? new Pos((int)unit.X, (int)unit.Y) :
                     unit.PathIndex < unit.Path.Count && unit.PathTarget is { } response
-                    ? response : ArcherPosts(unit, enemy)
+                    ? response : ArcherPosts(game, unit, enemy)
                     .Where(w => DefenderList.All(other => other.Id == unit.Id ||
-                        Math.Pow(other.X - w.Cell.X - 0.5, 2) + Math.Pow(other.Y - w.Cell.Y - 0.5, 2) > 0.12))
+                        Math.Pow(other.X - w.Point.X, 2) + Math.Pow(other.Y - w.Point.Y, 2) > 0.12))
                     .Select(w => (Pos?)w.Cell).FirstOrDefault() ?? gate;
                 if (enemy is null && unit.PatrolWallId is { } assigned &&
                     Walls.FirstOrDefault(w => w.Id == assigned && SupportsWallWalk(w)) is { } patrol)

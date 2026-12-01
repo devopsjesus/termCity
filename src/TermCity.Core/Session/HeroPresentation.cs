@@ -15,7 +15,8 @@ public sealed partial class GameSession
             throw new ArgumentOutOfRangeException(nameof(extraSeconds));
         var hero = Game.Hero ?? throw new InvalidOperationException("Hero presentation requires a founder.");
         if (!HeroControlled || ClockSuspended || Game.Paused || !hero.Grounded || hero.IsClimbing ||
-            hero.Incapacitated || hero.GeometryBlocked || hero.AttackSeconds >= 0 || hero.RollSeconds > 0 ||
+            hero.Incapacitated || hero.GeometryBlocked || hero.IsWading || hero.WaterRescuePending ||
+            hero.AttackSeconds >= 0 || hero.RollSeconds > 0 ||
             hero.Blocking || hero.BowDrawSeconds > 0 || hero.CastSeconds > 0 ||
             _heroCollision is not { Ready: true } collision)
             return hero.Position;
@@ -55,7 +56,9 @@ public sealed partial class GameSession
                 (sprint ? HeroState.SprintSpeed : HeroState.WalkSpeed);
             if (displacement.LengthSquared() < 1e-12f) return;
             displacement.Y = -.003f;
-            position = collision.Move(position, displacement, HeroState.Radius, HeroState.Height).Feet;
+            var next = collision.Move(position, displacement, HeroState.Radius, HeroState.Height).Feet;
+            if (Game.HeroWaterContactAt(next) != HeroWaterContact.Dry) return;
+            position = next;
         }
     }
 }

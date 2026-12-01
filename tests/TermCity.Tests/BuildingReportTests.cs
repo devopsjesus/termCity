@@ -2,11 +2,31 @@ using TermCity.Core.Rendering;
 using TermCity.Core.Session;
 using TermCity.Core.Simulation;
 using TermCity.Core.Util;
+using TermCity.Core.World;
 
 namespace TermCity.Tests;
 
 public class BuildingReportTests
 {
+    [Fact]
+    public void BuildingTableRetainsArrivalStateWithoutJourneyDurations()
+    {
+        var game = TestCity.Flat(rules: CityRules.Full);
+        var position = new Pos(80, 30);
+        game.Map.SetZone(position.X, position.Y, ZoneType.Residential);
+        game.Map.SetBuilding(position.X, position.Y, game.Map.Content.Buildings.ForZone(ZoneType.Residential));
+        game.Touch();
+        Assert.Equal("No fuel", BuildingReport.Build(game, position).Groups[0].Rows
+            .Single(row => row[0].Text == "Status")[1].Text);
+        Assert.True(game.PlaceBuilding(game.Map.Content.Buildings.Get("Woodlot"), new(80, 5, 1, 1)).Success);
+        game.Touch();
+        Assert.Contains("day journey", CellInspector.Status(game, position)!.Text);
+        var report = BuildingReport.Build(game, position);
+        Assert.DoesNotContain("day journey", report.Text);
+        Assert.Contains("awaiting first arrival", report.Text);
+        Assert.Equal("Fuel pending", report.Groups[0].Rows.Single(row => row[0].Text == "Status")[1].Text);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

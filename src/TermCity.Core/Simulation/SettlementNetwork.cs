@@ -183,7 +183,8 @@ public sealed partial class SettlementState
         foreach (var wall in WallList)
         {
             if (wall.JunctionTower) continue;
-            bool gate = wall.IsGate || wall.IsGateWing;
+            bool gate = (wall.IsGate || wall.IsGateWing) &&
+                (wall.SharedSection ?? wall).GateOpen != false;
             if (wall.Start is { } a && wall.End is { } b)
             {
                 yield return new(wall.Id * 4, a, b, gate, wall.BlocksEnclosure);
@@ -245,6 +246,7 @@ public sealed partial class SettlementState
 
     public bool GroundBlocked(Vector2 point, double radius = WorldScale.HumanRadius, bool allowGates = true)
     {
+        if (CaveGroundBlocked(point, radius)) return true;
         EnsureWallSpatial();
         var first = new Pos((int)MathF.Floor(point.X - (float)radius), (int)MathF.Floor(point.Y - (float)radius));
         var last = new Pos((int)MathF.Floor(point.X + (float)radius), (int)MathF.Floor(point.Y + (float)radius));
@@ -267,6 +269,19 @@ public sealed partial class SettlementState
 
     public bool CanWalk(Vector2 a, Vector2 b)
     {
+        if (Cave is { } cave)
+        {
+            var area = cave.Reservation;
+            if (Math.Max(a.X, b.X) + WorldScale.HumanRadius >= area.X &&
+                Math.Min(a.X, b.X) - WorldScale.HumanRadius <= area.Right + 1 &&
+                Math.Max(a.Y, b.Y) + WorldScale.HumanRadius >= area.Y &&
+                Math.Min(a.Y, b.Y) - WorldScale.HumanRadius <= area.Bottom + 1)
+            {
+                int samples = Math.Max(1, (int)Math.Ceiling(Vector2.Distance(a, b) * 8));
+                for (int sample = 0; sample <= samples; sample++)
+                    if (CaveGroundBlocked(Vector2.Lerp(a, b, (float)sample / samples), WorldScale.HumanRadius)) return false;
+            }
+        }
         EnsureWallSpatial();
         var first = new Pos((int)MathF.Floor(a.X), (int)MathF.Floor(a.Y));
         var last = new Pos((int)MathF.Floor(b.X), (int)MathF.Floor(b.Y));
@@ -353,13 +368,21 @@ public sealed partial class SettlementState
         => ReachableLand(game.Map, proposed);
 
     internal HashSet<Pos> ReachableLand(GameMap map, CellRect? proposed = null)
+        => ReachableLandFrom(map, WallList.Where(w => w.IsGate && w.Health > 0).Select(w => w.Cell), proposed);
+
+    internal HashSet<Pos> ResidentReachableLand(GameMap map) =>
+        ReachableLandFrom(map, map.BuildingFootprints.Values
+            .Where(area => Bounds.Contains(new(area.X, area.Y)) && map.BuildingAt(area.X, area.Y)!.SeatRank > 0)
+            .SelectMany(area => BuildingEntranceLayout.Accesses(map, area))
+            .Select(access => map.PosOf(access.Start)));
+
+    private HashSet<Pos> ReachableLandFrom(GameMap map, IEnumerable<Pos> sources, CellRect? proposed = null)
     {
         var bounds = WallBounds;
         bool Passable(Pos p) => map.InBounds(p) && TravelRoutes.Walkable(map, map.Index(p.X, p.Y)) &&
             proposed?.Contains(p) != true && map.BuildingAt(p.X, p.Y) is null &&
             !GroundBlocked(new(p.X + .5f, p.Y + .5f));
-        var starts = WallList.Where(w => w.IsGate && w.Health > 0).Select(w => w.Cell)
-            .Where(Passable).Distinct().ToArray();
+        var starts = sources.Where(Passable).Distinct().ToArray();
         var reached = new HashSet<Pos>(starts);
         var queue = new Queue<Pos>(starts);
         int left = Math.Max(0, bounds.X - 4), top = Math.Max(0, bounds.Y - 4);

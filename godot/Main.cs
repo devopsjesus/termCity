@@ -95,6 +95,10 @@ public partial class Main : Control
                 game.Touch();
             }
             string savePath = ProjectSettings.GlobalizePath(
+                _options.CaveScoutingSmokeTest ? "user://smoke/cave-scouting/quicksave.json" :
+                _options.CaveSmokeTest ? "user://smoke/cave/quicksave.json" :
+                _options.QuaterniusBowTrial ? _options.SmokeTest ?
+                    "user://smoke/quaternius-bow-trial/quicksave.json" : "user://quaternius-bow-trial/quicksave.json" :
                 _options.QuaterniusHouseTrial ? "user://quaternius-house-trial/quicksave.json" :
                 _options.HeroPlayground && _options.SmokeTest ? "user://smoke/hero/quicksave.json" :
                 _options.HeroPlayground ? "user://hero-playground/quicksave.json" :
@@ -158,6 +162,11 @@ public partial class Main : Control
             Map.VerifyGlyphs(Session.Game.Map.Content);
             CreateEffects();
             CreateLayout(font);
+            if (_options.QuaterniusBowTrial)
+            {
+                Map.SetPerspective(true);
+                Map.Perspective!.QuaterniusBowTrial = true;
+            }
             CreateHeroHud(font);
             if (!_options.SmokeTest)
             {
@@ -449,6 +458,20 @@ public partial class Main : Control
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             bool headless = DisplayServer.GetName() == "headless";
             await SettlementSmoke.FocusWindow(this);
+            if (_options.CaveScoutingSmokeTest)
+            {
+                await CaveScoutingSmoke.Run(this, _options.CapturePath);
+                GD.Print("TERMCITY_CAVE_SCOUTING_SMOKE_OK");
+                await QuitAfterAudio();
+                return;
+            }
+            if (_options.CaveSmokeTest)
+            {
+                await CaveSmoke.Run(this, _options.CapturePath);
+                GD.Print("TERMCITY_CAVE_SMOKE_OK");
+                await QuitAfterAudio();
+                return;
+            }
             if (_options.HeroWalkingSmokeTest)
             {
                 await HeroWalkingSmoke.Run(this, _options.CapturePath);
@@ -477,9 +500,19 @@ public partial class Main : Control
                 await QuitAfterAudio();
                 return;
             }
+            if (_options.QuaterniusBowSmokeTest)
+            {
+                await QuaterniusBowSmoke.Run(this, _options.CapturePath);
+                GD.Print("TERMCITY_QUATERNIUS_BOW_SMOKE_OK");
+                await QuitAfterAudio();
+                return;
+            }
             if (_options.HeroRangedSmokeTest)
             {
                 await HeroRangedSmoke.Run(this, _options.CapturePath);
+                if (Map.Perspective!.QuaterniusBowMeshBuilds != 1 || Map.Perspective.QuaterniusBowRoomierView)
+                    throw new InvalidOperationException("Ranged gameplay must use the default imported bow and approved current framing.");
+                GD.Print($"TERMCITY_DEFAULT_BOW imported=True framing=current trial={_options.QuaterniusBowTrial}");
                 GD.Print("TERMCITY_HERO_RANGED_SMOKE_OK");
                 await QuitAfterAudio();
                 return;

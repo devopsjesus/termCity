@@ -67,7 +67,7 @@ public sealed partial class SettlementState
         var waypoint = enemy.Route[enemy.RouteIndex];
         if (centeredX && centeredY &&
             (moveX ? Math.Abs(enemy.Y - waypoint.Y - .5) : Math.Abs(enemy.X - waypoint.X - .5)) > 1e-6)
-            PrependOrcRetreatWaypoint(enemy, new((int)Math.Floor(enemy.X), (int)Math.Floor(enemy.Y)));
+            PrependOrcRetreatWaypoint(game, enemy, new((int)Math.Floor(enemy.X), (int)Math.Floor(enemy.Y)));
         double step = Math.Min(enemy.Definition.MovementSpeed(enemy.Tier) * StepSeconds,
             align ? Math.Abs(away) : clearance - distance + .01);
         double x = enemy.X + (moveX ? sign * step : 0), y = enemy.Y + (moveX ? 0 : sign * step);
@@ -77,20 +77,21 @@ public sealed partial class SettlementState
         if (Math.Abs(enemy.X - next.X - .5) + Math.Abs(enemy.Y - next.Y - .5) > 1.000001)
         {
             var back = next.Offset(moveX ? sign : 0, moveX ? 0 : sign);
-            PrependOrcRetreatWaypoint(enemy, back);
+            PrependOrcRetreatWaypoint(game, enemy, back);
         }
         return false;
     }
 
-    private static void PrependOrcRetreatWaypoint(SiegeEnemy enemy, Pos cell)
+    private static void PrependOrcRetreatWaypoint(CityGame game, SiegeEnemy enemy, Pos cell)
     {
         if (enemy.RouteIndex > 0 && enemy.Route[enemy.RouteIndex - 1] == cell) { enemy.RouteIndex--; return; }
-        if (enemy.Route.Count >= MaximumRouteLength && enemy.RouteIndex > 0)
+        int maximum = game.Config.CaveScouting ? MaximumCaveRouteLength : MaximumRouteLength;
+        if (enemy.Route.Count >= maximum && enemy.RouteIndex > 0)
         {
             enemy.Route = enemy.Route.Skip(enemy.RouteIndex).ToList();
             enemy.RouteIndex = 0;
         }
-        if (enemy.Route.Count >= MaximumRouteLength)
+        if (enemy.Route.Count >= maximum)
             throw new InvalidOperationException("The orc retreat exceeds the maximum saved route length.");
         enemy.Route.Insert(enemy.RouteIndex, cell);
     }

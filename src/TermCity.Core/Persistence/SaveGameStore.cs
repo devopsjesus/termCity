@@ -84,6 +84,8 @@ public static class SaveGameStore
             ZoneRemovals = new(map.ZoneRemovals),
             BuildingFootprints = map.BuildingFootprints.Values.ToList(),
             BuildingRotations = new(map.BuildingRotations),
+            DoorStates = new(map.DoorStates),
+            Caves = map.Caves.ToList(),
             HouseYardCells = new(map.HouseYardCells),
             Paths = Pack(map.PathLayer),
             PathLinks = Pack(map.PathLinkLayer),
@@ -256,7 +258,18 @@ public static class SaveGameStore
                 throw new InvalidDataException("Invalid building rotation anchor.");
             if (rotation != 0) map.BuildingRotations.Add(index, rotation);
         }
+        map.RestoreCaves(data.Caves ?? []);
         var assignedYards = new HashSet<int>();
+        if (data.DoorStates is { } doorStates)
+            foreach (var (owner, states) in doorStates)
+            {
+                if (!map.BuildingFootprints.TryGetValue(owner, out var area) ||
+                    map.BuildingAt(area.X, area.Y) is not { } type ||
+                    states <= 0 || states > 10 || (states & 3) == 3 || ((states >> 2) & 3) == 3 ||
+                    (type.StandardHousePilot ? states > 2 : type.Name != "Motte and Bailey"))
+                    throw new InvalidDataException("Invalid saved physical doorway state.");
+                map.DoorStates.Add(owner, states);
+            }
         foreach (var (owner, cell) in data.HouseYardCells)
         {
             if (owner < 0 || owner >= count || cell < 0 || cell >= count ||
@@ -363,6 +376,7 @@ public static class SaveGameStore
         else if (config.HeroPrototype && game.Settlement is not null)
             throw new InvalidDataException("The hero-enabled settlement is missing its founder.");
         game.Touch();
+        if (config.CaveScouting) game.Settlement?.RebindCaveNavigation(game);
         if (data.View is { } savedView && (!GameSession.IsValidZoom(savedView.ZoomLevel) ||
             (!savedView.CameraEdgePadding && (savedView.CameraX < 0 || savedView.CameraY < 0)) ||
             savedView.CameraX >= map.Width || savedView.CameraY >= map.Height))
@@ -601,6 +615,8 @@ public static class SaveGameStore
         public required List<CellRect> BuildingFootprints { get; set; }
         public Dictionary<int, int> BuildingRotations { get; set; } = [];
         public Dictionary<int, int> HouseYardCells { get; set; } = [];
+        public Dictionary<int, int>? DoorStates { get; set; }
+        public List<SettlementCave>? Caves { get; set; }
         public string? Paths { get; set; }
         public string? PathLinks { get; set; }
         public List<SettlementFootbridge>? Footbridges { get; set; }

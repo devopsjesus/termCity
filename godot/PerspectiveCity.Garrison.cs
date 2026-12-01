@@ -44,10 +44,7 @@ public partial class PerspectiveCity
             ? -head.Transform.Basis.Z.Normalized() : null;
 
     public Vector3 DefenderPosition(SettlementDefender unit, double fraction) =>
-        new((float)(unit.PreviousX + (unit.X - unit.PreviousX) * fraction),
-            Mathf.Lerp(GroundLevel(new((float)unit.PreviousX, 0, (float)unit.PreviousY)) + unit.PreviousElevation,
-                GroundLevel(new((float)unit.X, 0, (float)unit.Y)) + unit.Elevation, (float)fraction),
-            (float)(unit.PreviousY + (unit.Y - unit.PreviousY) * fraction));
+        NaturalDefenderPosition(unit, fraction);
 
     private void DrawGarrisonActors(Dictionary<int, List<Transform3D>> batches, GameSession session, SettlementState siege)
     {
@@ -184,7 +181,7 @@ public partial class PerspectiveCity
                 Part(new(-0.21f, 0.40f, -0.07f), new(0.18f, 0.28f, 0.05f), 0x59777d);
             }
             EndActorRig();
-            if (session.SelectedDefenderIds.Contains(unit.Id))
+            if (!session.HeroControlled && session.SelectedDefenderIds.Contains(unit.Id))
             {
                 foreach (int side in new[] { -1, 1 })
                 {

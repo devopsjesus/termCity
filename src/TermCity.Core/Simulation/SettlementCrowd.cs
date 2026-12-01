@@ -202,40 +202,89 @@ public sealed partial class SettlementState
             double dx = bx - ax, dy = by - ay, length = dx * dx + dy * dy;
             foreach (var other in EnemyList)
             {
-                if (other == goblin) continue;
+                if (other == goblin || other.Health <= 0 || other.Elevation > .3f) continue;
                 double t = length > 1e-12 ? Math.Clamp(((other.X - ax) * dx + (other.Y - ay) * dy) / length, 0, 1) : 0;
-                double radius = goblin.CollisionRadius + other.CollisionRadius;
+                double radius = goblin.CollisionRadius + other.CollisionRadius + 1e-6;
                 if (Math.Pow(ax + dx * t - other.X, 2) + Math.Pow(ay + dy * t - other.Y, 2) + 1e-10 < radius * radius)
                     return false;
+            }
+            int samples = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(length) / .125));
+            for (int sample = 0; sample <= samples; sample++)
+            {
+                double x = ax + dx * sample / samples, y = ay + dy * sample / samples;
+                if (!EnemyGroundClear(game, x, y, goblin.CollisionRadius) ||
+                    Math.Abs(TerrainSprite.Elevation(game.Map, (int)ax, (int)ay) -
+                        TerrainSprite.Elevation(game.Map, (int)x, (int)y)) > .18f) return false;
+                if (Cave is null) continue;
+                for (int cy = (int)Math.Floor(y - goblin.CollisionRadius); cy <= (int)Math.Floor(y + goblin.CollisionRadius); cy++)
+                    for (int cx = (int)Math.Floor(x - goblin.CollisionRadius); cx <= (int)Math.Floor(x + goblin.CollisionRadius); cx++)
+                        if (game.Map.InBounds(cx, cy) && game.Map.FeatureAt(cx, cy) is not null &&
+                            TerrainSprite.NaturalFeatureVisible(game, cx, cy)) return false;
             }
             return true;
         }
         bool Exterior(Pos p) => game.Map.InBounds(p) && !EstablishedAt(p) &&
             EnemyGroundClear(game, p.X + 0.5, p.Y + 0.5, goblin.CollisionRadius);
-        var starts = new[] { new Pos((int)goblin.X, (int)goblin.Y), goblin.Route[goblin.RouteIndex],
-            goblin.Route[Math.Max(0, goblin.RouteIndex - 1)] }.Distinct()
+        var current = new Pos((int)goblin.X, (int)goblin.Y);
+        var starts = Neighbors(current).Prepend(current)
             .Where(p => Exterior(p) && Math.Abs(goblin.X - p.X - 0.5) + Math.Abs(goblin.Y - p.Y - 0.5) <= 1.000001 &&
                 (Math.Abs(goblin.X - p.X - 0.5) < 1e-6 || Math.Abs(goblin.Y - p.Y - 0.5) < 1e-6) &&
-                ClearSegment(goblin.X, goblin.Y, p.X + 0.5, p.Y + 0.5));
+                ClearSegment(goblin.X, goblin.Y, p.X + 0.5, p.Y + 0.5))
+            .OrderBy(p => Math.Abs(goblin.X - p.X - .5) + Math.Abs(goblin.Y - p.Y - .5));
         var previous = new Dictionary<Pos, Pos>();
         var distances = new Dictionary<Pos, int>();
         var queue = new Queue<Pos>();
+        double reach = goblin.Kind == SiegeEnemyKind.Orc ? OrcCombatAnimation.WallReach : goblin.CollisionRadius + .35;
+        var probe = new SiegeEnemy { Kind = goblin.Kind, Tier = goblin.Tier, AppearanceSeed = goblin.AppearanceSeed };
         foreach (var start in starts)
             if (distances.TryAdd(start, 1)) queue.Enqueue(start);
         while (queue.TryDequeue(out var cell))
         {
             int distance = distances[cell];
+            foreach (var wall in WallsNear(new(cell.X + .5f, cell.Y + .5f), (float)reach + 1.5f)
+                .OrderBy(w => w.Id))
+            {
+                if (wall.Health <= 0 || wall.IsGateWing || !OuterBarrier(wall) ||
+                    cell.X != wall.Cell.X && cell.Y != wall.Cell.Y ||
+                    goblin.Kind == SiegeEnemyKind.Orc && goblin.Id <= FirstAssaultLastOrcId &&
+                        FirstAssaultSide is { } side && SideOf(wall.Cell) != side) continue;
+                double ax = cell.X + .5, ay = cell.Y + .5;
+                double dx = wall.Cell.X - cell.X, dy = wall.Cell.Y - cell.Y;
+                double length = Math.Sqrt(dx * dx + dy * dy);
+                double previousX = ax, previousY = ay;
+                bool contact = false;
+                for (double travel = 0; travel <= length; travel += .0625)
+                {
+                    probe.X = ax + dx / Math.Max(length, 1e-8) * travel;
+                    probe.Y = ay + dy / Math.Max(length, 1e-8) * travel;
+                    if (!ClearSegment(previousX, previousY, probe.X, probe.Y)) break;
+                    previousX = probe.X;
+                    previousY = probe.Y;
+                    if (AttackableWall(probe, checkCrowd: false) is not { } target) continue;
+                    if (goblin.Kind == SiegeEnemyKind.Orc &&
+                        System.Numerics.Vector2.Distance(new((float)probe.X, (float)probe.Y),
+                            WallAttackPoint(target, probe.X, probe.Y)) < OrcCombatAnimation.WallStandOff) break;
+                    contact = true;
+                    break;
+                }
+                if (!contact) continue;
+                var route = new List<Pos> { cell };
+                var cursor = cell;
+                while (previous.TryGetValue(cursor, out var from)) { route.Add(from); cursor = from; }
+                route.Reverse();
+                var terminal = cell;
+                while (terminal != wall.Cell)
+                {
+                    terminal = terminal.Offset(Math.Sign(wall.Cell.X - terminal.X), Math.Sign(wall.Cell.Y - terminal.Y));
+                    route.Add(terminal);
+                }
+                if (route.Count > MaximumRouteLength) continue;
+                goblin.Route = route;
+                goblin.RouteIndex = 0;
+                return;
+            }
             foreach (var next in Neighbors(cell))
             {
-                if (WallAt(next) is { Health: > 0 })
-                {
-                    var route = new List<Pos> { next, cell };
-                    while (previous.TryGetValue(cell, out var from)) { route.Add(from); cell = from; }
-                    route.Reverse();
-                    goblin.Route = route;
-                    goblin.RouteIndex = 0;
-                    return;
-                }
                 if (distance >= MaximumRouteLength - 1 || distances.ContainsKey(next) || !Exterior(next) ||
                     !ClearSegment(cell.X + 0.5, cell.Y + 0.5, next.X + 0.5, next.Y + 0.5)) continue;
                 previous.Add(next, cell);
@@ -256,6 +305,8 @@ public sealed partial class SettlementState
                 Math.Pow(goblin.CollisionRadius + other.CollisionRadius, 2));
             if (!Free(goblin.X, goblin.Y))
             {
+                if (Cave is not null)
+                    throw new InvalidDataException("This saved cave assault contains overlapping attackers; it cannot be relocated to another origin.");
                 routes ??= BuildCrowdRoutes(game).Previous;
                 Pos? location = routes.Keys.OrderBy(cell =>
                     Math.Pow(cell.X + 0.5 - goblin.X, 2) + Math.Pow(cell.Y + 0.5 - goblin.Y, 2))

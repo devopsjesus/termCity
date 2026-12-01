@@ -21,14 +21,34 @@ public sealed partial class CityGame
     private void CreateFounder()
     {
         if (!Config.HeroPrototype || Settlement is null) return;
-        var cell = Settlement.Bounds.Cells().FirstOrDefault(p => HeroSpawnClear(p), new Pos(-1, -1));
-        if (cell.X < 0) throw new InvalidOperationException("The founded settlement has no clear founder rally point.");
+        var entrance = FounderHallEntrance() ??
+            throw new InvalidOperationException("The founded settlement has no hall entrance for its founder.");
+        if (!HeroHallSpawnClear(entrance))
+            throw new InvalidOperationException("The founded settlement's hall steps have no clear founder standing area.");
         Hero = new HeroState
         {
-            X = cell.X + .5f, Z = cell.Y + .5f, Y = TerrainSprite.Elevation(Map, cell.X, cell.Y),
-            RallyX = cell.X + .5f, RallyZ = cell.Y + .5f, Grounded = true,
+            X = entrance.Feet.X, Z = entrance.Feet.Z, Y = entrance.Feet.Y,
+            RallyX = entrance.Feet.X, RallyZ = entrance.Feet.Z, RallyY = entrance.Feet.Y,
+            RallyOnHallSteps = true, Grounded = true,
+            Yaw = MathF.Atan2(-entrance.Outward.X, -entrance.Outward.Y),
         };
     }
+
+    private HallEntrance? FounderHallEntrance()
+    {
+        if (Settlement is not { } settlement) return null;
+        foreach (var area in Map.BuildingFootprints.Values)
+            if (settlement.Bounds.Contains(new(area.X, area.Y)) &&
+                Map.BuildingAt(area.X, area.Y) is { Name: "Motte and Bailey" } hall)
+                return HallEntranceLayout.ForBuilding(Map, area, hall);
+        return null;
+    }
+
+    private bool HeroHallSpawnClear(HallEntrance entrance) =>
+        entrance.Clearance.Cells().All(cell => Map.InBounds(cell) && Map.TerrainAt(cell.X, cell.Y).Buildable &&
+            (Map.BuildingAt(cell.X, cell.Y) is null or { Name: "Motte and Bailey" }) &&
+            Map.FeatureAt(cell.X, cell.Y) is null) &&
+        Settlement is { } settlement && !settlement.GroundBlocked(new(entrance.Feet.X, entrance.Feet.Z), HeroState.Radius);
 
     private bool HeroSpawnClear(Pos cell) => Map.InBounds(cell) && Map.TerrainAt(cell.X, cell.Y).Buildable &&
         Map.BuildingAt(cell.X, cell.Y) is null && Map.FeatureAt(cell.X, cell.Y) is null &&
@@ -74,7 +94,8 @@ public sealed partial class CityGame
             return cached.HasValue;
         }
         bool wet = Map.TerrainAt(cell.X, cell.Y).Name == Terrain.DefaultTerrains.WaterName;
-        float terrain = TerrainSprite.Elevation(Map, cell.X, cell.Y);
+        float terrain = wet ? TerrainSprite.Elevation(Map, cell.X, cell.Y) :
+            TerrainSprite.GroundElevation(Map, cell.X + .5f, cell.Y + .5f);
         var point = new Vector2(cell.X + .5f, cell.Y + .5f);
         float expected = terrain;
         if (!wet && Map.RoadCount > 0)
@@ -193,6 +214,11 @@ public sealed partial class CityGame
         }
         hero.CollisionReady = true;
         hero.GeometryBlocked = false;
+        if (hero.WaterRescuePending)
+        {
+            TryRescueHeroFromWater(collision);
+            return;
+        }
         if (!collision.Contains(hero.Position, HeroState.Radius, HeroState.Height))
         {
             hero.VelocityY = 0;
@@ -261,11 +287,13 @@ public sealed partial class CityGame
             if (!hero.Incapacitated) AdvanceHeroCombat(seconds, actions);
             return;
         }
+        hero.IsWading = HeroWaterContactAt(hero.Position) == HeroWaterContact.Shallow;
+        if (hero.IsWading) hero.RollSeconds = 0;
         hero.Blocking = hero.Weapon == HeroWeapon.SwordShield && (input.Buttons & HeroButtons.Block) != 0 && hero.Stamina > 0 &&
             hero.AttackSeconds < 0 && hero.RollSeconds <= 0;
-        bool sprint = (input.Buttons & HeroButtons.Sprint) != 0 && hero.Stamina > 0 &&
+        bool sprint = !hero.IsWading && (input.Buttons & HeroButtons.Sprint) != 0 && hero.Stamina > 0 &&
             !hero.Blocking && hero.AttackSeconds < 0 && hero.RollSeconds <= 0 && direction.LengthSquared() > .01f;
-        if (hero.Grounded && hero.RollSeconds <= 0 && hero.AttackSeconds < 0 &&
+        if (!hero.IsWading && hero.Grounded && hero.RollSeconds <= 0 && hero.AttackSeconds < 0 &&
             (actions & HeroButtons.Roll) != 0 && hero.Stamina >= 25)
         {
             var roll = direction.LengthSquared() > .01f ? direction : forward;
@@ -294,6 +322,7 @@ public sealed partial class CityGame
             speed = 5.6f;
             hero.RollSeconds = Math.Max(0, hero.RollSeconds - seconds);
         }
+        if (hero.IsWading) speed = Math.Min(speed, HeroState.WalkSpeed * HeroState.WadingSpeedFactor);
         if (sprint) hero.Stamina = Math.Max(0, hero.Stamina - 18 * seconds);
         else if (!hero.Blocking && hero.RollSeconds <= 0 && hero.AttackSeconds < 0)
             hero.Stamina = Math.Min(HeroState.MaximumStamina, hero.Stamina + 22 * seconds);
@@ -320,13 +349,117 @@ public sealed partial class CityGame
         hero.Grounded = result.Grounded;
         if (result.HitCeiling && hero.VelocityY > 0 || result.Grounded)
             hero.VelocityY = 0;
-        if (result.Grounded && impact < -7)
+        var waterContact = HeroWaterContactAt(hero.Position);
+        if (result.Grounded && impact < -7 && waterContact != HeroWaterContact.Deep)
             HurtHero((-impact - 7) * 22, hero.Position);
-        int x = (int)hero.X, z = (int)hero.Z;
-        if (Map.InBounds(x, z) && Map.TerrainAt(x, z).Name == Terrain.DefaultTerrains.WaterName &&
-            hero.Y <= TerrainSprite.Elevation(Map, x, z) + .015f)
-            HurtHero(HeroState.MaximumHealth, hero.Position);
+        hero.IsWading = waterContact == HeroWaterContact.Shallow;
+        if (hero.IsWading) hero.RollSeconds = 0;
+        if (!hero.Incapacitated && waterContact == HeroWaterContact.Deep)
+        {
+            BeginHeroWaterRescue(collision);
+            return;
+        }
+        if (hero.Grounded && waterContact == HeroWaterContact.Dry && HeroSafeBankClear(hero.Position, collision))
+        {
+            hero.HasSafeBank = true;
+            hero.SafeBankX = hero.X; hero.SafeBankY = hero.Y; hero.SafeBankZ = hero.Z;
+        }
         if (!hero.Incapacitated) AdvanceHeroCombat(seconds, actions);
+    }
+
+    public HeroWaterContact HeroWaterContactAt(Vector3 feet)
+    {
+        int x = (int)MathF.Floor(feet.X), z = (int)MathF.Floor(feet.Z);
+        // Elevated bridge decks stay dry; the shoreline band is a hero rule, not physical water depth.
+        if (!Map.InBounds(x, z) || Map.TerrainAt(x, z).Name != Terrain.DefaultTerrains.WaterName ||
+            feet.Y > TerrainSprite.Elevation(Map, x, z) + .015f)
+            return HeroWaterContact.Dry;
+        foreach (var (dx, dz) in RoadNetwork.Neighbors)
+            if (Map.InBounds(x + dx, z + dz) && Map.TerrainAt(x + dx, z + dz).Buildable)
+                return HeroWaterContact.Shallow;
+        return HeroWaterContact.Deep;
+    }
+
+    private bool HeroSafeBankClear(Vector3 feet, HeroCollisionWorld collision)
+    {
+        var cell = new Pos((int)MathF.Floor(feet.X), (int)MathF.Floor(feet.Z));
+        if (!HeroSpawnClear(cell) || Settlement!.GroundBlocked(new(feet.X, feet.Z), HeroState.Radius) ||
+            Math.Abs(feet.Y - TerrainSprite.GroundElevation(Map, feet.X, feet.Z)) > .3f ||
+            !collision.Contains(feet, HeroState.Radius, HeroState.Height)) return false;
+        foreach (var offset in new[] { Vector3.UnitX, -Vector3.UnitX, Vector3.UnitZ, -Vector3.UnitZ })
+        {
+            var edge = feet + offset * HeroState.Radius;
+            int x = (int)MathF.Floor(edge.X), z = (int)MathF.Floor(edge.Z);
+            if (!Map.InBounds(x, z) || !Map.TerrainAt(x, z).Buildable ||
+                !collision.TryGround(edge + Vector3.UnitY * .05f, .15f, out _, out var normal) ||
+                normal.Y < HeroCollisionWorld.MinimumSupportNormalY) return false;
+        }
+        return HeroRecoveryActorsClear(feet);
+    }
+
+    private bool HeroRecoveryActorsClear(Vector3 feet) => Settlement is { } settlement &&
+        !settlement.Enemies.Any(e => e.Health > 0 &&
+            Vector2.DistanceSquared(new((float)e.X, (float)e.Y), new(feet.X, feet.Z)) < 16) &&
+        !settlement.Defenders.Any(d => d.Health > 0 &&
+            Math.Abs(TerrainSprite.ActorGroundElevation(Map, (float)d.X, (float)d.Y, d.Elevation) + d.Elevation - feet.Y) < HeroState.Height &&
+            Vector2.DistanceSquared(new((float)d.X, (float)d.Y), new(feet.X, feet.Z)) <
+                MathF.Pow(HeroState.Radius + WorldScale.HumanRadius, 2));
+
+    private void BeginHeroWaterRescue(HeroCollisionWorld collision)
+    {
+        var hero = Hero!;
+        double healthPenalty = Math.Min(20, Math.Max(0, hero.Health - 1));
+        double staminaPenalty = Math.Min(25, hero.Stamina);
+        hero.Health -= healthPenalty; hero.Stamina -= staminaPenalty;
+        if (healthPenalty > 0) hero.DamageSequence = checked(hero.DamageSequence + 1);
+        hero.WaterRescueSequence = checked(hero.WaterRescueSequence + 1);
+        hero.WaterRescuePending = true; hero.WaterRescueBlocked = false; hero.IsWading = false;
+        hero.RollSeconds = 0; hero.AttackSeconds = -1; hero.HitEnemyIds = [];
+        hero.Blocking = false; hero.BowDrawSeconds = 0; hero.CastSeconds = 0;
+        hero.VelocityY = 0; hero.Grounded = false;
+        hero.Route = []; hero.RouteIndex = 0; hero.DescentWallId = null;
+        hero.Input = default; hero.PendingButtons = HeroButtons.None;
+        ReleaseHeroLadder();
+        Report(new(Week, EventKind.Flood,
+            $"Deep water! Founder rescue requested: {healthPenalty:0.#} health and {staminaPenalty:0.#} stamina lost; awaiting a safe bank.",
+            [Map.Index((int)hero.X, (int)hero.Z)]));
+        TryRescueHeroFromWater(collision);
+    }
+
+    private void TryRescueHeroFromWater(HeroCollisionWorld collision)
+    {
+        var hero = Hero!;
+        var focus = hero.WaterRescueCollisionFocus;
+        if (focus.X - HeroState.Radius < collision.Bounds.Min.X || focus.X + HeroState.Radius > collision.Bounds.Max.X ||
+            focus.Z - HeroState.Radius < collision.Bounds.Min.Z || focus.Z + HeroState.Radius > collision.Bounds.Max.Z)
+            return;
+        var center = new Pos((int)focus.X, (int)focus.Z);
+        var candidates = new CellRect(Math.Max(0, center.X - 8), Math.Max(0, center.Y - 8),
+            Math.Min(Map.Width - 1, center.X + 8) - Math.Max(0, center.X - 8) + 1,
+            Math.Min(Map.Height - 1, center.Y + 8) - Math.Max(0, center.Y - 8) + 1).Cells()
+            .OrderBy(p => Vector2.DistanceSquared(new(p.X + .5f, p.Y + .5f), new(focus.X, focus.Z)));
+        foreach (var candidate in new[] { focus }.Concat(candidates.Select(p =>
+            new Vector3(p.X + .5f, TerrainSprite.GroundElevation(Map, p.X + .5f, p.Y + .5f) + .05f, p.Y + .5f))))
+        {
+            if (!collision.TryGround(candidate, .2f, out var ground, out var normal) ||
+                normal.Y < HeroCollisionWorld.MinimumSupportNormalY || !HeroSafeBankClear(ground, collision)) continue;
+            hero.SetPosition(ground); hero.Grounded = true; hero.VelocityY = 0;
+            hero.WaterRescuePending = false; hero.GeometryBlocked = false;
+            hero.WaterRescueBlocked = false;
+            hero.Input = default; hero.PendingButtons = HeroButtons.None;
+            hero.HasSafeBank = true; hero.SafeBankX = hero.X; hero.SafeBankY = hero.Y; hero.SafeBankZ = hero.Z;
+            Report(new(Week, EventKind.Flood, "Founder rescued to safe dry ground. Shallow banks allow wading; deep water requires a bridge.",
+                [Map.Index((int)hero.X, (int)hero.Z)], Bad: false));
+            return;
+        }
+        hero.GeometryBlocked = true;
+        if (!hero.WaterRescueBlocked)
+        {
+            hero.WaterRescueBlocked = true;
+            Report(new(Week, EventKind.Flood,
+                "Founder rescue blocked: no unoccupied, supported dry bank is clear in the prepared area. Awaiting safe recovery ground.",
+                [Map.Index((int)hero.X, (int)hero.Z)]));
+        }
     }
 
     private Vector3 HeroBodyDisplacement(Vector3 displacement)
@@ -340,12 +473,13 @@ public sealed partial class CityGame
         float fraction = 1;
         foreach (var actor in settlement.Enemies.Where(e => e.Health > 0).Select(e =>
             (Point: new Vector2((float)e.X, (float)e.Y), Radius: (float)e.CollisionRadius,
-             Height: (float)e.BodyScale * 1.6f, Elevation: e.Elevation))
+             Height: (float)e.BodyScale * 1.6f, Elevation: e.Elevation, CommittedPose: e.IsClimbing))
             .Concat(settlement.Defenders.Where(d => d.Health > 0).Select(d =>
                 (Point: new Vector2((float)d.X, (float)d.Y), Radius: WorldScale.HumanRadius,
-                 Height: WorldScale.HumanHeight, Elevation: d.Elevation))))
+                 Height: WorldScale.HumanHeight, Elevation: d.Elevation, CommittedPose: false))))
         {
-            float ground = TerrainSprite.Elevation(Map, (int)actor.Point.X, (int)actor.Point.Y) + actor.Elevation;
+            float ground = TerrainSprite.ActorGroundElevation(Map, actor.Point.X, actor.Point.Y,
+                actor.Elevation, actor.CommittedPose) + actor.Elevation;
             if (hero.Y >= ground + actor.Height || hero.Y + HeroState.Height <= ground) continue;
             var delta = start - actor.Point;
             float radius = HeroState.Radius + actor.Radius;
@@ -365,9 +499,18 @@ public sealed partial class CityGame
     {
         var hero = Hero!;
         if (Settlement is not { } settlement) return;
+        var entrance = FounderHallEntrance();
+        if (entrance is { } hallEntrance)
+        {
+            hero.RallyX = hallEntrance.Feet.X; hero.RallyY = hallEntrance.Feet.Y; hero.RallyZ = hallEntrance.Feet.Z;
+            hero.RallyOnHallSteps = true;
+        }
         var rally = new Pos((int)hero.RallyX, (int)hero.RallyZ);
         var bounds = settlement.Bounds;
         int area = bounds.Width * bounds.Height;
+        var fallback = bounds.Cells().OrderBy(p => entrance is { } hall &&
+            Vector2.Dot(new(p.X + .5f - hero.RallyX, p.Y + .5f - hero.RallyZ), hall.Outward) < 0 ? 1 : 0)
+            .ThenBy(p => Vector2.DistanceSquared(new(p.X + .5f, p.Y + .5f), new(hero.RallyX, hero.RallyZ))).ToArray();
         for (int attempt = 0; attempt < 256; attempt++)
         {
             if (hero.RecoveryProbe is null)
@@ -378,17 +521,23 @@ public sealed partial class CityGame
                     return;
                 }
                 int index = hero.RecoverySearchIndex++;
-                hero.RecoveryProbe = index == 0 ? rally :
-                    new(bounds.X + (index - 1) % bounds.Width, bounds.Y + (index - 1) / bounds.Width);
+                hero.RecoveryProbeAtRally = index == 0;
+                hero.RecoveryProbe = index == 0 ? rally : fallback[index - 1];
             }
             var cell = hero.RecoveryProbe.Value;
-            if (!HeroSpawnClear(cell) || settlement.Enemies.Any(e => e.Health > 0 &&
-                Vector2.DistanceSquared(new((float)e.X, (float)e.Y), new(cell.X + .5f, cell.Y + .5f)) < 16))
+            bool steps = hero.RecoveryProbeAtRally && hero.RallyOnHallSteps && entrance is not null;
+            bool clear = steps ? HeroHallSpawnClear(entrance!.Value) : HeroSpawnClear(cell);
+            var horizontal = hero.RecoveryProbeAtRally ? new Vector2(hero.RallyX, hero.RallyZ) :
+                new Vector2(cell.X + .5f, cell.Y + .5f);
+            if (!clear || settlement.Enemies.Any(e => e.Health > 0 &&
+                Vector2.DistanceSquared(new((float)e.X, (float)e.Y), horizontal) < 16))
             {
                 hero.RecoveryProbe = null;
+                hero.RecoveryProbeAtRally = false;
                 continue;
             }
-            hero.RecoveryProbeHeight = TerrainSprite.Elevation(Map, cell.X, cell.Y) + .05f;
+            hero.RecoveryProbeHeight = (steps ? hero.RallyY :
+                TerrainSprite.GroundElevation(Map, horizontal.X, horizontal.Y)) + .05f;
             var point = hero.RecoveryCollisionFocus;
             if (HeroCollision is not { Ready: true } collision ||
                 point.X - HeroState.Radius < collision.Bounds.Min.X ||
@@ -399,13 +548,15 @@ public sealed partial class CityGame
                 return;
             if (!collision.TryGround(point, .2f, out var ground, out var normal) ||
                 normal.Y < HeroCollisionWorld.MinimumSupportNormalY ||
+                steps && Math.Abs(ground.Y - hero.RallyY) > .02f ||
                 !collision.Contains(ground, HeroState.Radius, HeroState.Height) ||
                 settlement.Defenders.Any(d => d.Health > 0 &&
-                    Math.Abs(TerrainSprite.Elevation(Map, (int)d.X, (int)d.Y) + d.Elevation - ground.Y) < HeroState.Height &&
+                    Math.Abs(TerrainSprite.ActorGroundElevation(Map, (float)d.X, (float)d.Y, d.Elevation) + d.Elevation - ground.Y) < HeroState.Height &&
                     Vector2.DistanceSquared(new((float)d.X, (float)d.Y), new(ground.X, ground.Z)) <
                         MathF.Pow(HeroState.Radius + WorldScale.HumanRadius, 2)))
             {
                 hero.RecoveryProbe = null;
+                hero.RecoveryProbeAtRally = false;
                 continue;
             }
             hero.SetPosition(ground);
@@ -417,6 +568,10 @@ public sealed partial class CityGame
             ReleaseHeroLadder();
             hero.DescentWallId = null;
             hero.RecoveryProbe = null; hero.RecoveryProbeHeight = 0; hero.RecoverySearchIndex = 0;
+            hero.RecoveryProbeAtRally = false;
+            hero.IsWading = false; hero.WaterRescuePending = false; hero.WaterRescueBlocked = false;
+            if (entrance is { } facing)
+                hero.Yaw = MathF.Atan2(-facing.Outward.X, -facing.Outward.Y);
             hero.Route = []; hero.RouteIndex = 0;
             hero.RouteBridgeBlocked = false;
             return;
@@ -429,7 +584,7 @@ public sealed partial class CityGame
             return ActionResult.Fail("Choose a living founder in command view.");
         if (!HeroRouteClear(destination))
             return ActionResult.Fail("Choose open ground or a supported bridge deck for the founder.");
-        float terrain = TerrainSprite.Elevation(Map, (int)hero.X, (int)hero.Z);
+        float terrain = TerrainSprite.GroundElevation(Map, hero.X, hero.Z);
         LadderLink? descent = null;
         if (hero.IsClimbing)
         {
@@ -565,7 +720,7 @@ public sealed partial class CityGame
         }
         if (!hero.IsClimbing || attached is not { } ladder) return false;
         hero.Blocking = false; hero.RollSeconds = 0;
-        if ((actions & HeroButtons.Jump) != 0 && hero.AttackSeconds < 0 && hero.Stamina >= 12)
+        if (!justMounted && (actions & HeroButtons.Jump) != 0 && hero.AttackSeconds < 0 && hero.Stamina >= 12)
         {
             ReleaseHeroLadder();
             hero.DescentWallId = null;

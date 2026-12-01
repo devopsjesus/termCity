@@ -277,7 +277,9 @@ public partial class Main
             }
             else if (code is Key.Escape or Key.N or Key.A)
             {
-                Session.CancelPreview();
+                if (code == Key.Escape) StopPointerGesture();
+                if (code != Key.Escape || !Session.ResetSettlementPlacementCorner())
+                    Session.CancelPreview();
             }
             else if (Session.RoadToolActive && code is Key.Left or Key.Right or Key.Up or Key.Down)
             {

@@ -10,9 +10,12 @@ public partial class PerspectiveCity
 {
     private const int MaximumCachedBuildings = 4096;
     private readonly record struct SurfaceVertex(int Color, Vector3 Point, Vector3 Normal, Vector2 Uv);
-    private sealed class CachedBuilding(CellRect area, BuildingType type, int rotation, HouseYard? yard, int constructionStep)
+    private sealed class CachedBuilding(CellRect area, BuildingType type, int rotation, HouseYard? yard, int constructionStep, int doors,
+        ulong naturalStamp)
     {
         internal int ConstructionStep { get; } = constructionStep;
+        internal int Doors { get; } = doors;
+        internal ulong NaturalStamp { get; } = naturalStamp;
         internal CellRect Area { get; } = area;
         internal BuildingType Type { get; } = type;
         internal int Rotation { get; } = rotation;
@@ -80,7 +83,7 @@ public partial class PerspectiveCity
 
     private void Building(GameMap map, CellRect area, BuildingType type, int? previewRotation = null)
     {
-        if (_drawingPreview || _objectCapture is not null || UseOverviewLod)
+        if (_drawingPreview || _objectCapture is not null || UseOverviewLod || type.StandardHousePilot)
         {
             BuildBuilding(map, area, type, previewRotation);
             return;
@@ -89,9 +92,11 @@ public partial class PerspectiveCity
         int rotation = previewRotation ?? map.BuildingRotations.GetValueOrDefault(map.Index(area.X, area.Y));
         HouseYard? yard = _houseYards.TryGetValue(anchor, out var extension) ? extension : null;
         int constructionStep = _constructionGame?.ConstructionAt(anchor)?.Step ?? -1;
+        int doors = map.DoorState(map.Index(anchor.X, anchor.Y));
+        ulong naturalStamp = TerrainSprite.CaptureNaturalSurface(map).DependencyStamp(area);
         if (_buildingCache.TryGetValue(anchor, out var cached) && cached.Area == area &&
             ReferenceEquals(cached.Type, type) && cached.Rotation == rotation && cached.Yard == yard &&
-            cached.ConstructionStep == constructionStep)
+            cached.ConstructionStep == constructionStep && cached.Doors == doors && cached.NaturalStamp == naturalStamp)
         {
             BuildingsDrawn++;
             BuildingsReusedLastBuild++;
@@ -117,6 +122,7 @@ public partial class PerspectiveCity
             _roofFaces.AddRange(cached.RoofFaces);
             _structureHighlightBoxes.AddRange(cached.Highlights);
             TreeShapesDrawn.UnionWith(cached.TreeShapes);
+            ReplayNaturalBuilding(cached);
             return;
         }
         bool enclosed = area.X > _view.X && area.Y > _view.Y && area.Right < _view.Right && area.Bottom < _view.Bottom;
@@ -125,7 +131,7 @@ public partial class PerspectiveCity
             BuildBuilding(map, area, type, previewRotation);
             return;
         }
-        cached = new(area, type, rotation, yard, constructionStep);
+        cached = new(area, type, rotation, yard, constructionStep, doors, naturalStamp);
         int boxes = _boxes.Count, picks = _pickBoxes.Count, roofs = _roofFaces.Count, highlights = _structureHighlightBoxes.Count,
             entrances = _entranceThresholds.Count, foundations = _foundations.Count;
         _capturingBuilding = cached;

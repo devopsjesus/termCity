@@ -87,7 +87,8 @@ public class GoblinCrowdTests
         }
         Assert.Equal(3, attacked.Count);
         Assert.Contains(state.Enemies, unit => unit.Route[^1] != target);
-        var template = new SettlementState(state.Bounds);
+        var template = new SettlementState(state.Bounds, state.GateSide,
+            spacedFoundingTowers: state.SpacedFoundingTowers);
         for (int n = 0; n < state.Walls.Count; n++) state.WallList[n].IsTower = template.Walls[n].IsTower;
         var copy = SaveGameStore.Deserialize(SaveGameStore.Serialize(game));
         for (int n = 0; n < 10; n++)
@@ -99,7 +100,7 @@ public class GoblinCrowdTests
     }
 
     [Fact]
-    public void BlockedGoblinsQueueInsteadOfStackingOrAttackingThroughTheFrontRank()
+    public void RearGoblinsCannotStackOrAttackThroughTheFrontRank()
     {
         var game = Swarm();
         var state = game.Settlement!;
@@ -114,13 +115,64 @@ public class GoblinCrowdTests
         var front = Unit(1, 24.5);
         var rear = Unit(2, 23.5);
         state.EnemyList.AddRange([front, rear]);
-        for (int n = 0; n < 10; n++) game.Update(0.2);
+        state.Advance(game, .1);
         Spaced(state);
         Assert.Equal(target.MaxHealth - 6, target.Health);
         Assert.True(rear.Y < front.Y - 0.9);
         Assert.Equal(0, SiegeMotion.Enemy(state, rear).Attack);
-        game.Update(0.2);
-        Assert.Equal(target.MaxHealth - 12, target.Health);
+    }
+
+    [Theory]
+    [InlineData(SiegeEnemyKind.Goblin)]
+    [InlineData(SiegeEnemyKind.Orc)]
+    [InlineData(SiegeEnemyKind.ArmoredGoblin)]
+    public void CaveRaidRearRanksReachDistinctWallLanesWithoutOverlapping(SiegeEnemyKind kind)
+    {
+        var game = TestCity.Flat(config: new GameConfig
+        {
+            MapWidth = 192, MapHeight = 160, StartingMoney = 100_000, PersistentEnemyCave = true,
+        }, rules: CityRules.Full);
+        foreach (int i in game.Map.RoadCells.ToArray())
+            game.Map.SetRoad(i % game.Map.Width, i / game.Map.Width, false);
+        game.Touch();
+        Assert.True(game.FoundSettlement(new(35, 40, 64, 64)).Success);
+        game.Paused = false;
+        game.SetFunding(TermCity.Core.Buildings.ServiceKind.Defence, 0);
+        var state = game.Settlement!;
+        var cave = Assert.IsType<SettlementCave>(state.Cave);
+        state.WaveNumber = 1;
+        state.NextWaveSeconds = 999;
+        var wall = state.Walls.First(w => w.Cell.Y == state.Bounds.Y && !w.IsTower && !w.IsGate && !w.IsGateWing &&
+            state.Walls.Where(t => t.IsTower).All(t => System.Numerics.Vector2.Distance(t.Center, w.Center) > 5) &&
+            !cave.Reservation.Contains(w.Cell.Offset(0, -8)));
+        foreach (var section in state.Walls)
+        {
+            section.MaxHealth = section.Health = 100_000;
+            section.ArrowCooldown = section.DefenseCooldown = 999;
+        }
+        for (int n = 0; n < 3; n++)
+        {
+            int y = wall.Cell.Y - 3 - n * 2;
+            state.EnemyList.Add(new SiegeEnemy
+            {
+                Id = state.NextEnemyId++, Kind = kind, Tier = 2,
+                X = wall.Cell.X + .5, Y = y + .5, Health = 1000, MaxHealth = 1000,
+                Route = Enumerable.Range(y, wall.Cell.Y - y + 1).Select(cy => new Pos(wall.Cell.X, cy)).ToList(),
+            });
+        }
+        var attacking = new HashSet<int>();
+        for (int tick = 0; tick < 300; tick++)
+        {
+            state.Advance(game, .1);
+            foreach (var enemy in state.Enemies)
+                if (enemy.OrcAttacking || enemy.AttackCooldown > 0) attacking.Add(enemy.Id);
+            Spaced(state, .5);
+            Spaced(state);
+        }
+        Assert.True(attacking.Count == 3, $"Attackers={string.Join(",", attacking)}; " +
+            string.Join("; ", state.Enemies.Select(enemy =>
+                $"{enemy.Id}@{enemy.X:F3},{enemy.Y:F3} next={enemy.Route[enemy.RouteIndex]} target={state.AttackableWall(enemy)?.Cell}")));
+        Assert.True(state.Enemies.Select(enemy => enemy.Route[^1]).Distinct().Count() >= 2);
     }
 
     [Fact]

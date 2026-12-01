@@ -72,6 +72,9 @@ internal static class StandardHousingSmoke
                 int triangles = view.BuildingRoofGeometry.Count(face => face.Anchor == anchor);
                 Require(triangles == view.StandardHouseStageTriangles(phase),
                     "Every construction stage must publish precisely its rendered pack triangles.");
+                Require(view.StandardHouseStageMeshTriangles(phase) == triangles &&
+                    view.StandardHouseStageUsesPackMaterials(phase),
+                    "Captured stages must use the actual shared pack mesh surfaces and original PBR maps, not a procedural substitute.");
                 Require(map.HouseholdAt(anchor.X, anchor.Y).IsEmpty, "Unfinished pack houses cannot create residents.");
                 Require(view.CaptureHeroCollision(session, game.Hero!.Position).Ready,
                     "Pack construction must supply a ready immutable worker collision packet.");
@@ -84,6 +87,39 @@ internal static class StandardHousingSmoke
             view.QuaterniusFaces(0).Count == 0 && view.QuaterniusFaces(2).Count == 0,
             "The normal pilot needs distinct shared construction stages and must not load the other trial houses.");
         Require(map.HouseholdAt(anchor.X, anchor.Y).Total > 0, "A reachable completed Stone Home must admit its household.");
+        var previewType = map.BuildingAt(anchor.X, anchor.Y)!;
+        CellRect? previewArea = null;
+        for (int y = 8; y + area.Height < map.Height && previewArea is null; y += 4)
+            for (int x = 8; x + area.Width < map.Width; x += 4)
+            {
+                var candidate = previewType.FootprintAt(x, y);
+                if (game.PlanBuildings(previewType, candidate).Count != 1) continue;
+                previewArea = candidate;
+                break;
+            }
+        Require(previewArea.HasValue, "The diagnostic house preview needs one empty, unzoned, physically placeable footprint.");
+        var diagnosticArea = previewArea!.Value;
+        // Automatic housing stays non-player-placeable; this diagnostic renders without committing a building.
+        session.PreviewBuilding(previewType);
+        session.MoveBuildingPlacement(new(diagnosticArea.X, diagnosticArea.Y));
+        var diagnosticPreview = session.Preview ??
+            throw new InvalidOperationException("The noncommitting house diagnostic did not create its placement preview.");
+        Require(diagnosticPreview.Building == previewType &&
+            game.PlanBuildings(previewType, diagnosticPreview.Area, diagnosticPreview.Rotation).Count == 1 &&
+            diagnosticPreview.Quote.Cells == diagnosticArea.Area &&
+            !previewType.PlayerPlaceable && diagnosticPreview.ValidCells is { Count: 0 },
+            "The noncommitting diagnostic must enter the real preview renderer without enabling player placement or using an empty plan.");
+        session.CenterOn(new(diagnosticArea.X + 5, diagnosticArea.Y + 5));
+        await Show();
+        Require(view.StandardHousePreviewTriangles == view.StandardHouseStageMeshTriangles(10) &&
+            view.StandardHouseStageUsesPackMaterials(10),
+            "The actual placement indicator must show the complete authored house mesh, including its pack roof.");
+        await Shot("pack-placement-preview");
+        GD.Print($"TERMCITY_STANDARD_PREVIEW diagnostic-noncommitting=True planned=1 " +
+            $"triangles={view.StandardHousePreviewTriangles} player-placeable={previewType.PlayerPlaceable} area={diagnosticArea}");
+        session.CancelPreview();
+        session.CenterOn(new(area.X + 5, area.Y + 5));
+        await Show();
         int cornerSupportChecks = 0;
         var originalRotation = map.BuildingRotations.GetValueOrDefault(map.Index(anchor.X, anchor.Y));
         bool hadRotation = map.BuildingRotations.ContainsKey(map.Index(anchor.X, anchor.Y));
@@ -114,6 +150,7 @@ internal static class StandardHousingSmoke
                     $"The pack house must retain frontmost picking: rotation={rotation}, zoom={zoom}, visible-samples={points.Length}.");
             }
             ValidateCollision(rotation);
+            await VerifyDoor(rotation);
         }
         if (hadRotation) map.BuildingRotations[map.Index(anchor.X, anchor.Y)] = originalRotation;
         else map.BuildingRotations.Remove(map.Index(anchor.X, anchor.Y));
@@ -203,6 +240,85 @@ internal static class StandardHousingSmoke
             await view.AwaitFootpathMesh();
             if (drainHalo) await view.AwaitCachePreparation();
             await Frames(host);
+        }
+
+        async Task VerifyDoor(int rotation)
+        {
+            int owner = map.Index(anchor.X, anchor.Y);
+            var hero = game.Hero!;
+            var position = hero.Position;
+            bool controlled = hero.DirectControl, grounded = hero.Grounded;
+            var household = map.HouseholdAt(anchor.X, anchor.Y);
+            var door = EntranceInteractionLayout.Building(map, area, map.BuildingAt(anchor.X, anchor.Y)!)[0];
+            var world = view.QuaterniusPlacement(map, area, rotation);
+            NVector3 At(Vector3 local)
+            {
+                var point = world * local;
+                return new(point.X, point.Y, point.Z);
+            }
+            NVector3 outside = At(new(-2, 1, 4)), inside = At(new(-2, 1, 2));
+            try
+            {
+                Set(nameof(HeroState.X), door.Threshold.X + door.Outward.X * 1.3f);
+                Set(nameof(HeroState.Y), door.Threshold.Y);
+                Set(nameof(HeroState.Z), door.Threshold.Z + door.Outward.Y * 1.3f);
+                Set(nameof(HeroState.DirectControl), true);
+                Set(nameof(HeroState.Grounded), true);
+                var closed = view.CaptureHeroCollision(session, hero.Position);
+                session.SetHeroCollision(closed);
+                int staticBuilds = view.HeroStaticCollisionBuilds, houseBuilds = view.HeroHouseCollisionBuilds;
+                float yaw = MathF.Atan2(door.Outward.X, door.Outward.Y);
+                var result = Operate();
+                Require(result.Success, $"Normal Stone Home opening failed: {result.Message}");
+                await Show();
+                var opened = view.CaptureHeroCollision(session, hero.Position);
+                session.SetHeroCollision(opened);
+                Require(map.DoorOpen(owner, 0, false) && !opened.Obstructed(outside, inside) &&
+                    closed.Obstructed(outside, inside),
+                    "A normal Stone Home must move its rendered leaf and open the actual immutable collision aperture.");
+                Require(view.HeroStaticCollisionBuilds == staticBuilds &&
+                    view.HeroHouseCollisionBuilds == houseBuilds + 1 &&
+                    view.BuildingRoofGeometry.Count(face => face.Anchor == anchor) == view.StandardHouseStageTriangles(10),
+                    "Opening one normal house must retain terrain, other house collision and all authored picking triangles.");
+                await Shot($"door-open-{rotation}");
+                result = Operate();
+                Require(!result.Success && result.Message.Contains("civilian", StringComparison.Ordinal),
+                    $"An occupied normal home must retain civilian access: {result.Message}");
+                map.SetHousehold(anchor.X, anchor.Y, default);
+                result = Operate();
+                Require(result.Success, $"Empty normal Stone Home closing failed: {result.Message}");
+                await Show();
+                var reclosed = view.CaptureHeroCollision(session, hero.Position);
+                Require(!map.DoorOpen(owner, 0, false) && reclosed.Obstructed(outside, inside) &&
+                    !opened.Obstructed(outside, inside),
+                    "Closing a normal house must restore its real leaf without modifying the published open packet.");
+                await Shot($"door-closed-{rotation}");
+                GD.Print($"TERMCITY_STANDARD_DOOR rotation={rotation} normal-home=True open/close=physical occupied-close=denied static-rebuilds=0 house-open-rebuilds=1");
+
+                ActionResult Operate()
+                {
+                    game.Paused = false;
+                    var action = game.InteractHeroEntrance(yaw, 0);
+                    game.Paused = true;
+                    return action;
+                }
+            }
+            finally
+            {
+                game.Paused = true;
+                map.SetHousehold(anchor.X, anchor.Y, household);
+                HeroSmoke.RestoreDoorState(map, owner, 0);
+                HeroSmoke.NotifyDoorGeometry(game);
+                Set(nameof(HeroState.X), position.X);
+                Set(nameof(HeroState.Y), position.Y);
+                Set(nameof(HeroState.Z), position.Z);
+                Set(nameof(HeroState.DirectControl), controlled);
+                Set(nameof(HeroState.Grounded), grounded);
+                await Show();
+                session.SetHeroCollision(view.CaptureHeroCollision(session, hero.Position));
+            }
+
+            void Set(string property, object value) => typeof(HeroState).GetProperty(property)!.SetValue(hero, value);
         }
 
         void ValidateCollision(int rotation)

@@ -59,6 +59,33 @@ public class HeroLadderTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void JumpApproachMountsOnceAndOnlyAFreshJumpReleases(bool airborne)
+    {
+        var (game, link) = Course();
+        var hero = game.Hero!;
+        if (airborne)
+        {
+            hero.SetPosition(link.At(.2f));
+            hero.Grounded = false; hero.VelocityY = 3;
+        }
+        double stamina = hero.Stamina;
+        Input(game, 1, HeroButtons.Jump, MathF.Atan2(-link.Facing.X, -link.Facing.Z));
+        Assert.True(hero.IsClimbing);
+        Assert.Equal(0, hero.VelocityY);
+        Assert.Equal(stamina, hero.Stamina);
+        game.Update(1d / 60);
+        Assert.True(hero.IsClimbing, "The consumed mount press must not become a delayed jump-off.");
+        Input(game, 0);
+        Input(game, 1, HeroButtons.Jump);
+        Assert.False(hero.IsClimbing);
+        Assert.True(hero.VelocityY > 0);
+        Assert.True(hero.LadderGrabCooldown > 0);
+        Assert.InRange(hero.Stamina, stamina - 12, stamina - 11);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void ActualAccessAndSideLinksMountClimbAndExit(bool side)
     {
         var (game, link) = Course(side);

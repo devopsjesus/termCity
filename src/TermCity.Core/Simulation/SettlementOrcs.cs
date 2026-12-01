@@ -10,12 +10,31 @@ public sealed partial class SettlementState
     internal BaileyGateSide? FirstAssaultSide;
     internal int FirstAssaultLastOrcId;
     internal BaileyGateSide? ActiveFirstAssaultSide => FirstAssaultSide is { } side &&
-        EnemyList.Any(e => e.Kind == SiegeEnemyKind.Orc && e.Health > 0 && e.Id <= FirstAssaultLastOrcId) ? side : null;
-    internal BaileyGateSide? DefenderStagingSide => FirstOrcApproach ?? ActiveFirstAssaultSide ??
-        EnemyList.Where(e => e.Kind == SiegeEnemyKind.Orc && e.Health > 0)
-            .GroupBy(e => SideOf(e.Route.Count > 0 ? e.Route[^1] : new((int)e.X, (int)e.Y)))
-            .OrderByDescending(group => group.Count()).ThenBy(group => group.Key)
-            .Select(group => (BaileyGateSide?)group.Key).FirstOrDefault();
+        (EnemyList.Any(e => e.Kind == SiegeEnemyKind.Orc && e.Health > 0 && e.Id <= FirstAssaultLastOrcId) ||
+         AssaultRoster.Skip(AssaultReleased).Any(e => e.Kind == SiegeEnemyKind.Orc && e.Id <= FirstAssaultLastOrcId)) ? side : null;
+    internal BaileyGateSide? DefenderStagingSide => ActiveRaidApproach ?? FirstOrcApproach ??
+        ReportedCaveApproach ?? ActiveFirstAssaultSide;
+
+    private BaileyGateSide? ActiveRaidApproach => EnemyList.Where(e => e.Health > 0 && !IsCaveScout(e.Id))
+        .GroupBy(e => ApproachSide(e.X, e.Y))
+        .OrderByDescending(group => group.Sum(e => e.Definition.ThreatWeight)).ThenBy(group => group.Key)
+        .Select(group => (BaileyGateSide?)group.Key).FirstOrDefault();
+
+    private BaileyGateSide? ReportedCaveApproach => ScoutMissions
+        .Where(mission => mission.Reported)
+        .OrderBy(mission => mission.PreparationSeconds).ThenBy(mission => mission.CaveId)
+        .Select(mission => Caves.FirstOrDefault(cave => cave.Id == mission.CaveId))
+        .OfType<SettlementCave>().Select(cave => (BaileyGateSide?)ApproachSide(cave.Mouth.X, cave.Mouth.Y))
+        .FirstOrDefault();
+
+    private BaileyGateSide ApproachSide(double worldX, double worldY)
+    {
+        double x = (worldX - Bounds.X - Bounds.Width / 2d) / Bounds.Width;
+        double y = (worldY - Bounds.Y - Bounds.Height / 2d) / Bounds.Height;
+        return Math.Abs(x) > Math.Abs(y)
+            ? x > 0 ? BaileyGateSide.Right : BaileyGateSide.Left
+            : y > 0 ? BaileyGateSide.Bottom : BaileyGateSide.Top;
+    }
     private int _orcApproachMapVersion = -1, _orcApproachTopologyRevision = -1, _orcApproachWave = -1;
     public BaileyGateSide? FirstOrcApproach => !OrcsIntroduced && PlannedOrcWave == WaveNumber + 1
         ? PlannedOrcSide : null;
@@ -90,8 +109,33 @@ public sealed partial class SettlementState
         _orcApproachMapVersion = game.MapVersion;
         _orcApproachTopologyRevision = TopologyRevision;
         _orcApproachWave = WaveNumber;
-        var (spawns, previous) = BuildCrowdRoutes(game, SiegeEnemies.Orc.CollisionRadius(2));
-        spawns = OrcApproachSpawns(game, spawns, previous, 2);
+        var spawns = new List<Pos>();
+        var previous = new Dictionary<Pos, Pos>();
+        BaileyGateSide? caveSide = null;
+        if (Cave is { } cave)
+        {
+            var sides = new List<BaileyGateSide>();
+            for (int lane = 0; lane < 6; lane++)
+            {
+                var start = cave.Lane(lane);
+                var route = CaveRoute(game, start, SiegeEnemies.Orc.CollisionRadius(2));
+                if (route is null) continue;
+                var lanePrevious = new Dictionary<Pos, Pos>();
+                var from = start;
+                foreach (var next in route) { if (next != from) lanePrevious[from] = next; from = next; }
+                if (OrcApproachSpawns(game, [start], lanePrevious, 2).Count == 0) continue;
+                spawns.Add(start);
+                sides.Add(SideOf(route[^1]));
+            }
+            caveSide = PlannedOrcSide is { } preferred && sides.Contains(preferred) ? preferred :
+                sides.GroupBy(side => side).OrderByDescending(group => group.Count()).ThenBy(group => group.Key)
+                    .Select(group => (BaileyGateSide?)group.Key).FirstOrDefault();
+        }
+        else
+        {
+            (spawns, previous) = BuildCrowdRoutes(game, SiegeEnemies.Orc.CollisionRadius(2));
+            spawns = OrcApproachSpawns(game, spawns, previous, 2);
+        }
         if (spawns.Count == 0)
         {
             if (PlannedOrcWave > 0)
@@ -104,9 +148,10 @@ public sealed partial class SettlementState
             }
             return;
         }
-        if (PlannedOrcSide is { } planned && spawns.Any(p => SideOf(CrowdRoute(p, previous)[^1]) == planned)) return;
+        if (PlannedOrcSide is { } planned && (caveSide == planned ||
+            Cave is null && spawns.Any(p => SideOf(CrowdRoute(p, previous)[^1]) == planned))) return;
         bool revised = PlannedOrcSide is not null;
-        PlannedOrcSide = ChooseOrcSide(spawns, previous);
+        PlannedOrcSide = caveSide ?? ChooseOrcSide(spawns, previous);
         if (PlannedOrcWave == 0) PlannedOrcWave = WaveNumber + 1;
         game.Report(new CityEvent(game.Week, EventKind.Raid,
             $"{(revised ? "Scouts revise their report:" : "Scouts report")} the first Orc assault will approach " +

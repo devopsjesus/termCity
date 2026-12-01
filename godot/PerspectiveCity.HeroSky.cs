@@ -4,6 +4,7 @@ namespace TermCity.GodotApp;
 
 public partial class PerspectiveCity
 {
+    private const string HeroSkyColor = "#7f909b";
     private Godot.Environment? _heroSkyEnvironment;
     private Sky? _heroSky;
     private ShaderMaterial? _heroSkyMaterial;
@@ -36,8 +37,8 @@ public partial class PerspectiveCity
                 """,
         };
         _heroSkyMaterial = new ShaderMaterial { Shader = _heroSkyShader };
-        _heroSkyMaterial.SetShaderParameter("sky_color", new Color("#91adbc"));
-        _heroSkyMaterial.SetShaderParameter("horizon_color", new Color("#a5b9c3"));
+        _heroSkyMaterial.SetShaderParameter("sky_color", new Color(HeroSkyColor));
+        _heroSkyMaterial.SetShaderParameter("horizon_color", new Color("#a3adb3"));
         _heroSky = new Sky
         {
             SkyMaterial = _heroSkyMaterial,
@@ -73,12 +74,13 @@ public partial class PerspectiveCity
                     distance_haze = smoothstep(view_distance * 0.65, view_distance * 0.94, distance);
                 }
                 void fragment() {
-                    ALBEDO = mix(COLOR.rgb, sky_color.rgb, distance_haze * 0.8);
+                    vec3 cloud_color = mix(COLOR.rgb, sky_color.rgb, 0.25);
+                    ALBEDO = mix(cloud_color, sky_color.rgb, distance_haze * 0.8);
                 }
                 """,
         };
         _heroCloudMaterial = new ShaderMaterial { Shader = _heroCloudShader };
-        _heroCloudMaterial.SetShaderParameter("sky_color", new Color("#91adbc"));
+        _heroCloudMaterial.SetShaderParameter("sky_color", new Color(HeroSkyColor));
         using var cube = _cube.GetMeshArrays();
         var points = cube[(int)Mesh.ArrayType.Vertex].AsVector3Array();
         var normals = cube[(int)Mesh.ArrayType.Normal].AsVector3Array();

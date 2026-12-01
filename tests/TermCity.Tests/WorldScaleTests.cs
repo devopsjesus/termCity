@@ -11,6 +11,26 @@ namespace TermCity.Tests;
 public class WorldScaleTests
 {
     [Fact]
+    public void NewFoundingTowerCandidatesKeepRealGapsAcrossGateAdjustmentsAndShortEndRuns()
+    {
+        for (int length = 12; length <= 160; length++)
+        {
+            const int start = 10;
+            int end = start + length - 1, gate = start + length / 2;
+            foreach (int? opening in new int?[] { null, gate })
+            {
+                var positions = WorldScale.FoundingTowerPositions(start, end, opening);
+                for (int i = 1; i < positions.Count; i++)
+                    Assert.True(positions[i] - positions[i - 1] >= WorldScale.MinimumTowerSeparation,
+                        $"Length={length}, gate={opening}, positions={string.Join(",", positions)}");
+                if (opening is not { } center) continue;
+                Assert.All(positions, position => Assert.True(Math.Abs(position - center) >=
+                    (WorldScale.GateWidth + WorldScale.TowerWidth) / 2 + WorldScale.TowerGateClearance));
+            }
+        }
+    }
+
+    [Fact]
     public void EveryEnclosureSizeKeepsCornerTowerMeshesSeparateAndApproachesCovered()
     {
         for (int size = SettlementState.MinimumEnclosureSize; size <= SettlementState.MaximumEnclosureSize; size++)
@@ -77,8 +97,12 @@ public class WorldScaleTests
         Assert.All(siege.Enemies, enemy => Assert.Equal(SiegeEnemyKind.Goblin, enemy.Kind));
         Assert.True(siege.PlannedTrollWave > siege.WaveNumber);
         Assert.True(siege.PlannedOrcWave > siege.WaveNumber);
-        Assert.Equal(SaveGameStore.Serialize(game), SaveGameStore.Serialize(
-            SaveGameStore.Deserialize(SaveGameStore.Serialize(game))));
+        Assert.Contains(siege.Walls, wall => wall.IsTower && !WorldScale.HasDryTowerFootprint(game.Map, wall.Center));
+        string saved = SaveGameStore.Serialize(game);
+        var restored = SaveGameStore.Deserialize(saved);
+        Assert.Equal(siege.Walls.Where(wall => wall.IsTower).Select(wall => (wall.Id, wall.Center, wall.Health)),
+            restored.Settlement!.Walls.Where(wall => wall.IsTower).Select(wall => (wall.Id, wall.Center, wall.Health)));
+        Assert.Equal(saved, SaveGameStore.Serialize(restored));
     }
 
     [Fact]

@@ -23,7 +23,7 @@ public static class HallArtwork
             Math.Max(.32f, .8f / scale), Math.Max(.44f, (WorldScale.HumanHeight + .15f) / scale));
     }
 
-    public static IReadOnlyList<HouseModelPart> Parts(HallLayout hall)
+    public static IReadOnlyList<HouseModelPart> Parts(HallLayout hall, bool frontOpen = true, bool rearOpen = true)
     {
         var parts = new List<HouseModelPart>();
         float w = hall.Depth, d = hall.Width, h = hall.Eaves;
@@ -86,9 +86,11 @@ public static class HallArtwork
                 Rubble(side * (hall.DoorWidth + pier) / 2, pier, end, end: true);
                 Add(side * (hall.DoorWidth + post) / 2, Floor + wallHeight / 2, end * d / 2,
                     post, wallHeight, post * 1.5f, PalisadeArtwork.BarkShadeColor);
-                // Door leaves are pinned open against the wall, never across the opening.
-                Add(side * (hall.DoorWidth / 2 + pier / 2), Floor + hall.DoorHeight / 2, end * (d / 2 + .035f),
-                    Math.Min(pier - .02f, hall.DoorWidth / 2), hall.DoorHeight, .035f, PalisadeArtwork.BarkColor);
+                bool open = end > 0 ? frontOpen : rearOpen;
+                Add(side * (open ? hall.DoorWidth / 2 + pier / 2 : hall.DoorWidth / 4),
+                    Floor + hall.DoorHeight / 2, end * (d / 2 + .035f),
+                    open ? Math.Min(pier - .02f, hall.DoorWidth / 2) : hall.DoorWidth / 2,
+                    hall.DoorHeight, .035f, PalisadeArtwork.BarkColor);
             }
         }
         float lintel = h - Floor - hall.DoorHeight;

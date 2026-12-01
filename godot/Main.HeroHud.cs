@@ -108,7 +108,17 @@ public partial class Main
         SetHeroHudVisible(_heroEquipmentHud, hero is not null && controlled);
         SetHeroHudVisible(_heroManaHud, hero is not null && controlled && hero.Weapon == HeroWeapon.FireBolt);
         SetHeroHudVisible(_heroCommandHud, hero is not null && !controlled);
-        if (hero is null) { SetHeroHudVisible(_heroStatusHud, false); return; }
+        string notice = Session.FixedPlacementToolActive ? Session.FixedPlacementError ?? "" : "";
+        if (notice.Length == 0 && Session.MessageVisible &&
+            Session.MessageKind is TermCity.Core.Session.MessageKind.Error or TermCity.Core.Session.MessageKind.Warning)
+            notice = Session.Message;
+        if (hero is null)
+        {
+            SetHeroHudText(_heroStatusLabel, notice);
+            SetHeroHudVisible(_heroStatusHud, notice.Length > 0);
+            LayoutHeroAttributeHud();
+            return;
+        }
         SetHeroHudBar(_heroHealth, hero.Health, HeroState.MaximumHealth,
             $"HEALTH {hero.Health:0.#}/{HeroState.MaximumHealth:0}" +
             (hero.Incapacitated ? "  INCAPACITATED" : hero.Health < HeroState.MaximumHealth * .25 ? "  LOW" : ""));
@@ -148,7 +158,7 @@ public partial class Main
                 hero.LadderForwardDescent ? "CLIMBING DOWN - hold W; release for W-up/S-down" : "CLIMBING - shield stowed" :
             hero.LadderExitBlocked ? "LADDER ENTRY BLOCKED - waiting for clearance" :
             hero.RouteBridgeBlocked || hero.BlockedSeconds > 1 ? "Route blocked; choose another destination" : "";
-        if (Session.Game.Paused && !_heroPreparing) state = state.Length == 0 ? "PAUSED" : state + " | PAUSED";
+        if (notice.Length > 0) state = state.Length == 0 ? notice : state + "\n" + notice;
         if (_heroCueSeconds > 0) state = state.Length == 0 ? _heroCue : state + "\n" + _heroCue;
         SetHeroHudText(_heroStatusLabel, state);
         SetHeroHudVisible(_heroStatusHud, state.Length > 0);

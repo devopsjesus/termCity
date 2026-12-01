@@ -7,8 +7,46 @@ namespace TermCity.Core.Simulation;
 public sealed partial class CityGame
 {
     private SettlementState? _settlement;
-    private int _settlementSitesVersion = -1;
+    private (int Version, int Navigation, int Paths) _settlementSitesVersion = (-1, -1, -1);
     private readonly Dictionary<(CellRect Bounds, BaileyGateSide Side), List<(BuildingType Type, CellRect Area)>?> _settlementStarterSites = [];
+    private readonly Dictionary<(CellRect Bounds, BaileyGateSide Side), IReadOnlyList<CellRect>> _settlementFoundingHomes = [];
+    private int _hallStepReservationVersion = -1;
+    private CellRect? _hallStepReservation;
+    private (int Game, int Navigation, int Terrain) _cavePlanVersion = (-1, -1, -1);
+    private readonly Dictionary<(CellRect, BaileyGateSide), (SettlementCave Cave, Pos[] Clearing)?> _cavePlans = [];
+
+    private (SettlementCave Cave, Pos[] Clearing)? FoundingCavePlan(CellRect bounds, BaileyGateSide side)
+    {
+        var version = (_version, Map.NavigationVersion, Map.TerrainVersion);
+        if (_cavePlanVersion != version || _cavePlans.Count >= 256)
+        {
+            _cavePlans.Clear();
+            _cavePlanVersion = version;
+        }
+        var key = (bounds, side);
+        if (!_cavePlans.TryGetValue(key, out var plan))
+            _cavePlans[key] = plan = SettlementState.PlanCave(this, bounds, side);
+        return plan;
+    }
+
+    private bool HallStepsReserved(CellRect area)
+    {
+        if (Settlement is null || Hero is null) return false;
+        if (_hallStepReservationVersion != _version)
+        {
+            _hallStepReservationVersion = _version;
+            _hallStepReservation = null;
+            foreach (var footprint in Map.BuildingFootprints.Values)
+                if (Map.BuildingAt(footprint.X, footprint.Y) is { Name: "Motte and Bailey" } hall)
+                {
+                    _hallStepReservation = Rendering.HallEntranceLayout.ForBuilding(Map, footprint, hall).Clearance;
+                    break;
+                }
+        }
+        return _hallStepReservation is { } reserved &&
+            area.X <= reserved.Right && area.Right >= reserved.X &&
+            area.Y <= reserved.Bottom && area.Bottom >= reserved.Y;
+    }
     public SettlementState? Settlement
     {
         get => _settlement;
@@ -67,6 +105,7 @@ public sealed partial class CityGame
         var siege = Settlement!;
         int removed = siege.EnemyList.Count;
         siege.EnemyList.Clear();
+        siege.ClearAssault();
         siege.ProjectileList.Clear();
         siege.Accumulator = 0;
         siege.NextWaveSeconds = siege.NextWaveIntervalSeconds;
@@ -104,13 +143,19 @@ public sealed partial class CityGame
     private List<(BuildingType Type, CellRect Area)>? SettlementBuildings(CellRect bounds,
         BaileyGateSide gateSide = BaileyGateSide.Right)
     {
-        if (_settlementSitesVersion != _version)
+        var version = (_version, Map.NavigationVersion, Map.FootpathVersion);
+        if (_settlementSitesVersion != version)
         {
             _settlementStarterSites.Clear();
-            _settlementSitesVersion = _version;
+            _settlementFoundingHomes.Clear();
+            _settlementSitesVersion = version;
         }
         if (_settlementStarterSites.TryGetValue((bounds, gateSide), out var cached)) return cached;
-        if (_settlementStarterSites.Count >= 256) _settlementStarterSites.Clear();
+        if (_settlementStarterSites.Count >= 256)
+        {
+            _settlementStarterSites.Clear();
+            _settlementFoundingHomes.Clear();
+        }
         return _settlementStarterSites[(bounds, gateSide)] = FindSettlementBuildings(bounds, gateSide);
     }
 
@@ -138,7 +183,7 @@ public sealed partial class CityGame
                 }
             return cells;
         }
-        if (bounds.Cells().Any(p => !Map.TerrainAt(p.X, p.Y).Buildable))
+        if (Config.StandardHousingPilot || bounds.Cells().Any(p => !Map.TerrainAt(p.X, p.Y).Buildable))
         {
             var gate = gateSide switch
             {
@@ -149,10 +194,12 @@ public sealed partial class CityGame
             };
             if (!Map.TerrainAt(gate.X, gate.Y).Buildable) return null;
             gateStart = gate;
-            wetLayout = new(bounds, gateSide, terrain: Map);
+            wetLayout = new(bounds, gateSide, terrain: Map, spacedFoundingTowers: true);
             reachable = Flood(null);
         }
-        foreach (string name in new[] { "Motte and Bailey", "Town Well", "Woodlot" })
+        foreach (string name in Config.ManualStarterUtilities
+            ? new[] { "Motte and Bailey" }
+            : new[] { "Motte and Bailey", "Town Well", "Woodlot" })
         {
             var type = Map.Content.Buildings.Find(name);
             if (type is null) return null;
@@ -169,12 +216,32 @@ public sealed partial class CityGame
                     reachable is not null && !area.Cells().All(reachable.Contains) ||
                     result.Any(existing => area.X <= existing.Area.Right && area.Right >= existing.Area.X &&
                         area.Y <= existing.Area.Bottom && area.Bottom >= existing.Area.Y)) continue;
+                if (Config.StandardHousingPilot &&
+                    (WallDistance(bounds, area) < 3 || !SettlementRepairAccessClear(wetLayout!, area))) continue;
+                if (Config.HeroPrototype)
+                {
+                    var hall = result.FirstOrDefault(existing => existing.Type.Name == "Motte and Bailey");
+                    if (type.Name == "Motte and Bailey")
+                    {
+                        var entrance = Rendering.HallEntranceLayout.ForBuilding(Map, area, type);
+                        if (entrance.Clearance.Cells().Any(cell => !bounds.Contains(cell) ||
+                            !Map.TerrainAt(cell.X, cell.Y).Buildable)) continue;
+                    }
+                    else if (hall.Type is not null &&
+                        Rendering.HallEntranceLayout.ForBuilding(Map, hall.Area, hall.Type).Clearance.Cells().Any(area.Contains))
+                        continue;
+                }
                 if (wetLayout is not null)
                 {
                     var after = Flood(area);
                     bool Access(CellRect plot) => plot.Cells().Any(cell => RoadNetwork.Neighbors.Any(direction =>
                         after.Contains(cell.Offset(direction.Dx, direction.Dy))));
-                    if (!Access(area) || result.Any(existing => !Access(existing.Area))) continue;
+                    if (Config.StandardHousingPilot)
+                    {
+                        if (!FoundingBuildingAccess(type, area, after) ||
+                            result.Any(existing => !FoundingBuildingAccess(existing.Type, existing.Area, after))) continue;
+                    }
+                    else if (!Access(area) || result.Any(existing => !Access(existing.Area))) continue;
                 }
                 chosen = area;
                 break;
@@ -183,16 +250,82 @@ public sealed partial class CityGame
             result.Add((type, chosen.Value));
             if (wetLayout is not null) reachable = Flood(null);
         }
+        if (Config.StandardHousingPilot)
+            _settlementFoundingHomes[(bounds, gateSide)] = FindFoundingHomePlots(bounds, result, wetLayout!);
         return result;
+    }
+
+    private bool FoundingBuildingAccess(BuildingType type, CellRect area, HashSet<Pos> reached) =>
+        Rendering.BuildingEntranceLayout.ForBuilding(Map, area, type, previewRotation: 0).Any(entrance =>
+        {
+            var outside = entrance.Boundary + entrance.Direction * .01f;
+            return reached.Contains(new((int)MathF.Floor(outside.X), (int)MathF.Floor(outside.Y)));
+        });
+
+    public IReadOnlyList<CellRect> SettlementFoundingHomePlots(CellRect bounds,
+        BaileyGateSide gateSide = BaileyGateSide.Right)
+    {
+        if (!Config.StandardHousingPilot || !ValidSettlementBounds(bounds) || !Enum.IsDefined(gateSide))
+            return [];
+        if (SettlementBuildings(bounds, gateSide) is null) return [];
+        return _settlementFoundingHomes.GetValueOrDefault((bounds, gateSide)) ?? [];
+    }
+
+    private IReadOnlyList<CellRect> FindFoundingHomePlots(CellRect bounds,
+        List<(BuildingType Type, CellRect Area)> starters, SettlementState proposed)
+    {
+        var home = Map.Content.Buildings.Get("Stone Home");
+        var hall = starters.Single(building => building.Type.Name == "Motte and Bailey");
+        var steps = Config.HeroPrototype
+            ? Rendering.HallEntranceLayout.ForBuilding(Map, hall.Area, hall.Type).Clearance : (CellRect?)null;
+        var reservations = starters.Select(building => building.Area)
+            .Concat(steps is { } clearance ? [clearance] : Array.Empty<CellRect>()).ToArray();
+        bool Overlap(CellRect a, CellRect b) => a.X <= b.Right && a.Right >= b.X && a.Y <= b.Bottom && a.Bottom >= b.Y;
+        HashSet<Pos> Reached(params CellRect[] homes)
+        {
+            bool Open(Pos cell) => bounds.Contains(cell) && Map.TerrainAt(cell.X, cell.Y).Buildable &&
+                !starters.Any(building => building.Area.Contains(cell)) && !homes.Any(area => area.Contains(cell)) &&
+                !proposed.GroundBlocked(new(cell.X + .5f, cell.Y + .5f));
+            var reached = new HashSet<Pos>();
+            var queue = new Queue<Pos>();
+            foreach (var gate in proposed.Walls.Where(wall => wall.IsGate && wall.Health > 0))
+                if (Open(gate.Cell) && reached.Add(gate.Cell)) queue.Enqueue(gate.Cell);
+            while (queue.TryDequeue(out var cell))
+                foreach (var (dx, dy) in RoadNetwork.Neighbors)
+                {
+                    var next = cell.Offset(dx, dy);
+                    if (!reached.Contains(next) && Open(next) && proposed.CanWalk(
+                        new(cell.X + .5f, cell.Y + .5f), new(next.X + .5f, next.Y + .5f)))
+                    { reached.Add(next); queue.Enqueue(next); }
+                }
+            return reached;
+        }
+        bool StartersAccessible(HashSet<Pos> reached) => starters.All(building => FoundingBuildingAccess(building.Type, building.Area, reached)) &&
+            (steps is null || steps.Value.Cells().Where(cell => !hall.Area.Contains(cell)).All(reached.Contains));
+        var baseline = Reached();
+        if (!StartersAccessible(baseline)) return [];
+        var candidates = SettlementSites(bounds, home, reservations, packed: false)
+            .Where(area => SettlementRepairAccessClear(proposed, area) && FoundingBuildingAccess(home, area, baseline)).ToArray();
+        for (int first = 0; first < candidates.Length; first++)
+        {
+            var afterFirst = Reached(candidates[first]);
+            if (!StartersAccessible(afterFirst) || !FoundingBuildingAccess(home, candidates[first], afterFirst)) continue;
+            for (int second = first + 1; second < candidates.Length; second++)
+            {
+                if (Overlap(candidates[first], candidates[second])) continue;
+                var reached = Reached(candidates[first], candidates[second]);
+                if (StartersAccessible(reached) && FoundingBuildingAccess(home, candidates[first], reached) &&
+                    FoundingBuildingAccess(home, candidates[second], reached))
+                    return Array.AsReadOnly(new[] { candidates[first], candidates[second] });
+            }
+        }
+        return [];
     }
 
     public string? SettlementPlacementError(CellRect bounds, BaileyGateSide gateSide = BaileyGateSide.Right)
     {
         if (Settlement is not null) return "A settlement has already been founded.";
-        if (Config.StandardHousingPilot &&
-            (bounds.Width < Rendering.StandardHouseLayout.MinimumEnclosureSize ||
-             bounds.Height < Rendering.StandardHouseLayout.MinimumEnclosureSize))
-            return "The full-size housing pilot needs at least a 64x64 founding enclosure for homes, paths and expansion room.";
+        if (!Enum.IsDefined(gateSide)) return "Unknown gate facing.";
         if (!ValidSettlementBounds(bounds)) return "Choose a 12x12 to 160x160 enclosure with two clear cells beyond every edge.";
         foreach (var p in bounds.Cells())
         {
@@ -213,15 +346,29 @@ public sealed partial class CityGame
                 return "Towers and future wall upgrades need a clear two-cell corridor on both sides.";
         var starterBuildings = SettlementBuildings(bounds, gateSide);
         if (starterBuildings is null)
-            return "The enclosure needs a dry gate and connected dry sites for its central seat, well and woodlot.";
+            return Config.StandardHousingPilot
+                ? Config.ManualStarterUtilities
+                    ? "The enclosure needs a dry gate, a connected hall site and two complete 10x10 Stone Home plots with clear approaches and repair alleys."
+                    : "The enclosure needs a dry gate, connected dry sites for its seat, well and woodlot, and two complete 10x10 Stone Home plots with clear approaches and repair alleys."
+                : Config.ManualStarterUtilities
+                    ? "The enclosure needs a dry gate and a connected dry site for its central hall."
+                    : "The enclosure needs a dry gate and connected dry sites for its central seat, well and woodlot.";
         if (Config.HeroPrototype)
         {
-            var proposed = new SettlementState(bounds, gateSide, terrain: Map);
-            if (!bounds.Cells().Any(p => Map.TerrainAt(p.X, p.Y).Buildable &&
-                !starterBuildings.Any(building => building.Area.Contains(p)) &&
-                !proposed.GroundBlocked(new(p.X + .5f, p.Y + .5f), HeroState.Radius)))
-                return "Leave clear dry ground inside the walls for the founder's rally point.";
+            var proposed = new SettlementState(bounds, gateSide, terrain: Map, spacedFoundingTowers: true);
+            var hall = starterBuildings.Single(building => building.Type.Name == "Motte and Bailey");
+            var entrance = Rendering.HallEntranceLayout.ForBuilding(Map, hall.Area, hall.Type);
+            if (entrance.Clearance.Cells().Any(p => !bounds.Contains(p) || !Map.TerrainAt(p.X, p.Y).Buildable ||
+                starterBuildings.Any(building => building.Type.Name != "Motte and Bailey" && building.Area.Contains(p))) ||
+                proposed.GroundBlocked(new(entrance.Feet.X, entrance.Feet.Z), HeroState.Radius))
+                return "Leave clear dry ground in front of the hall steps for the founder's rally point.";
         }
+        if (Config.StandardHousingPilot && SettlementFoundingHomePlots(bounds, gateSide).Count < 2)
+            return "The enclosure needs two complete 10x10 Stone Home plots with walkable gate and starter access, clear hall steps and repair alleys. Try more clear land; 64x64 is a comfortable starting size.";
+        if (Config.CaveScouting && Map.CaveFoundingPlacementError(bounds) is { } caveError)
+            return caveError;
+        if (Config.PersistentEnemyCave && !Config.CaveScouting && FoundingCavePlan(bounds, gateSide) is null)
+            return "The settlement needs room for a dry, body-clear cave and a reachable exterior approach within 64 route steps.";
         return null;
     }
 
@@ -241,7 +388,12 @@ public sealed partial class CityGame
         if (error is not null) return ActionResult.Fail(error);
         var buildings = SettlementBuildings(bounds, gateSide)!;
         var quote = QuoteSettlement(bounds, gateSide);
-        if (Money < quote.Cost) return ActionResult.Fail($"The enclosure, seat, well and woodlot cost {quote.Cost:N0} gold.");
+        if (Money < quote.Cost) return ActionResult.Fail(Config.ManualStarterUtilities
+            ? $"The enclosure and hall cost {quote.Cost:N0} gold."
+            : $"The enclosure, seat, well and woodlot cost {quote.Cost:N0} gold.");
+        var cavePlan = Config.PersistentEnemyCave && !Config.CaveScouting ? FoundingCavePlan(bounds, gateSide) : null;
+        if (Config.PersistentEnemyCave && !Config.CaveScouting && cavePlan is null)
+            return ActionResult.Fail("The cave approach changed; choose a reachable dry founding site.");
         // Validate the entire transaction before changing any layer, treasury or permanent milestone.
         foreach (var b in buildings)
         {
@@ -252,10 +404,28 @@ public sealed partial class CityGame
         foreach (var p in bounds.Cells()) Map.SetFeature(p.X, p.Y, null);
         foreach (var p in new CellRect(bounds.X - 2, bounds.Y - 2, bounds.Width + 4, bounds.Height + 4).Cells())
             if (WorldScale.FortificationReserved(bounds, p)) Map.SetFeature(p.X, p.Y, null);
-        Settlement = new SettlementState(bounds, gateSide, terrain: Map);
+        Settlement = new SettlementState(bounds, gateSide, terrain: Map, spacedFoundingTowers: true);
+        if (Config.CaveScouting)
+        {
+            Settlement.InitializeCaveScouting(this);
+            Report(new CityEvent(Week, EventKind.Raid,
+                Map.Caves.Count > 0
+                    ? "Caves lie in the wilderness. Their scouts must find the bailey and return home before raiders learn of it."
+                    : "This map formed no suitable cave outcrops. No cave scouts can emerge here.", []));
+        }
+        if (cavePlan is { } plan)
+        {
+            foreach (var cell in plan.Clearing) Map.SetFeature(cell.X, cell.Y, null);
+            Settlement.Cave = plan.Cave;
+            Report(new CityEvent(Week, EventKind.Raid,
+                "Scouts discovered a cave beyond the walls. Its mouth is marked on the map; goblins may emerge once the hamlet reaches 100 souls.",
+                [Map.Index(plan.Cave.Mouth.X, plan.Cave.Mouth.Y)], Bad: true));
+        }
         CreateFounder();
         Notify(roadsChanged: false, servicesChanged: true);
-        return ActionResult.Ok($"Founded a walled settlement with a seat, well and woodlot for {quote.Cost:N0} gold.",
+        return ActionResult.Ok(Config.ManualStarterUtilities
+            ? $"Founded the enclosure and hall for {quote.Cost:N0} gold. Place a well and woodlot when needed."
+            : $"Founded a walled settlement with a seat, well and woodlot for {quote.Cost:N0} gold.",
             quote.Cost, quote.Cells);
     }
 

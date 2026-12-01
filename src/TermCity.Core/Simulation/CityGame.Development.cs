@@ -57,6 +57,7 @@ public sealed partial class CityGame
     private bool SettlementSiteAvailable(CellRect bounds, CellRect area, bool wallHousing = false,
         int owner = -1, CellRect[]? reserved = null)
     {
+        if (HallStepsReserved(area) || Settlement?.CaveReserved(area) == true) return false;
         int wallDistance = WallDistance(bounds, area);
         if (Settlement?.UsesFoundingLayout != false && (wallDistance < 1 || area.X <= bounds.X || area.Y <= bounds.Y ||
             area.Right >= bounds.Right || area.Bottom >= bounds.Bottom)) return false;
@@ -67,9 +68,7 @@ public sealed partial class CityGame
             return false;
         if (Settlement is { } settlement)
         {
-            if (settlement.Walls.Where(w => w.IsGate).Any(gate =>
-                area.Cells().Any(p => Math.Abs(p.X - gate.Cell.X) + Math.Abs(p.Y - gate.Cell.Y) <= 3)))
-                return false;
+            if (!SettlementRepairAccessClear(settlement, area)) return false;
             if (wallHousing && settlement.Walls.Any(w => (w.IsTower || w.IsGate) &&
                 area.Cells().Any(p => Math.Abs(p.X - w.Cell.X) + Math.Abs(p.Y - w.Cell.Y) <= 1)))
                 return false;
@@ -81,6 +80,11 @@ public sealed partial class CityGame
             (Map.BuildingAt(p.X, p.Y) is null || Map.BuildingAnchor(Map.Index(p.X, p.Y)) == owner)) &&
             (Settlement is not { } current || area.Cells().All(p => current.AcceptsArrivals(this, p)));
     }
+
+    private static bool SettlementRepairAccessClear(SettlementState settlement, CellRect area) =>
+        !area.Cells().Any(cell => settlement.FortificationReserved(cell)) &&
+        !settlement.Walls.Where(wall => wall.IsGate).Any(gate =>
+            area.Cells().Any(cell => Math.Abs(cell.X - gate.Cell.X) + Math.Abs(cell.Y - gate.Cell.Y) <= 3));
 
     private List<CellRect> SettlementSites(CellRect bounds, BuildingType type, CellRect[]? reserved = null, bool packed = true,
         IReadOnlySet<Pos>? unavailable = null)
@@ -111,7 +115,8 @@ public sealed partial class CityGame
                     if (free && reserved is not null)
                         foreach (var area in reserved)
                             if (area.Contains(cell.X, cell.Y)) { free = false; break; }
-                    if (free && state is not null) free = state.AcceptsArrivals(this, cell);
+                    if (free && state is not null)
+                        free = !HallStepsReserved(CellRect.Single(cell)) && !state.CaveReserved(CellRect.Single(cell)) && state.AcceptsArrivals(this, cell);
                     int occupied = free ? 0 : 1;
                     blocked[row + 1, column + 1] = occupied + blocked[row, column + 1] +
                         blocked[row + 1, column] - blocked[row, column];
@@ -246,7 +251,7 @@ public sealed partial class CityGame
     private IEnumerable<BuildingType> SettlementGrowthTypes(ZoneType zone) =>
         Map.Content.Buildings.Where(t => t.Zone == zone &&
             (t.SettlementOnly || t == Map.Content.Buildings.ForZone(zone)) &&
-            (!Config.StandardHousingPilot || zone != ZoneType.Residential || t.Name is not ("Cottage" or "Timber Home")) &&
+            (!Config.StandardHousingPilot || zone != ZoneType.Residential || t.StandardHousePilot) &&
             (SettlementCrowded || t.Name is not ("Wall House" or "Shanty Tower")));
 
     private static bool SettlementTypeAllowsValue(BuildingType type, double worth) =>
@@ -361,7 +366,7 @@ public sealed partial class CityGame
 
     internal void RedevelopSettlement()
     {
-        if (Settlement is not { } settlement) return;
+        if (Settlement is not { } settlement || Config.StandardHousingPilot) return;
         foreach (int i in Map.ZoneCells(ZoneType.Residential).Where(Map.IsBuildingAnchor).Order().ToArray())
         {
             var p = Map.PosOf(i);

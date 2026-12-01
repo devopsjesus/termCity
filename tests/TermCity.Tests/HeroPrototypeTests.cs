@@ -4,6 +4,7 @@ using TermCity.Core.Simulation;
 using TermCity.Core.Util;
 using TermCity.Core.World;
 using TermCity.Core.Session;
+using TermCity.Core.Rendering;
 using TermCity.GodotApp;
 
 namespace TermCity.Tests;
@@ -91,7 +92,13 @@ public class HeroPrototypeTests
         var game = Founded();
         var hero = Assert.IsType<HeroState>(game.Hero);
         Assert.True(game.Map.TerrainAt((int)hero.X, (int)hero.Z).Buildable);
-        Assert.Null(game.Map.BuildingAt((int)hero.X, (int)hero.Z));
+        var area = game.Map.BuildingFootprints.Values.Single(p => game.Map.BuildingAt(p.X, p.Y)!.Name == "Motte and Bailey");
+        var entrance = HallEntranceLayout.ForBuilding(game.Map, area, game.Map.BuildingAt(area.X, area.Y)!);
+        Assert.Equal(entrance.Feet, hero.Position);
+        Assert.Equal(hero.Position, new System.Numerics.Vector3(hero.RallyX, hero.RallyY, hero.RallyZ));
+        Assert.True(hero.RallyOnHallSteps);
+        Assert.Equal(entrance.Outward.X, -MathF.Sin(hero.Yaw), 5);
+        Assert.Equal(entrance.Outward.Y, -MathF.Cos(hero.Yaw), 5);
         Assert.False(game.FoundSettlement(new(15, 25, 64, 64)).Success);
         Assert.Same(hero, game.Hero);
         Assert.Null(Founded(false).Hero);

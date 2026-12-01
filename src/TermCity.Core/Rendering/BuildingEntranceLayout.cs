@@ -25,6 +25,8 @@ public static class BuildingEntranceLayout
     {
         float width = rotation % 2 == 0 ? area.Width : area.Height;
         float depth = rotation % 2 == 0 ? area.Height : area.Width;
+        if (type.Name == "Town Well")
+            return Math.Min(1, Math.Min(width / 3, depth / 3));
         return Math.Min(type.ModelScale, Math.Min(width / type.ModelWidth, depth / type.ModelDepth));
     }
 
@@ -58,7 +60,7 @@ public static class BuildingEntranceLayout
         if (type.Service == ServiceKind.Defence || type.Name == "Gaol")
             return [Entry(body.Depth / 2 + GateFrontOffset, .02f, GateWidth, BuildingAccessKind.Gate)];
         if (type.Name == "Town Well")
-            return [Entry(.29f, 0, .30f, BuildingAccessKind.PublicSpace)];
+            return [Entry(1.05f, 0, .90f, BuildingAccessKind.PublicSpace)];
         if (type.Name == "Market Cross")
             return [Entry(.28f, 0, .30f, BuildingAccessKind.PublicSpace)];
         if (type.IsMonument)
@@ -120,6 +122,7 @@ public static class BuildingEntranceLayout
         var result = new List<EntranceAccess>();
         foreach (var entrance in ForBuilding(map, area, type))
         {
+            if (type.StandardHousePilot && map.DoorExplicitlyClosed(owner, 0)) continue;
             bool vertical = entrance.Direction.X == 0;
             float along = vertical ? entrance.Boundary.X : entrance.Boundary.Y;
             int minimum = Math.Max(vertical ? area.X : area.Y, (int)MathF.Floor(along - entrance.Width / 2));

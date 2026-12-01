@@ -226,7 +226,8 @@ public static class PalisadeArtwork
             }
             else
             {
-                bool alongX = !wall.IsTower || fragment.Size.X >= fragment.Size.Z;
+                bool alongX = wall.IsGate && wall.GateOpen == true && fragment.Kind == WallFragmentKind.Door
+                    ? false : !wall.IsTower || fragment.Size.X >= fragment.Size.Z;
                 float coordinate = alongX ? fragment.Center.Z : fragment.Center.X;
                 int inside = wall.IsTower ? coordinate < 0 ? 1 : -1 : -(int)WallDamageLayout.ExteriorSide(wall);
                 PanelAt(Vector3.Zero, alongX ? fragment.Size.X : fragment.Size.Z,

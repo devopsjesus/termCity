@@ -13,7 +13,10 @@ public readonly record struct SimulationTimings(double Siege, double Day, double
     double BuildingJourneys, double RoadJourneys, double PathLinks, double Population, double WeekFinish,
     double Footbridges, double TravelRepair, double HeroController = 0, double Garrison = 0,
     double DefenderTargeting = 0, double MountedAttacks = 0, double CommittedAttacks = 0,
-    double EnemyMovement = 0, double SiegeRepairs = 0);
+    double EnemyMovement = 0, double SiegeRepairs = 0,
+    double StatsAnalysis = 0, double ServiceAnalysis = 0, double IndicatorAnalysis = 0, double FinanceAnalysis = 0,
+    double StatsServiceCompute = 0, int TravelCacheHits = 0, int TravelCacheMisses = 0,
+    double TravelCacheBuild = 0, string TravelInvalidation = "");
 internal sealed record SimulationResult(CityGame State, IReadOnlyList<CityEvent> Events,
     int Processed, double Milliseconds, bool WaveStarted, bool SiegeChanged, bool MapChanged,
     SimulationPresentationInput? Presentation, SimulationTimings Timings);
@@ -49,6 +52,8 @@ internal sealed class SimulationWorker : IAsyncDisposable
                 long started = Stopwatch.GetTimestamp();
                 int analysis = state.AnalysisVersion, map = state.MapVersion, navigation = state.Map.NavigationVersion;
                 int paths = state.Map.FootpathVersion, terrain = state.Map.TerrainVersion, roads = state.SnapshotRoadVersion;
+                int travelHits = state.Map.TravelCacheHits, travelMisses = state.Map.TravelCacheMisses;
+                double travelBuild = state.Map.TravelCacheBuildMilliseconds;
                 int week = state.Week, day = state.Day;
                 var events = new List<CityEvent>();
                 bool waveStarted = false, siegeChanged = false;
@@ -104,15 +109,27 @@ internal sealed class SimulationWorker : IAsyncDisposable
                     }
                     bool dayChanged = state.Week != week || state.Day != day;
                     long phase = Stopwatch.GetTimestamp();
+                    long analysisStarted = phase;
+                    double statsAnalysis = 0, serviceAnalysis = 0, indicatorAnalysis = 0, financeAnalysis = 0;
+                    double statsServiceCompute = 0;
                     if (Volatile.Read(ref _stopping) == 0 &&
                         (command.Reset is not null || dayChanged || state.AnalysisVersion != analysis))
                     {
+                        double servicesBefore = state.ServiceComputeMilliseconds;
                         _ = state.Stats;
+                        statsAnalysis = Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
+                        statsServiceCompute = state.ServiceComputeMilliseconds - servicesBefore;
+                        phase = Stopwatch.GetTimestamp();
                         _ = state.Services;
+                        serviceAnalysis = Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
+                        phase = Stopwatch.GetTimestamp();
                         _ = state.Indicators;
+                        indicatorAnalysis = Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
+                        phase = Stopwatch.GetTimestamp();
                         _ = state.Finance;
+                        financeAnalysis = Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
                     }
-                    double analysisCost = Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
+                    double analysisCost = Stopwatch.GetElapsedTime(analysisStarted).TotalMilliseconds;
                     phase = Stopwatch.GetTimestamp();
                     bool navigationChanged = state.Map.NavigationVersion != navigation;
                     if ((command.Reset is not null || navigationChanged) && Volatile.Read(ref _stopping) == 0)
@@ -131,7 +148,10 @@ internal sealed class SimulationWorker : IAsyncDisposable
                         pathsChanged || dayChanged, prepared,
                         new(siegeCost, dayCost, analysisCost, navigationCost, captureCost, pathCost, patrolCost,
                             buildingJourneys, roadJourneys, pathLinks, population, weekFinish, footbridges, travelRepair,
-                            heroController, garrison, targeting, mounted, committed, movement, repairs));
+                            heroController, garrison, targeting, mounted, committed, movement, repairs,
+                            statsAnalysis, serviceAnalysis, indicatorAnalysis, financeAnalysis, statsServiceCompute,
+                            state.Map.TravelCacheHits - travelHits, state.Map.TravelCacheMisses - travelMisses,
+                            state.Map.TravelCacheBuildMilliseconds - travelBuild, state.Map.LastTravelCacheInvalidation));
                 }
                 finally
                 {

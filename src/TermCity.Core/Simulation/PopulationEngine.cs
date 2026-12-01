@@ -234,6 +234,7 @@ internal static class PopulationEngine
                 {
                     continue;
                 }
+                if (zone == ZoneType.Residential && game.Config.StandardHousingPilot) continue;
 
                 var type = buildings[map.BuildingLayer[i]];
                 var next = buildings.Upgrade(type);

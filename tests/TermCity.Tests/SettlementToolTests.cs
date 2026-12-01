@@ -8,6 +8,32 @@ namespace TermCity.Tests;
 public class SettlementToolTests
 {
     [Fact]
+    public void ResettingTheFirstCornerKeepsTheToolAndLetsTheNextClickChooseANewOrigin()
+    {
+        var game = TestCity.Flat();
+        var session = new GameSession(game);
+        int money = game.Money;
+        session.BeginSettlementPlacement();
+        session.MoveFixedPlacement(new(20, 20));
+        session.ConfirmPreview();
+        session.MoveFixedPlacement(new(70, 65));
+        Assert.True(session.ResetSettlementPlacementCorner());
+        Assert.Null(session.Selection);
+        Assert.Null(session.Anchor);
+        Assert.True(session.SettlementToolActive);
+        Assert.Single(session.Preview!.Cells!);
+        Assert.Null(session.FixedPlacementError);
+        Assert.Equal(money, game.Money);
+        Assert.Null(game.Settlement);
+        session.MoveFixedPlacement(new(30, 30));
+        Assert.True(session.ConfirmPreview().Success);
+        session.MoveFixedPlacement(new(77, 69));
+        Assert.Equal(new CellRect(30, 30, 48, 40), session.Preview.Area);
+        Assert.True(session.ConfirmPreview().Success, session.Message);
+        Assert.NotNull(game.Settlement);
+    }
+
+    [Fact]
     public void EnclosureFollowsPointerOnlyAfterFirstCornerAndCommitsAtomically()
     {
         var game = TestCity.Flat(rules: CityRules.Full);

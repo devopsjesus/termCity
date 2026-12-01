@@ -32,6 +32,8 @@ public class HeroBridgeRouteTests
         {
             game.Update(1.0 / 60);
             Assert.False(hero.Incapacitated);
+            Assert.False(hero.IsWading);
+            Assert.Equal(0, hero.WaterRescueSequence);
             if (hero.X >= 55 && hero.X < 61)
             {
                 crossed = true;
@@ -85,6 +87,8 @@ public class HeroBridgeRouteTests
         {
             game.Update(1.0 / 60);
             Assert.False(hero.Incapacitated);
+            Assert.False(hero.IsWading);
+            Assert.Equal(0, hero.WaterRescueSequence);
             Assert.True(hero.VelocityY <= 0, "A route must not invent a jump to bypass the road's high side.");
             if (hero.X >= 55 && hero.X < 61)
             {

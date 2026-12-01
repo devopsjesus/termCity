@@ -223,8 +223,15 @@ public static class WallDamageLayout
     public static Vector2 HalfSize(WallComponent wall)
     {
         var tangent = wall.Tangent;
-        return new((Math.Abs(tangent.X) * Width(wall) + Math.Abs(tangent.Y) * Depth(wall)) / 2,
-            (Math.Abs(tangent.Y) * Width(wall) + Math.Abs(tangent.X) * Depth(wall)) / 2);
+        float along = Width(wall) / 2;
+        float across = Depth(wall) / 2;
+        if (wall.IsGate && wall.GateOpen == true)
+        {
+            along += .25f;
+            across = Math.Max(across, Width(wall) - .75f);
+        }
+        return new(Math.Abs(tangent.X) * along + Math.Abs(tangent.Y) * across,
+            Math.Abs(tangent.Y) * along + Math.Abs(tangent.X) * across);
     }
 
     public static bool ContainsFootprint(WallComponent wall, double x, double y, double padding = 0)
@@ -290,6 +297,18 @@ public static class WallDamageLayout
         var tangent = wall.Tangent;
         double dx0 = x - wall.Center.X, dy0 = y - wall.Center.Y;
         double along = dx0 * tangent.X + dy0 * tangent.Y;
+        if (wall.IsGate && wall.GateOpen.HasValue)
+        {
+            double across = -dx0 * tangent.Y + dy0 * tangent.X;
+            return Fragments(wall).Any(part =>
+            {
+                if (part.Center.Y - part.Size.Y / 2 >= WorldScale.HumanHeight ||
+                    part.Center.Y + part.Size.Y / 2 <= 0) return false;
+                double px = Math.Max(0, Math.Abs(along - part.Center.X) - part.Size.X / 2);
+                double pz = Math.Max(0, Math.Abs(across - part.Center.Z) - part.Size.Z / 2);
+                return px * px + pz * pz < radius * radius - 1e-8;
+            });
+        }
         if (throughGate && wall.IsGate && Math.Abs(along) + radius <= (Width(wall) - 0.75) / 2) return false;
         double dx = Math.Max(0, Math.Abs(along) - Width(wall) / 2);
         double dy = Math.Max(0, Math.Abs(-dx0 * tangent.Y + dy0 * tangent.X) - Depth(wall) / 2);
@@ -355,6 +374,13 @@ public static class WallDamageLayout
         if (HasAccessLadder(wall)) openings.Add(LadderPosition(wall));
         void Box(Vector3 center, Vector3 size, WallFragmentKind kind, float deckThickness = 0)
         {
+            if (wall.GateOpen == true && kind is WallFragmentKind.Door or WallFragmentKind.DoorBrace or WallFragmentKind.DoorStud)
+            {
+                float hinge = -(Width(wall) - .75f) / 2;
+                float inward = -exterior;
+                center = new(hinge - inward * center.Z, center.Y, inward * (center.X - hinge));
+                size = new(size.Z, size.Y, size.X);
+            }
             if (kind != WallFragmentKind.Body || wall.IsGate)
             {
                 parts.Add(new(center, size, kind));

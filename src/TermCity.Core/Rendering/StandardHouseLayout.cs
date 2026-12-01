@@ -6,7 +6,7 @@ public static class StandardHouseLayout
 {
     public const float Scale = 5f / 6f;
     public const int PlotSize = 10;
-    public const int MinimumEnclosureSize = 64;
+    public static Vector3 DoorHinge => new(-2.5f, 0, 2.99f);
 
     public static ModelEntrance Entrance(float modelScale)
     {

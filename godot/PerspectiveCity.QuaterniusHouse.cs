@@ -16,9 +16,13 @@ public partial class PerspectiveCity
     private sealed class ImportedHouse
     {
         internal ObjectBatchKey[] Batches = [];
+        internal ObjectBatchKey[] DoorBatches = [];
         internal Vector3[] Faces = [];
+        internal Vector3[] OpenFaces = [];
         internal Aabb Bounds;
+        internal Aabb OpenBounds;
         internal Node3D? Modules;
+        internal readonly List<(Node3D Node, Transform3D Closed)> DoorNodes = [];
     }
     private readonly List<ImportedHouse> _quaterniusHouses = [];
     private readonly Dictionary<int, ImportedHouse> _standardHouseStages = [];
@@ -45,6 +49,7 @@ public partial class PerspectiveCity
     internal double QuaterniusPrepareMilliseconds { get; private set; }
     internal IReadOnlyList<Vector3> QuaterniusLocalFaces => QuaterniusFaces(0);
     internal IReadOnlyList<Vector3> QuaterniusFaces(int variant) => _quaterniusHouses[variant].Faces;
+    internal IReadOnlyList<Vector3> QuaterniusOpenFaces(int variant) => _quaterniusHouses[variant].OpenFaces;
     internal Aabb QuaterniusLocalBounds => _quaterniusHouses[0].Bounds;
     internal Aabb QuaterniusBounds(int variant) => _quaterniusHouses[variant].Bounds;
     internal IReadOnlyList<StandardMaterial3D> QuaterniusRoofMaterials =>
@@ -59,9 +64,12 @@ public partial class PerspectiveCity
     internal Transform3D QuaterniusPlacement(GameMap map, CellRect area, int rotation)
         => QuaterniusPlacement(map, area, rotation, QuaterniusVariant(new(area.X, area.Y)));
 
-    private Transform3D QuaterniusPlacement(GameMap map, CellRect area, int rotation, int variant)
+    private Transform3D QuaterniusPlacement(GameMap map, CellRect area, int rotation, int variant,
+        BuildingType? previewType = null)
     {
-        var center = BuildingEntranceLayout.Center(map, area, map.BuildingAt(area.X, area.Y)!);
+        var type = previewType ?? map.BuildingAt(area.X, area.Y) ??
+            throw new InvalidOperationException("House placement requires its actual building type.");
+        var center = BuildingEntranceLayout.Center(map, area, type);
         float width = variant == 0 ? 16 : variant == 1 ? 12 : 8, depth = variant == 2 ? 14 : 8;
         if ((rotation & 1) != 0) (width, depth) = (depth, width);
         float scale = Math.Min(5f / 6f, Math.Min(area.Width / width, area.Height / depth));
@@ -82,46 +90,76 @@ public partial class PerspectiveCity
     private bool TryQuaterniusHouse(GameMap map, CellRect area, BuildingType type, int? previewRotation)
     {
         bool pilot = type.StandardHousePilot;
-        if (_drawingPreview || QuaterniusHouseMode == QuaterniusHouseMode.Current) return false;
+        if (!pilot && (_drawingPreview || QuaterniusHouseMode == QuaterniusHouseMode.Current)) return false;
         int variant = pilot ? 1 : QuaterniusHouseTrial && _constructionGame?.Config.HeroPracticeCourse == true &&
             type.Name == "Cottage" ? QuaterniusVariant(new(area.X, area.Y)) : -1;
         if (variant < 0) return false;
         var anchor = new Pos(area.X, area.Y);
-        var site = _constructionGame?.ConstructionAt(anchor);
+        var site = _drawingPreview ? null : _constructionGame?.ConstructionAt(anchor);
         if (!pilot && site is not null) return false;
         EnsureQuaterniusHouse();
         var house = pilot && site is not null
             ? _standardHouseStages[StandardHouseLayout.ConstructionPhase(site.Step)] : _quaterniusHouses[variant];
         int rotation = previewRotation ?? map.BuildingRotations.GetValueOrDefault(map.Index(area.X, area.Y));
-        var world = QuaterniusPlacement(map, area, rotation, variant);
+        var world = QuaterniusPlacement(map, area, rotation, variant, type);
+        bool doorOpen = !_drawingPreview && map.DoorOpen(map.Index(area.X, area.Y), 0, false);
+        var doorPose = doorOpen ? ImportedDoorPose(variant) : Transform3D.Identity;
+        var faces = doorOpen ? house.OpenFaces : house.Faces;
         if (pilot) StandardHouseFoundation(map, area, world, anchor);
-        var bounds = TransformBounds(world, house.Bounds);
+        if (_drawingPreview)
+        {
+            foreach (var batch in house.Batches.Concat(house.DoorBatches))
+                _indicators.AddChild(new MeshInstance3D
+                {
+                    Name = "PackStoneHomePreview",
+                    Mesh = _buildingMeshes[batch.Model], Transform = world,
+                    MaterialOverride = _quaterniusModelMaterials[batch.Model],
+                });
+            DrawEntranceApproaches(map, area, type, anchor, previewRotation);
+            return true;
+        }
+        var bounds = TransformBounds(world, doorOpen ? house.OpenBounds : house.Bounds);
         _boxes.Add((bounds, anchor, HouseAppearance.StoneColor));
         if (_objectCapture is { AllowBuildingMeshes: true } render)
         {
-            if (QuaterniusHouseMode == QuaterniusHouseMode.Merged)
+            if (pilot || QuaterniusHouseMode == QuaterniusHouseMode.Merged)
                 foreach (var batch in house.Batches)
                 {
                     if (!render.Models.TryGetValue(batch, out var transforms)) render.Models.Add(batch, transforms = []);
                     transforms.Add(world);
+                }
+            if (pilot || QuaterniusHouseMode == QuaterniusHouseMode.Merged)
+                foreach (var batch in house.DoorBatches)
+                {
+                    if (!render.Models.TryGetValue(batch, out var transforms)) render.Models.Add(batch, transforms = []);
+                    transforms.Add(world * doorPose);
                 }
             else if (house.Modules is { } modules)
             {
                 modules.Transform = world;
                 modules.Visible = true;
                 _quaterniusModules!.Visible = true;
+                foreach (var leaf in house.DoorNodes) leaf.Node.Transform = doorPose * leaf.Closed;
             }
         }
+        else if (_objectCapture is null && (pilot || QuaterniusHouseMode == QuaterniusHouseMode.Merged))
+            foreach (var batch in house.Batches.Concat(house.DoorBatches))
+                _world.AddChild(new MeshInstance3D
+                {
+                    Mesh = _buildingMeshes[batch.Model],
+                    MaterialOverride = _quaterniusModelMaterials[batch.Model],
+                    Transform = world * (house.DoorBatches.Contains(batch) ? doorPose : Transform3D.Identity),
+                });
         List<SurfaceVertex>? collision = null;
         if (_objectCapture is { AllowBuildingMeshes: false } capture)
         {
             if (!capture.Roofs.TryGetValue(0, out collision)) capture.Roofs.Add(0, collision = []);
         }
-        for (int i = 0; i < house.Faces.Length; i += 3)
+        for (int i = 0; i < faces.Length; i += 3)
         {
-            var a = world * house.Faces[i];
-            var b = world * house.Faces[i + 1];
-            var c = world * house.Faces[i + 2];
+            var a = world * faces[i];
+            var b = world * faces[i + 1];
+            var c = world * faces[i + 2];
             _roofFaces.Add((a, b, c, anchor));
             if (collision is null) continue;
             collision.Add(new(0, a, Vector3.Up, Vector2.Zero));
@@ -143,16 +181,26 @@ public partial class PerspectiveCity
     private readonly record struct ImportedMaterialKey(StringName Name, Color Color, string? Albedo, string? Normal,
         string? Roughness, float RoughnessValue, float Metallic, BaseMaterial3D.TransparencyEnum Transparency);
 
+    private static Transform3D ImportedDoorPose(int variant)
+    {
+        var hinge = StandardHouseLayout.DoorHinge;
+        if (variant == 2) hinge.Z += 2;
+        var pivot = new Vector3(hinge.X, hinge.Y, hinge.Z);
+        var basis = new Basis(Vector3.Up, Mathf.Pi / 2);
+        return new(basis, pivot - basis * pivot);
+    }
+
     private void EnsureQuaterniusHouse()
     {
         if (_quaterniusLoaded) return;
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
-        var groups = new Dictionary<(int Variant, int Stage, ImportedMaterialKey Material), (StandardMaterial3D Material, SurfaceTool Surface)>();
+        var groups = new Dictionary<(int Variant, int Stage, bool Door, ImportedMaterialKey Material), (StandardMaterial3D Material, SurfaceTool Surface)>();
         var materials = new Dictionary<ImportedMaterialKey, StandardMaterial3D>();
         var textures = new HashSet<ulong>();
         var sourceMeshes = new HashSet<ulong>();
         var scenes = new Dictionary<string, PackedScene>();
-        if (QuaterniusHouseMode == QuaterniusHouseMode.Modules)
+        bool merged = !QuaterniusHouseTrial || QuaterniusHouseMode == QuaterniusHouseMode.Merged;
+        if (!merged)
         {
             _quaterniusModules = new Node3D { Name = "QuaterniusImportedModules", Visible = false };
             _viewport.AddChild(_quaterniusModules);
@@ -167,6 +215,7 @@ public partial class PerspectiveCity
             {
                 var house = _quaterniusHouses[variant];
                 var stagedFaces = stages.ToDictionary(stage => stage, _ => new List<Vector3>());
+                var stagedOpenFaces = stages.ToDictionary(stage => stage, _ => new List<Vector3>());
                 if (_quaterniusModules is not null)
                 {
                     house.Modules = new Node3D { Name = $"House{variant}", Visible = false };
@@ -174,6 +223,7 @@ public partial class PerspectiveCity
                 }
                 foreach (var part in QuaterniusAssembly(variant))
                 {
+                    bool doorLeaf = part.Asset is "Door_1_Round" or "Door_1_Flat";
                     Node3D instance;
                     if (part.Asset == "@PackRoof")
                         instance = new MeshInstance3D { Mesh = _packRoofs[variant] };
@@ -222,7 +272,9 @@ public partial class PerspectiveCity
                                 {
                                     if (stage < firstStage) continue;
                                     stagedFaces[stage].AddRange(surfaceFaces);
-                                    if (!groups.TryGetValue((variant, stage, key), out var group))
+                                    stagedOpenFaces[stage].AddRange(doorLeaf
+                                        ? surfaceFaces.Select(point => ImportedDoorPose(variant) * point) : surfaceFaces);
+                                    if (!groups.TryGetValue((variant, stage, doorLeaf, key), out var group))
                                     {
                                         if (!materials.TryGetValue(key, out var shared))
                                         {
@@ -236,7 +288,7 @@ public partial class PerspectiveCity
                                         }
                                         var tool = new SurfaceTool();
                                         tool.Begin(Mesh.PrimitiveType.Triangles);
-                                        groups.Add((variant, stage, key), group = (shared, tool));
+                                        groups.Add((variant, stage, doorLeaf, key), group = (shared, tool));
                                         foreach (var texture in new[] { shared.AlbedoTexture, shared.NormalTexture,
                                     shared.RoughnessTexture, shared.MetallicTexture, shared.AOTexture })
                                             if (texture is not null && textures.Add(texture.GetInstanceId()))
@@ -259,7 +311,7 @@ public partial class PerspectiveCity
                                                     $"format={info.Format} mips={info.Mipmaps} storage-bytes={info.StorageBytes}");
                                             }
                                     }
-                                    if (QuaterniusHouseMode == QuaterniusHouseMode.Merged)
+                                    if (merged)
                                         group.Surface.AppendFrom(mesh, surface, transform);
                                     else node.SetSurfaceOverrideMaterial(surface, group.Material);
                                 }
@@ -269,6 +321,7 @@ public partial class PerspectiveCity
                         {
                             instance.Transform = local * instance.Transform;
                             house.Modules.AddChild(instance);
+                            if (doorLeaf) house.DoorNodes.Add((instance, instance.Transform));
                             retained = true;
                         }
                     }
@@ -282,24 +335,31 @@ public partial class PerspectiveCity
                     var faces = stagedFaces[stage];
                     var template = stage == 10 ? house : new ImportedHouse();
                     var batches = new List<ObjectBatchKey>();
+                    var doorBatches = new List<ObjectBatchKey>();
                     if (faces.Count == 0) throw new InvalidOperationException("The imported house stage has no triangle geometry.");
-                    foreach (var group in groups.Where(pair => pair.Key.Variant == variant && pair.Key.Stage == stage).Select(pair => pair.Value))
+                    foreach (var entry in groups.Where(pair => pair.Key.Variant == variant && pair.Key.Stage == stage))
                     {
-                        if (QuaterniusHouseMode != QuaterniusHouseMode.Merged) continue;
+                        var group = entry.Value;
+                        if (!merged) continue;
+                        group.Surface.SetMaterial(group.Material);
                         var mesh = group.Surface.Commit() ?? throw new InvalidOperationException("Imported house surface is empty.");
                         int model = _buildingMeshes.Count + 1;
                         _buildingMeshes.Add(model, mesh);
                         _quaterniusModelMaterials.Add(model, group.Material);
-                        batches.Add(new(0, model));
+                        (entry.Key.Door ? doorBatches : batches).Add(new(0, model));
                         _quaterniusMeshBytes += ImportedMeshBytes(mesh, 0);
                     }
                     template.Faces = faces.ToArray();
-                    if (QuaterniusHouseMode == QuaterniusHouseMode.Merged &&
-                        batches.Sum(batch => _buildingMeshes[batch.Model].GetFaces().Length) != template.Faces.Length)
+                    template.OpenFaces = stagedOpenFaces[stage].ToArray();
+                    if (merged &&
+                        batches.Concat(doorBatches).Sum(batch => _buildingMeshes[batch.Model].GetFaces().Length) != template.Faces.Length)
                         throw new InvalidOperationException("Merged pack rendering dropped geometry from the authoritative triangle packet.");
                     template.Bounds = new(template.Faces[0], Vector3.Zero);
                     foreach (var point in template.Faces) template.Bounds = template.Bounds.Expand(point);
+                    template.OpenBounds = new(template.OpenFaces[0], Vector3.Zero);
+                    foreach (var point in template.OpenFaces) template.OpenBounds = template.OpenBounds.Expand(point);
                     template.Batches = batches.ToArray();
+                    template.DoorBatches = doorBatches.ToArray();
                     if (!QuaterniusHouseTrial) _standardHouseStages.Add(stage, template);
                     GD.Print($"TERMCITY_QUATERNIUS_LAYOUT variant={variant} stage={stage} triangles={template.Faces.Length / 3} bounds={template.Bounds}");
                 }
@@ -317,7 +377,7 @@ public partial class PerspectiveCity
             foreach (var scene in scenes.Values) scene.Dispose();
             _quaterniusSourceMaterials.Clear();
         }
-        if (QuaterniusHouseMode == QuaterniusHouseMode.Merged)
+        if (merged)
         {
             foreach (var mesh in _referenceSourceMeshes) mesh.Dispose();
             _referenceSourceMeshes.Clear();

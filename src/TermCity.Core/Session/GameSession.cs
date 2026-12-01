@@ -764,6 +764,7 @@ public sealed partial class GameSession : IAsyncDisposable
         ClampCamera();
         FollowCursor();
         Game.Touch();
+        if (Game.Config.CaveScouting) Game.Settlement?.RebindCaveNavigation(Game);
     }
 
     private Pos StartingPosition() => Game.Config.Scenario == CityScenario.Random

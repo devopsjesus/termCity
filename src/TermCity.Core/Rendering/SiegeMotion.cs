@@ -1,5 +1,6 @@
 using System.Numerics;
 using TermCity.Core.Simulation;
+using TermCity.Core.World;
 
 namespace TermCity.Core.Rendering;
 
@@ -48,6 +49,15 @@ public static class SiegeMotion
     public static float EnemyElevation(SettlementState siege, SiegeEnemy enemy) =>
         enemy.PreviousElevation + (enemy.Elevation - enemy.PreviousElevation) * (float)siege.InterpolationFraction;
 
+    public static float EnemyWorldHeight(GameMap map, SettlementState siege, SiegeEnemy enemy)
+    {
+        var point = EnemyPosition(siege, enemy);
+        float elevation = EnemyElevation(siege, enemy);
+        return (!enemy.IsClimbing && enemy.Elevation == 0 && enemy.PreviousElevation == 0
+            ? TerrainSprite.GroundElevation(map, point.X, point.Y)
+            : TerrainSprite.Elevation(map, (int)point.X, (int)point.Y)) + elevation;
+    }
+
     public static SiegeEnemyPose Enemy(SettlementState siege, SiegeEnemy goblin)
     {
         float fraction = (float)siege.InterpolationFraction;
@@ -56,10 +66,11 @@ public static class SiegeMotion
         var position = EnemyPosition(siege, goblin);
         var movement = current - previous;
         bool walking = movement.LengthSquared() > 0.000001f;
-        var attackable = siege.AttackableWall(goblin);
-        var wall = attackable?.Cell ?? goblin.Route[^1];
-        var defender = siege.EngagedDefender(goblin);
-        var hero = siege.HeroAttackTarget(goblin);
+        bool scout = siege.IsCaveScout(goblin.Id);
+        var attackable = scout ? null : siege.AttackableWall(goblin);
+        var wall = scout ? goblin.Route[goblin.RouteIndex] : attackable?.Cell ?? goblin.Route[^1];
+        var defender = scout ? null : siege.EngagedDefender(goblin);
+        var hero = scout ? null : siege.HeroAttackTarget(goblin);
         var towardWall = (hero ?? (defender is not null ? new Vector2((float)defender.X, (float)defender.Y) :
             goblin.Kind == SiegeEnemyKind.Orc && attackable is not null ?
                 SettlementState.WallAttackPoint(attackable, goblin.X, goblin.Y) :
@@ -72,7 +83,7 @@ public static class SiegeMotion
         double distance = goblin.PreviousWalkDistance +
             (goblin.WalkDistance - goblin.PreviousWalkDistance) * fraction;
         float stride = walking ? (float)Math.Sin(distance * Math.Tau / 0.6 + goblin.Id * 0.7) : 0;
-        float attack = !walking && (hero is not null || (defender is null ? attackable is not null :
+        float attack = !scout && !walking && (hero is not null || (defender is null ? attackable is not null :
             towardWall.LengthSquared() <= Math.Pow(SettlementState.MeleeDistance(goblin), 2)))
             ? AttackSwing((goblin.Definition.AttackIntervalSeconds - goblin.AttackCooldown +
                 siege.InterpolationFraction * SettlementState.StepSeconds) / goblin.Definition.AttackIntervalSeconds) : 0;

@@ -50,8 +50,8 @@ public partial class PerspectiveCity
             int surface = 0;
             Verify(source.Ground, _groundMaterials[key].Material);
             int roadSurface = source.Roads is { Points.Length: > 0 } ? surface : -1;
-            Verify(source.Roads, _roadMaterial);
-            Verify(source.Banks, _cliffMaterial);
+            Verify(source.Roads, NaturalFoundationInfrastructureMaterial(_roadMaterial));
+            Verify(source.Banks, NaturalFoundationInfrastructureMaterial(_cliffMaterial));
             if (chunk.Ground.GetSurfaceCount() != surface || chunk.RoadSurface != roadSurface)
                 throw new InvalidOperationException($"Ground chunk {key} lost or added a surface during batching.");
             checkedChunks++;
@@ -158,8 +158,8 @@ public partial class PerspectiveCity
             ground.SurfaceSetMaterial(ground.GetSurfaceCount() - 1, _groundMaterials[owner].Material);
         }
         page.Root.AddChild(new MeshInstance3D { Mesh = ground });
-        AddInfrastructure(owners.Select(owner => _preparedGround[owner].Roads), _roadMaterial);
-        AddInfrastructure(owners.Select(owner => _preparedGround[owner].Banks), _cliffMaterial);
+        AddInfrastructure(owners.Select(owner => _preparedGround[owner].Roads), NaturalFoundationInfrastructureMaterial(_roadMaterial));
+        AddInfrastructure(owners.Select(owner => _preparedGround[owner].Banks), NaturalFoundationInfrastructureMaterial(_cliffMaterial));
         foreach (var owner in owners)
         {
             page.Published.Add(owner);
@@ -212,7 +212,7 @@ public partial class PerspectiveCity
                     indices[kind] = mesh.GetSurfaceCount();
                     AddSurface(mesh, data);
                     mesh.SurfaceSetMaterial(indices[kind], kind == 0 ? _groundMaterials[owner].Material :
-                        kind == 1 ? _roadMaterial : _cliffMaterial);
+                        NaturalFoundationInfrastructureMaterial(kind == 1 ? _roadMaterial : _cliffMaterial));
                     if (indices[kind] == 0) previous.Root.AddChild(new MeshInstance3D { Mesh = mesh });
                 }
                 previous.Surfaces.Add(owner, indices);
@@ -257,6 +257,8 @@ public partial class PerspectiveCity
                         bytes += arrays[(int)Mesh.ArrayType.Normal].AsVector3Array().LongLength * 12;
                     if (arrays[(int)Mesh.ArrayType.TexUV].VariantType != Variant.Type.Nil)
                         bytes += arrays[(int)Mesh.ArrayType.TexUV].AsVector2Array().LongLength * 8;
+                    if (arrays[(int)Mesh.ArrayType.TexUV2].VariantType != Variant.Type.Nil)
+                        bytes += arrays[(int)Mesh.ArrayType.TexUV2].AsVector2Array().LongLength * 8;
                     GroundPageUploadBytes += bytes;
                     GroundUploadBytes += bytes;
                 }
@@ -264,7 +266,7 @@ public partial class PerspectiveCity
                     throw new InvalidOperationException($"Persistent ground owner {owner} has neither prepared nor installed geometry.");
                 if (indices[kind] >= 0)
                     mesh.SurfaceSetMaterial(indices[kind], kind == 0 ? _groundMaterials[owner].Material :
-                        kind == 1 ? _roadMaterial : _cliffMaterial);
+                        NaturalFoundationInfrastructureMaterial(kind == 1 ? _roadMaterial : _cliffMaterial));
             }
             page.Surfaces.Add(owner, indices);
             page.NativeBytes.Add(owner, _groundGpuBytes[owner]);

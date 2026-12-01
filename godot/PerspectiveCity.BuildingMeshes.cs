@@ -231,8 +231,10 @@ public partial class PerspectiveCity
     {
         foreach (var mesh in _buildingMeshes.Values) mesh.Dispose();
         _buildingMeshes.Clear();
+        DisposeNaturalArtwork();
         _buildingMeshTemplates.Clear();
         _timberDetailTemplates.Clear();
         DisposeQuaterniusHouse();
+        ResetCaveArtworkGeometry();
     }
 }

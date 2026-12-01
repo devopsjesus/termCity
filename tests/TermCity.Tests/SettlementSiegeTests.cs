@@ -287,6 +287,7 @@ public class SettlementSiegeTests(ITestOutputHelper output)
         Assert.Equal(0, siege.NextWaveFraction);
         Assert.Equal("Waiting for battle's end", SidebarReport.NextWaveStatus(game).Text);
         Attackers(siege).Clear();
+        Assert.Equal("Wave 2 in 0:00", SidebarReport.NextWaveStatus(game).Text);
         game.Speed = GameSpeed.Fast;
         game.Update(0.1);
         Assert.Equal(2, siege.WaveNumber);
@@ -439,12 +440,49 @@ public class SettlementSiegeTests(ITestOutputHelper output)
         int attackers = state.Enemies.Count;
         Assert.All(state.Enemies, goblin => Assert.Equal(96, goblin.MaxHealth));
         double elapsed = 0;
+        var samples = new Dictionary<int, Queue<string>>();
+        int sampledSecond = -1;
         while (state.Enemies.Count > 0 && elapsed < minimumSeconds * 3)
         {
             game.Update(0.1);
             elapsed += 0.1;
+            if ((int)elapsed == sampledSecond) continue;
+            sampledSecond = (int)elapsed;
+            foreach (var enemy in state.Enemies)
+            {
+                if (!samples.TryGetValue(enemy.Id, out var history)) samples[enemy.Id] = history = new();
+                var contact = state.AttackableWall(enemy, checkCrowd: false);
+                history.Enqueue($"t={elapsed:F1} xy={enemy.X:F6},{enemy.Y:F6} hp={enemy.Health:F1} " +
+                    $"index={enemy.RouteIndex} blocked={enemy.BlockedSeconds:F3} cooldown={enemy.AttackCooldown:F3} " +
+                    $"wall={contact?.Id} wallhp={contact?.Health:F3}");
+                if (history.Count > 6) history.Dequeue();
+            }
         }
         output.WriteLine($"Seed {seed}: {attackers} goblins; first siege {elapsed:0.0}s at {speed} speed.");
+        foreach (var enemy in state.Enemies)
+        {
+            output.WriteLine($"SURVIVOR id={enemy.Id} route={string.Join(" -> ", enemy.Route)} " +
+                $"movement={enemy.WalkDistance:F6} groundblocked={state.GroundBlocked(new((float)enemy.X, (float)enemy.Y), enemy.CollisionRadius, allowGates: false)}");
+            if (samples.TryGetValue(enemy.Id, out var history))
+                foreach (string sample in history) output.WriteLine(sample);
+            for (int y = (int)enemy.Y - 1; y <= (int)enemy.Y + 1; y++)
+                for (int x = (int)enemy.X - 1; x <= (int)enemy.X + 1; x++)
+                    if (game.Map.InBounds(x, y))
+                        output.WriteLine($"terrain {x},{y}={game.Map.TerrainAt(x, y).Name} height={TerrainSprite.Elevation(game.Map, x, y):F3}");
+            var missile = typeof(SettlementState).GetMethod("TryMissile", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            foreach (var tower in state.Walls.Where(wall => wall.IsTower && wall.Health > 0 &&
+                System.Numerics.Vector2.Distance(wall.Center, new((float)enemy.X, (float)enemy.Y)) <= WallDefenses.Get(WallDefenseKind.None).Range))
+            {
+                var toward = System.Numerics.Vector2.Normalize(new System.Numerics.Vector2((float)enemy.X, (float)enemy.Y) - tower.Center);
+                var origin = tower.Center + toward * Math.Min(WallDamageLayout.Width(tower), WallDamageLayout.Depth(tower)) * .4f;
+                float height = TerrainSprite.Elevation(game.Map, tower.Cell.X, tower.Cell.Y) +
+                    WallDamageLayout.ActorWalkHeight(tower, game.Map) + WorldScale.Feet(4.5f);
+                bool visible = (bool)missile.Invoke(state,
+                    [game, enemy, WallDefenseKind.None, new System.Numerics.Vector3(origin.X, height, origin.Y), 24d, tower.Id, 0, false])!;
+                output.WriteLine($"tower={tower.Id}@{tower.Cell} sourceheight={height:F3} shotvisible={visible}");
+            }
+            output.WriteLine($"gates={string.Join(", ", state.Walls.Where(wall => wall.IsGate).Select(wall => $"{wall.Id}:{wall.GateOpen}"))}");
+        }
         Assert.Equal(24, attackers);
         Assert.True(elapsed >= minimumSeconds,
             $"First siege ended after {elapsed:0.0}s at {speed} speed; expected at least {minimumSeconds:0.0}s.");

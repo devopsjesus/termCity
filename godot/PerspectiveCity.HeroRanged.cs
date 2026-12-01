@@ -23,38 +23,10 @@ public partial class PerspectiveCity
     private Node3D HeroFlame(Node3D parent, bool projectile = false)
         => HeroArtworkPart(parent, projectile ? HeroVisual.Bolt : HeroVisual.Ember, Vector3.Zero, Vector3.One);
 
-    private HeroBow CreateHeroBow(Node3D parent)
-    {
-        var root = new Node3D();
-        parent.AddChild(root);
-        Vector3[] curve = [new(-.12f, -.40f, 0), new(-.07f, -.27f, -.10f), new(0, -.10f, -.14f),
-            new(0, .10f, -.14f), new(-.07f, .27f, -.10f), new(-.12f, .40f, 0)];
-        for (int i = 1; i < curve.Length; i++)
-        {
-            var limb = HeroArtworkPart(root, HeroVisual.BowLimb, Vector3.Zero, Vector3.One);
-            HeroLimb(limb, curve[i - 1], curve[i]);
-            limb.Scale *= new Vector3(.35f, 1, .30f);
-        }
-        HeroArtworkPart(root, HeroVisual.BowGrip, new(0, 0, -.14f), new(.075f, .20f, .075f));
-        var upper = HeroPart(root, Vector3.Zero, Vector3.One, new("#d5c9a0"));
-        var lower = HeroPart(root, Vector3.Zero, Vector3.One, new("#d5c9a0"));
-        return new(root, upper, lower, HeroArrow(root));
-    }
-
-    private static void PoseHeroBow(HeroBow bow, float draw)
-    {
-        var nock = new Vector3(0, 0, .40f * draw);
-        HeroLimb(bow.UpperString, new(-.12f, .40f, 0), nock);
-        HeroLimb(bow.LowerString, new(-.12f, -.40f, 0), nock);
-        bow.UpperString.Scale *= new Vector3(.06f, 1, .06f);
-        bow.LowerString.Scale *= new Vector3(.06f, 1, .06f);
-        bow.Arrow.Position = nock + new Vector3(0, 0, -.55f);
-    }
-
     private void SyncHeroRanged(HeroState hero, bool controlled, bool climbing)
     {
-        _heroViewBow ??= CreateHeroBow(_heroHands!);
-        _heroBodyBow ??= CreateHeroBow(_heroBody!);
+        _heroViewBow ??= CreateQuaterniusBow(_heroHands!);
+        _heroBodyBow ??= CreateQuaterniusBow(_heroBody!);
         _heroViewFlame ??= HeroFlame(_heroHands!);
         _heroBodyFlame ??= HeroFlame(_heroBody!);
         bool bow = hero.Weapon == HeroWeapon.Bow && !climbing && hero.AttackSeconds < 0;
@@ -64,17 +36,18 @@ public partial class PerspectiveCity
         float draw = (float)hero.BowDrawSeconds;
         if (bow)
         {
-            _heroViewBow.Root.Position = new(-.12f, -.20f, -.80f);
-            _heroBodyBow.Root.Position = new(-.16f, 1.02f, -.32f);
-            _heroBodyBow.Root.Rotation = new(hero.Pitch, 0, 0);
-            PoseHeroBow(_heroViewBow, draw); PoseHeroBow(_heroBodyBow, draw);
+            _heroViewBow.Root.Position = QuaterniusBowViewOrigin;
+            _heroBodyBow.Root.Transform = QuaterniusBowBodyPose(hero.Pitch);
+            PoseQuaterniusBow(_heroViewBow, draw); PoseQuaterniusBow(_heroBodyBow, draw);
             _heroViewBow.Arrow.Visible = _heroBodyBow.Arrow.Visible = hero.RangedCooldown <= 0;
-            PoseHeroLeftArm(_heroBodyBow.Root.Transform * new Vector3(0, 0, -.14f));
-            PoseHeroRangedRightArm(_heroBodyBow.Root.Transform * new Vector3(0, 0, .4f * draw));
+            var nock = HeroBowNock(draw);
+            PoseHeroLeftArm(_heroBodyBow.Root.Position);
+            PoseHeroRangedRightArm(_heroBodyBow.Root.Transform * nock);
             if (controlled)
             {
-                PoseHeroViewArm(false, _heroViewBow.Root.Position + new Vector3(0, 0, -.14f));
-                PoseHeroViewArm(true, _heroViewBow.Root.Position + new Vector3(0, 0, .4f * draw));
+                float shoulderZ = QuaterniusBowRoomierView ? -.55f : -.45f;
+                PoseHeroViewArm(false, _heroViewBow.Root.Position, shoulderZ);
+                PoseHeroViewArm(true, _heroViewBow.Root.Position + nock, shoulderZ);
             }
         }
         if (fire)
@@ -110,9 +83,9 @@ public partial class PerspectiveCity
         _heroHand.Rotation = Vector3.Zero;
     }
 
-    private void PoseHeroViewArm(bool right, Vector3 grip)
+    private void PoseHeroViewArm(bool right, Vector3 grip, float shoulderZ = -.45f)
     {
-        var shoulder = new Vector3(right ? .30f : -.30f, -.45f, -.45f);
+        var shoulder = new Vector3(right ? .30f : -.30f, -.45f, shoulderZ);
         var elbow = GodotVector(ClimbingPose.Elbow(Num(shoulder), Num(grip), .31f, .31f,
             new(right ? 1 : -1, -.3f, 0)));
         var hand = right ? _heroFirstRightHand! : _heroFirstLeftHand!;

@@ -15,7 +15,7 @@ public partial class PerspectiveCity
     private Node3D? _constructionCrewRoot;
     private readonly Dictionary<int, MultiMeshInstance3D> _constructionCrewInstances = [];
     private readonly Dictionary<int, List<Transform3D>> _constructionCrewBatches = [];
-    private (CityGame Game, int Revision, double Seconds, Vector3 Camera)? _constructionCrewState;
+    private (CityGame Game, int Revision, int MapVersion, double Seconds, Vector3 Camera)? _constructionCrewState;
     internal int ConstructionWorkersDrawn { get; private set; }
 
     private void ConstructionHouse(CellRect area, BuildingType type, Pos anchor, Vector3 center,
@@ -115,7 +115,7 @@ public partial class PerspectiveCity
             new Vector3(session.CameraX + _cameraOffset.X + session.ViewWidth * session.Stride / 2f, 0,
                 session.CameraY + _cameraOffset.Y + session.ViewHeight * session.Stride / 2f);
         double seconds = game.ResidentialConstruction.Values.Sum(site => site.Seconds);
-        var state = (game, game.ConstructionRevision, seconds, camera);
+        var state = (game, game.ConstructionRevision, game.MapVersion, seconds, camera);
         if (_constructionCrewState == state) return;
         _constructionCrewState = state;
         foreach (var batch in _constructionCrewBatches.Values) batch.Clear();
@@ -125,8 +125,11 @@ public partial class PerspectiveCity
         {
             if (ConstructionWorkersDrawn >= 8) break;
             if (site.Area.Width < 3 || site.Area.Height < 3) continue;
-            var center = BuildingEntranceLayout.Center(game.Map, site.Area,
-                game.Map.BuildingAt(site.Anchor.X, site.Anchor.Y)!);
+            // Removed or replaced plots await construction cleanup on the next simulation update.
+            if (game.Map.BuildingAt(site.Anchor.X, site.Anchor.Y) is not { } type ||
+                type.Id != site.BuildingId || game.Map.BuildingFootprintAt(site.Anchor.X, site.Anchor.Y) != site.Area)
+                continue;
+            var center = BuildingEntranceLayout.Center(game.Map, site.Area, type);
             if (new Vector2(camera.X, camera.Z).DistanceTo(new(center.X, center.Z)) > 32 ||
                 !new Rect2(Vector2.Zero, DisplaySize).Grow(100).HasPoint(ScreenPoint(new(center.X, center.Y, center.Z))))
                 continue;

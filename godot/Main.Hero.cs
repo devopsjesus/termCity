@@ -34,6 +34,7 @@ public partial class Main
     private void CreateHeroHud(Font font)
     {
         CreateHeroAttributeHud(font);
+        CreateHeroInteractionHud(font);
         _heroCrosshair = new Label { Text = "+", MouseFilter = MouseFilterEnum.Ignore };
         _heroCrosshair.AddThemeFontOverride("font", font);
         _heroCrosshair.AddThemeFontSizeOverride("font_size", 20);
@@ -119,8 +120,8 @@ public partial class Main
     {
         if (Session.Game.Hero is not { } hero || Map.Perspective is not { } view) return;
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
-        var collisionFocus = hero.Incapacitated && hero.Projectiles.Length == 0
-            ? hero.RecoveryCollisionFocus : hero.Position;
+        var collisionFocus = hero.Incapacitated && hero.Projectiles.Length == 0 ? hero.RecoveryCollisionFocus :
+            hero.WaterRescuePending ? hero.WaterRescueCollisionFocus : hero.Position;
         Session.SetHeroCollision(view.CaptureHeroCollision(Session, collisionFocus));
         if (Session.HeroControlled && !_heroPreparing && !Session.ClockSuspended)
             HeroCollisionPreparationWorstMilliseconds = Math.Max(HeroCollisionPreparationWorstMilliseconds,
@@ -166,6 +167,7 @@ public partial class Main
             Map.Invalidate(false);
         }
         UpdateHeroAttributeHud(hero, controlled);
+        UpdateHeroInteractionHud();
         _panel.RefreshHeroChart();
         _heroCrosshair.Visible = controlled && !Session.Game.Paused;
         _heroCrosshair.Position = Map.Size / 2 - new Vector2(6, 14);
@@ -216,6 +218,7 @@ public partial class Main
                 else if (code == Key.F5) Session.QuickSave();
                 else if (!Session.Game.Paused)
                 {
+                    if (code == Key.E && !textEntry && Session.Prompt is null) OperateHeroEntrance();
                     if (code is Key.Key1 or Key.Key2 or Key.Key3)
                         SelectHeroWeapon(code == Key.Key1 ? HeroWeapon.SwordShield :
                             code == Key.Key2 ? HeroWeapon.Bow : HeroWeapon.FireBolt);

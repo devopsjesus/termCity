@@ -3,6 +3,486 @@
 TermCity is a **Godot .NET** desktop game with a UI-independent C# gameplay core.
 The [README](../README.md) covers installation, controls, rules and player-facing behavior.
 
+## Natural environment artwork
+
+Natural map artwork follows the textured, detailed style of the approved building
+packs rather than voxel cubes: grass/earth/water surface materials, connected
+tree trunks and foliage, weathered rocks, and continuous hill silhouettes.
+Other buildings and the terminal interface are outside this art revision.
+Original procedural material artwork is identified as such; it must not be
+represented as imported pack artwork.
+Ground and cave turf share the same low-contrast meadow variation at every zoom,
+including 0.75x and closer: deterministic, domain-warped world-space noise, with
+differently oriented broad/medium fields and subtle hue variation. There is no
+zoom-dependent return to the former blade-color/normal stamps or grass-band overlay.
+It must not turn into a uniform green sheet or repeat sinusoidal bands, texture
+stamps or a visible patch grid. Terrain lighting, shadows and shore materials
+remain intact. Nearby grass adds smaller irregular clumps and fine variation,
+with shallow surface relief from their analytic height gradients, not embossed
+blade marks. Fine noise uses wider, continuous edge transitions and restrained
+color/relief contrast, blending definition with the softer meadow underneath.
+Nearby clumps are gently elongated and domain-warped into connected irregular
+shapes, not separate dots or thin strokes. Their analytic normals include the
+warp's Jacobian, and restrained roughness variation follows the same clump field,
+keeping lighting coherent and matte without adding glitter or embossed marks.
+Only this small-scale detail fades as its projected footprint
+becomes too small, compensating for internal supersampling; the approved broad
+meadow variation stays visible at every zoom.
+The grass map supplies its average palette/roughness with one color-map read;
+bounded noise arithmetic supplies the visible variation.
+Grass-to-earth, sand and cave-clearing transitions use broad, world-anchored
+irregular feathering, preserving completely grass-covered and completely bare
+areas. A restrained slope/height tint warms and dries upland turf without
+changing flat lowland meadow. These shader refinements add no geometry/textures
+and preserve native resolution and antialiasing.
+The mouth's upper ceiling edge descends toward the entrance, rather than
+reshaping the hillside roof; deeper passage geometry and six-lane clearance remain intact.
+The entrance rock band has broad irregular relief framed by asymmetrical
+projecting shoulders, softened into the side walls, with a continuous mouth
+ceiling rather than abrupt downward notches. Shared edge vertices blend the
+rock face into gently weathered shoulder surfaces. An uneven high vault and a few
+integrated stalactites vary the opening while preserving largest-body clearance.
+Its ceiling and floor meet the same physical entrance boundary used by
+rendering, picking and collision. The feathered cave clearing uses its own
+dark, gently textured damp-mud maps rather than the dry cracked-earth surface.
+Cliff, riverbank and road-cut faces remain closed at their supported heights,
+but do not emit regular horizontal color bands, recessed strata or artificial turf stripes.
+
+Global hill surfaces and cave-local hills have separate source ownership.
+Their seams, reservations and support datums must agree. Visible geometry,
+hero support/collision, frontmost picking, feature/actor grounding and road
+surroundings must use the same surface. Logical water, buildability, bridge
+rules, road centerlines/grades and saved footprints remain authoritative.
+Shared cached meshes/materials, chunk residency, configured rendering quality
+and existing input/frame budgets are retained. Native rotation/zoom, picking,
+movement and real minimap click-to-render checks are required before claiming
+the new artwork is verified.
+
+Natural chunks reuse a temporary half-cell height grid, including the normal
+halo, rather than evaluating each overlapping height five times. Flat regions
+skip hill interpolation only after checking the full kernel/normal footprint;
+beach, foundation and cave datums still apply. Road-support cache byte totals
+are reference-counted on insertion/eviction and published without taking the
+geometry-construction lock, including cells shared by raw and conformed caches.
+Camera and object-support terrain misses use up to two worker-local road caches
+over an immutable natural surface and simulation snapshot. Initialize shared
+lazy map data before starting these workers; keep native uploads/publication on
+the main thread and yield object streaming while its supporting ground is pending.
+Original environment maps use up to four workers for independent pixel rows;
+overlapping leaf/grass stamps remain ordered. These are preparation changes,
+not reduced terrain detail, texture resolution, antialiasing or readiness checks.
+
+Road-support remnant contours use Clipper2's non-zero integer polygon union on
+the existing cell-local snap grid. Rounded fragments can overlap or acquire
+same-direction duplicate edges; reverse-edge set cancellation is not a valid
+union and can leave an open boundary. Retain hole partitioning, disjoint
+triangulation and the shared render/picking/support facets.
+
+## Selected building inspection
+
+The right sidebar shows the building name as a terminal-framed heading beneath
+CITY when the inspected cell belongs to a building, including non-anchor cells
+of multi-cell plots. Its label/value table begins with Type, using the existing
+zone/service display names, and reuses CITY's single-white grid and alternating
+black rows. `BuildingReport` supplies the concise colored status, actual
+location/footprint, funded upkeep and applicable staffing, workload and capacity.
+Building key cells use CITY's measured column boundary, including after resizing;
+building values wrap within the remaining column.
+Descriptions remain in the full Building Status report, not this compact table.
+Garrisons show their defender roster as capacity; unfinished homes retain pending
+capacity rather than active output. Building Status tables use short conditions
+such as `No fuel`, `Fuel pending` and `Unfunded`, retaining severity colors,
+arrival/slow-response distinctions and capacity percentages. Staffing is the
+maximum residents served at full funding, not an employee count; workload is a
+percentage without explanatory prose. Other inspector text retains detailed
+conditions and journey information through `CellInspector.Status`'s default mode.
+Values wrap rather than truncate, with the existing sidebar scroll exposing
+longer details without reducing the minimap's unselected size.
+Let the ScrollContainer size its content within the scrollbar gutter; forcing
+the outer panel width mismeasures wrapped rows and can hide the final row.
+Selecting empty ground or an actor clears this section; the
+bottom-left footer remains coordinates and terrain only. The interface smoke
+checks shared grid styling, wrapping, color, placement and scroll accessibility
+at 960/640 widths and all font scales.
+
+## Scout-driven normal-play settlements
+
+Fresh normal/New City defaults seed world caves, disable automatic road
+generation and require the player to place utilities. `GenerateRoads` keeps its
+legacy true default in serialized configurations; `ManualStarterUtilities`
+and `CaveScouting` keep false defaults. Interactive defaults change only the
+fresh-normal boundary, not loaded cities, restarts or geographic/diagnostic
+fixtures. Manually built roads retain their optional speed bonuses.
+
+World caves are seeded independently of enclosure placement. The initial
+small/medium/large density guides are one, two-to-three and four-or-more caves,
+subject to suitable sites and measured reachability. Founding respects cave
+exclusion/reservation rather than creating an entrance beside the new wall.
+Scout missions persist cave/actor identity, exploration/return progress,
+discovery/report state, preparation and replacement timing. Only a physical
+return reports a discovery; killing the scout delays reporting. Knowledge is
+permanent once reported. A global raid allocation prevents cave count from
+multiplying enemy budgets. New scouting cities may introduce Orcs and armored
+goblins at the first reported 100-person raid; legacy Orc progression stays250.
+Only scouts receive the 1.5x goblin movement multiplier. Structure sight is
+40 map cells with physical occlusion, not a change to combat ranges or global
+knowledge. Exploration uses bounded settlement-unaware coverage frontiers
+rather than a straight-biased DFS that repeatedly fills local holes.
+The sidebar's Cave Activity section distinguishes pending launch/replacement
+from searching and physical return using live scout actors, not unreported
+missions alone. Reported-but-below-100, preparation and initial pending-route
+states retain their priority. After the first raid, an expired countdown with
+no unfinished assault shows `Raid pending`, not `Raid N in 0:00`; it does not
+guess which launch gate is waiting. The legacy non-scouting wave labels are
+unchanged. The countdown bar stays hidden until the first raid rather than
+implying exploration progress. Validate these labels and shared terminal
+tooltips at both 960- and 640-pixel window widths with the scouting smoke.
+The native fixture also captures wall collision before the renderer's first
+map sync, waits for resize layout before recentering, and dismisses the actual
+milestone announcement before advancing preparation. Its existing posed
+armor review uses clear ground outside cave reservations, centers elevated
+climbing poses through perspective panning, and checks that every posed part
+is inside the rendered panel. Goblin picking uses the exact emitted part
+transforms, preserving local-axis scale order rather than rebuilding boxes.
+
+Fresh cave descriptors use `GeometryVersion=2`: immutable cached world triangles
+form an original hollow rock entrance and its reserved hillside. Versions0/1
+retain their former reservations and legacy box/rock-shell geometry. Current
+stone maps are original material artwork shared with ordinary rocks, not
+RockTrim maps or an imported cave model. Core body and segment queries, renderer
+triangles, frontmost natural picking and hero collision share the geometry;
+the mouth is not a painted opening. Shoulder-side rock blends into the hillside
+without sharp folds along the join; curved shared jambs and a gently eased rear
+slope remain part of the same collision mesh. The open vault has asymmetric
+physical stalactites. The verified building archive contains no
+authored cave/rock mesh modules.
+
+Only approved `StandardHousePilot` residences participate in normal automatic
+infill, zoned growth and redevelopment. Construction and placement previews use
+the shared pack meshes/materials in every comparison mode; no procedural house
+is used as a fallback for an approved home. Existing saved homes are retained.
+The normal founding transaction purchases the hall and fortifications only;
+the well and woodlot remain ordinary player purchases. Actual starter/door/
+repair/step access and the complete future-home fit proof remain authoritative.
+
+New founding layouts use persisted `SpacedFoundingTowers` and the shared
+corner/gate-aware tower candidates. Legacy missing flags reconstruct their
+original layout. Cave threats feed distinct archer firing-post assignments;
+active attacks take precedence over known cave staging. Directer raid movement
+still preserves physical separation and species-specific attack stand-off.
+Scout presentation follows mission waypoints without inventing combat poses.
+
+The normal footer uses `CellInspector.Location`: coordinates plus terrain,
+without growth advice, selection dimensions, petitions or appended notices.
+Critical placement/errors remain in the existing framed map notice, including
+before a founder exists. Pause is indicated in the header only. First-corner
+Escape resets enclosure anchoring; a second Escape or explicit Cancel exits.
+Hero mode draws enemy-only health bars at visible interpolated head positions,
+rejecting behind-camera and occluded anchors while retaining the hero's own HUD.
+
+## Human-scale well
+
+Town Wells retain their original public-space footprints, water capacity and
+costs. Their structure uses a fitted world-space scale of one rather than the
+five-times architectural scale: the rim is 0.8 units high and the roof is about
+2.6 units high, compared with the founder's 1.35-unit height. Low grass and
+small flower beds occupy the sides of full-size plots; the front approach and
+trough remain clear. Legacy small plots still fit the structure to their bounds
+and omit the flower beds. Entrance metadata, picking and worker collision use
+the same fitted placement. The civic artwork smoke checks the roof height and
+body-clear service approach in the actual emitted model.
+
+## Founder hall steps and shoreline movement
+
+`HallEntranceLayout` shares the actual hall dimensions, fitted scale, rotation
+and terrain datum between founding, stone-step rendering, rally positions and
+placement clearance. The preferred front is the authored +X doorway, not the
+hall's solid +Z side wall. Two 0.72-world-unit treads descend from the floor;
+the courtyard paving leaves their approach open instead of burying the steps.
+Manual placement and organic development retain the same cached reservation.
+
+Hero walking/sprinting are 3.2/5.2 units per second; roll, climb and combat
+timings are unchanged. Bank-adjacent water cells permit hero-only wading at 55%
+walking speed without sprint/roll. Interior water starts a persisted, nonlethal
+rescue to a supported, body-clear last safe bank, with explicit warnings while
+waiting. This does not introduce physical water depth or resident swimming.
+Walking presentation remains authoritative during wading/rescue and does not
+predict across a water contact. Collision preparation follows the pending safe
+bank; incapacitated recovery retains priority.
+
+Hero artwork prism faces use clockwise front-face winding with outward normals
+for front/back caps and edges;
+back-face culling and depth tests remain enabled. Command selection outlines,
+tints and weapon-range guides are suppressed in first person, including
+camera-only transitions, without rebuilding the city or siege geometry.
+
+Initial validation: 80 focused controller/recovery/presentation/access tests,
+warning-free Debug build, full native hero smoke and the 38-building civic
+gallery pass. Native hero acknowledgement p95/worst is 21.48/106.87ms against
+100/250ms budgets. Four hall rotations, three zooms, actual step/roof support,
+worker-driven entry/exit, saves, selection suppression and narrow-window hero
+checks pass. Shield look samples show intact surfaces through repeated yaw
+changes; this is not a guarantee against every possible lighting artifact.
+The well access smoke seats feet on actual collision ground, not an arbitrary
+height beneath the relief surface.
+
+Ground/road/bank collision now retains its own immutable indexed packet rather
+than rebuilding with wall/bridge/feature updates. The key compares actual road
+paths and widths, not replacement Network object identity; map, terrain,
+bounds, rendering treatment and building occupancy remain dependencies.
+Occupancy is necessary for supported thin-remnant road cut grading. Completed
+house collision contexts do not inherit unrelated ground-resource identity.
+Native retained-versus-rebuilt support/movement/geometry checks and old-packet
+independence pass, preserving the original box-first query ordering.
+
+The unchanged populated Standard Housing smoke passes after this retention
+fix: acknowledgement p95/worst 70.79/228.65ms versus 100/250ms, rendered response
+p95 92.71ms versus 100ms, frame/look p95 29.85/28.08ms versus 33.3ms.
+Response and worst acknowledgement are near limit; no budgets were weakened
+and no further incremental tuning was pursued. Capture-thread allocation fell
+from 1.553GB to 535MB in the measured workload, with 17 captures, 15 static
+updates, two ground rebuilds and zero completed-house rebuilds. Wall-only
+capture ground preparation fell from roughly 70ms to 1ms. The 27 focused
+collision/bridge/presentation tests and warning-free Debug build pass.
+
+The normal footer is terrain-only; rich cell inspection and petitions remain
+available to reports rather than being appended to the footer. Important
+action/placement warnings use the existing framed notice surface. Explicit
+input-debug mode and save dialogs retain their diagnostic/path displays.
+
+```bash
+dotnet test tests/TermCity.Tests/TermCity.Tests.csproj --no-restore --filter 'FullyQualifiedName~HeroRecoveryTests|FullyQualifiedName~HeroMovementTests|FullyQualifiedName~HeroLadderTests|FullyQualifiedName~HeroPrototypeTests|FullyQualifiedName~HeroBridgeRouteTests|FullyQualifiedName~HeroPresentationTests|FullyQualifiedName~HeroWaterTests|FullyQualifiedName~BuildingEntranceTests'
+dotnet build godot/TermCity.Godot.csproj -c Debug --no-restore
+godot --resolution 1440x900 --audio-driver Dummy --path godot -- --hero-smoke-test --capture /tmp/termcity-hero.png
+godot --resolution 1440x900 --audio-driver Dummy --path godot -- --civic-art-smoke-test --seed 42 --capture /tmp/termcity-civic.png
+```
+
+## Compact founding and housing pressure
+
+Full-size founding uses a cached joint proof of two complete 10x10 Stone Home
+plots with actual entrance, gate, hall-step and repair access. The proof does
+not mutate zoning, construction, population, treasury or RNG state. Starter
+selection uses the same entrance test; a well doorway may not point into the
+hall merely because another side of its footprint has access. The 64-cell
+enclosure and 68-cell map-side admission thresholds are removed. Suitable
+40x40/48x48 layouts pass all four gate orientations; a 24x80 case confirms
+there is no replacement 40-cell hard minimum. A cramped layout fails atomically.
+
+The focused founding/access/cache suite passes 51 tests without warnings.
+Six 84-day pressure traces distinguish completed capacity from construction:
+
+| Enclosure | Seed | Residents | Completed homes | Total spare | Usable spare | Pending homes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 40x40 | 1 | 34 | 4 | 2 | 0 | 0 |
+| 40x40 | 42 | 33 | 4 | 4 | 0 | 0 |
+| 48x48 | 1 | 48 | 6 | 8 | 0 | 0 |
+| 48x48 | 42 | 58 | 7 | 6 | 0 | 0 |
+| 64x64 | 1 | 104 | 12 | 5 | 0 | 3 |
+| 64x64 | 42 | 100 | 13 | 18 | 0 | 4 |
+
+Usable spare requires room for a family in an eligible operating home; fragmented
+one/two-person gaps are not family vacancies. Pending sites are unblocked in
+these samples. Transient construction alongside spare rooms is not evidence
+of sustained overcommissioning: the traces refill completed vacancies before
+later commissioning. Capacities, family admissions and automatic quotas remain
+unchanged; no population is added for larger plots or unfinished sites.
+
+## Contextual entrances
+
+First-person E targets actual hall doors, approved Stone Home doors and gates
+using aim, reach and occlusion, with a compact `TerminalFrame` prompt. Sparse
+per-owner/per-entrance overrides and gate state survive saves and independent
+worker snapshots. Missing fields preserve the existing open hall leaves,
+closed imported home leaf and unmanaged legacy civilian gate passage.
+Explicitly managed gates use matching leaf geometry and physical navigation
+without removing their structural enclosure.
+
+Leaf poses commit immediately, not through a temporal swing animation. Body
+obstruction and resident-access checks explain refused changes. Changed doors
+invalidate their own building/house collision entries; gate leaves update
+separately from retained static terrain instead of calling whole-cache `Touch`.
+The actual siege route passes through opened managed gates without attacking
+their leaves; snapshot and saved-route formats remain consistent.
+
+Broader hills exposed a seed-42 stalemate: terrain screened a goblin's torso
+from the nearby tower while continuous repairs prevented a breach. Tower
+targeting keeps the original torso aim first, then tries an actual upper-body
+point only when needed. Both paths retain terrain, wall and allied-body
+occlusion; fully screened targets remain blocked. No counts, damage or firing
+intervals change. The original starter completion tests pass at 51.4/25.7/8.6
+seconds for Slow/Medium/Fast; seed-1 Medium remains 30.4 seconds.
+
+The restrained world lighting uses ambient energy 0.34/0.62 and directional
+energy 1.0/0.8 for lit/unlit treatments. Hero sky and cloud haze share the
+muted gray-blue color; imported materials and terminal UI are untouched.
+
+## Imported hero bow
+
+The approved default is the CC0 Quaternius `Bow_Wooden2` with CURRENT
+first-person framing. Original OBJ/MTL/license bytes and source-derived
+grip/string anchors are retained in the bow-trial asset directory; provenance
+records their hashes. The body bow rotates both basis and translation around
+the chest pivot, preserving fixed arm lengths at full draw and extreme pitch.
+Cached authored string halves move through transforms rather than per-frame
+mesh reconstruction. Projectile timing, damage and flight geometry are unchanged.
+
+Mesh compression is disabled for this small bow because quantization moved
+the authored midpoint across its string-split plane. The MTL importer reports
+three ambient-material/PBR warnings; the original material palette is retained.
+This does not change house texture compression, scene resolution or antialiasing.
+The isolated trial retains separate saves and rejects incompatible `--load`.
+Roomier framing remains a native diagnostic comparison, not the default.
+
+Native full draw at -1.45/0/+1.45 pitch, bones, string/hand endpoints, forward
+arrow tip, shared resources, four picking rotations, three zooms, narrow HUD
+and flagless default ranged/save/load checks pass.
+
+## Original natural cave artwork
+
+Version-one world caves use an original asymmetric faceted outcrop with unequal
+shoulders and a broken, offset ridge. Two shared-vertex subdivision passes round
+the exterior into a denser weathered surface, with smooth exterior normals.
+Passage and ground vertices stay fixed so refinement cannot narrow the mouth.
+The detailed physical mesh retains per-cell triangle columns for body queries.
+The material is independent of the building
+asset pack: three shared 256x256 original albedo, normal and roughness maps use
+broad low-contrast gray patches, full mip chains and standard PBR lighting.
+There are no masonry bands, atlas crops, fine flecks or imported cave materials.
+Meshes and textures are shared; scene nodes still reset with their owning world.
+Rendering, picking, projectile impacts and body queries retain the same actual
+open-mouth triangle shell. Version-zero saved box geometry is unchanged.
+
+The revised artwork has not yet passed native review. `--cave-smoke-test`
+checks original material maps, all rendered triangle coordinates, twelve camera
+views, six largest-troll lanes, founder traversal and world-replacement cleanup.
+Run it with a graphical capture before claiming clearance or visual approval.
+
+## Legacy cave assaults and baseline validation
+
+Non-scouting cave configurations plan and validate a known cave before committing costs
+or feature clearing. Shared original block-built outcrop geometry supplies
+rendering, frontmost picking, missile occlusion and physical collision, with a
+real open mouth and a reserved approach. The cave appears on the minimap and
+hero chart before the permanent 100-person attack milestone. Temporary
+`SettlementState` validation layouts never create caves. Serialized defaults
+remain legacy-compatible; only the normal fresh-game boundary enables caves.
+
+The exact roster retains existing species, tiers, warnings, IDs and stats.
+Queued plus active attackers respect the 120 cap. Finite groups release from
+the same physical cave; blocked exits defer explicitly without relocating or
+discarding members. The queue is unfinished combat for next-assault and repair
+staging purposes. Save/load, snapshots, undo, pause and speed preserve release
+progress. Requested-count debug waves remain instant and atomic.
+
+The final focused core run passes 24 cases, including 20 cave cases and four
+unchanged legacy starter-duration checks. Fresh-normal founder and joint
+two-full-home founding proofs pass for seeds 42/1/7. The related regression
+run passes 372/374. The two Chicago scenario population/rank failures reproduce
+identically on untouched HEAD `839adfdf93adfd69816ed0b03fd8dbe9afdf93fc`:
+seed 5 starts with 9,984 souls rather than the tests' expected City population.
+They are pre-existing, out of scope and not claimed fixed; their assertions
+and the scenario population formulas are unchanged.
+
+Matched-count measurements at 24/40/56/72/120 across seeds 42/1/7 release in
+16.0-19.7 simulation seconds. First assaults take 54.2-56.0 seconds from caves
+versus 25.7-40.4 seconds from legacy origins, with no breaches and full recovery.
+Higher-tier damage changes materially: seed 1/count 40 incoming damage rises
+3,718 to 7,941 and the 20-second recovery deficit rises 76 to 1,613; seed
+42/count 120 damage falls 7,661 to 2,762 and recovery deficit falls 6,071 to zero.
+Higher-tier fixtures have one breach in both modes and no defender losses.
+These measurements do not certify equal difficulty; no hidden stat rebalance
+or weaker benchmark was used to force equivalence.
+The user chose to retain original counts and stats for this version and flag
+the terrain-dependent damage/recovery variation for playtesting.
+
+`--cave-smoke-test` uses an isolated Debug fixture. Native validation must cover
+four rotations, three zooms, whole-model picking, the open mouth and solid
+pillars, visible emergence, early markers and existing performance budgets.
+
+Final clean cave validation passes all 12 actual on-screen views, six lanes
+with the largest 11-foot stone-troll body, worker-driven founder entry/exit and
+pillar blocking, both early markers, reservation preview/commit rejection,
+normal immigration to 102 residents, exact 24-goblin roster and a measured
+16.0-second release. Detached disk-save replay preserves releases and actor
+positions. HUD captures wait for normal deferred wrapping/layout; restoring
+the founder also restores a collision packet at the original position, avoiding
+a stale diagnostic-only blocked-geometry notice.
+
+Large random seed 42 passes at 861.6ms cold, 135.8ms minimap click-to-render,
+21.2ms frame p90 and 479 final nodes. The unchanged Standard Housing control
+passes at acknowledgement p95/worst 71.29/224.06ms, frame p95 32.88/33.3ms
+and response p95 99.92/100ms. These last two metrics are near limit.
+Loaded ranged-city bounds refreshes are validated separately from these
+small/standard fixtures.
+
+Completed-house packets now contain the full roof, overhang, current door,
+foundation and entrance geometry under stable local bounds, independent of
+the current hero capture window. Local ground samples cover the entire
+foundation. Bounded composition shares their indexes while preserving the
+caller's prepared bounds, existing public query behavior, box-first ordering
+and old-packet independence. Window shifts retain unchanged overlapping houses;
+door/rotation/type/yard/terrain/road changes still invalidate the relevant data.
+The native shift checks retain five Standard Housing and ten loaded-city
+houses with zero overlap rebuilds, matching cold rebuilt geometry.
+The focused collision/bridge/presentation suite passes 28 cases.
+Ground/road/bank packets are also retained per prepared chunk across overlapping
+windows. Native checks preserve 57 overlapping chunk-index identities while
+matching the original clipped monolithic geometry, cold rebuilds and public
+outside-window query behavior. Bounds remain a query/preparation constraint,
+not a reason to discard unchanged interior chunk geometry.
+Wall packets reuse existing geometry snapshots/comparisons; wall-only changes
+retain ground and unchanged procedural/yard indexes. Static composition falls
+from roughly 49-56ms to 1-3ms without changing collider geometry or query order.
+
+The retained-cache matched runs pass: loaded cave acknowledgement p95/worst
+26.34/226.90ms, frame 22.94ms and rendered response 48.44ms; matched no-cave
+27.05/228.90ms, frame 22.56ms and response 47.82ms. The original large-map
+legacy ranged fixture passes at 55.80/170.11ms acknowledgement, 31.24ms frame
+and 81.59ms response. A final Standard Housing reference run passes at
+44.16/183.10ms acknowledgement, 30.69ms frame and 78.82ms response, including
+independent cold ground/wall rebuild comparisons. The loaded worst
+acknowledgements remain near the unchanged 250ms limit.
+
+Rig reuse classifies camera-plane/behind-camera points before screen projection;
+native plane, behind and finite forward probes pass without Godot projection
+errors. The separate default-size 320x320 ranged fixture exposed service route
+fields being discarded on every incomplete-footbridge progress day, even
+though traversal changes only at completion. Moving travel invalidation into
+the completion branch retains progress rendering and physical plank collision;
+completion still opens the crossing and refreshes routes/topology/path costs.
+
+The 93 focused collision/service/bridge tests pass, including retained
+incomplete-stage route identity, forced-fresh completed-stage service results,
+continued rejection of unfinished crossings and prior-snapshot independence.
+Measured nested service analysis falls from 89-94ms to roughly 0.1ms with zero
+route misses in the affected worker samples. The final unchanged default-size ranged run passes acknowledgement p95/worst
+at 34.57/164.63ms and rendered response at 57.48ms. Frame p95 is 33.55ms against
+33.3ms, a 0.25ms near-limit overrun; look p95 passes at 32.69ms. This is not a
+fully green frame budget. No benchmark was weakened and no additional
+incremental tuning was pursued for this small overrun.
+
+Final integration validation: 150 focused regressions pass with zero failures
+or skips; the latest Debug build has zero warnings/errors. Hero, clean cave,
+Standard Housing and large-map interaction smokes pass without Godot engine
+warnings/errors. The zero-argument `GameMap.InvalidateTravel` API is preserved
+for existing native reflection helpers; profiling uses a separately named
+private helper instead of changing that API.
+
+| Final workload | Ack p95 / worst (ms) | Frame p95 (ms) | Response p95 (ms) |
+| --- | --- | --- | --- |
+| Standard Housing | 36.45 / 143.19 | 28.00 | 60.02 |
+| Loaded cave | 27.15 / 223.01 | 22.53 | 48.17 |
+| Matched no-cave | 27.20 / 227.16 | 22.61 | 53.93 |
+| Large legacy ranged | 58.63 / 173.29 | 31.85 | 82.75 |
+| Default-size legacy ranged | 34.57 / 164.63 | 33.55 | 57.48 |
+
+Budgets remain 100/250ms acknowledgement, 33.3ms frame/look p95 and 100ms
+rendered response. Loaded worst acknowledgement remains near limit. Final
+large random-map validation passes at 870.0ms cold, 130.1ms actual minimap
+click-to-render and 23.8ms frame p90; selection/preview actions do not rebuild
+the existing city. The only final performance failure is the default-size
+0.25ms frame-p95 overrun reported above.
+
 ## Sustained hero walking: camera hitch correction
 
 The reported whole-camera hitch was reproduced on clear, flat ground with
@@ -582,7 +1062,9 @@ godot --resolution 1440x900 --audio-driver Dummy --path godot -- \
 ```
 
 This is normal fresh random-settlement gameplay, not the artwork playground:
-found a bailey of at least 64x64 and let ordinary immigration commission homes.
+found a bailey whose actual layout fits the starters and two complete future
+home plots, then let ordinary immigration commission homes. A 64x64 enclosure
+remains comfortable guidance, not an admission threshold.
 The approved Stone Home retains its 5/6 source scale on a complete 10x10 plot.
 Only the Stone Home tier is integrated. It replaces Cottage/Timber Home
 candidates in normal settlement growth; courtyard/dense grades, trades and
@@ -3854,7 +4336,12 @@ godot --path godot -- --size large --seed 42 --minimap-jump-test --capture /tmp/
 godot --path godot -- --size SF --seed 42 --minimap-jump-test
 ```
 
-`--minimap-jump-test` rejects the headless dummy renderer. It checks that retained
+`--minimap-jump-test` rejects the headless dummy renderer. It verifies
+camera rotation/tilt redraws reach the next graphical frame without waiting for
+the 100 ms HUD refresh, with that refresh disabled during the regression check.
+The minimap tracks the presented orientation, retaining the old heading during
+pending jumps and reusing its terrain texture for camera-only changes.
+It also checks that retained
 frames are nonblank and byte-identical during loading, blocks picking against
 the pending camera, measures handlers separately from screenshot readback,
 revisits both destinations repeatedly, checks latest-only publication through
@@ -4472,8 +4959,10 @@ placements, not hidden render-only trees; clearing and inspection match what is
 drawn. Existing saves and hand-authored scenario woodland are not rewritten.
 
 New default random maps reserve 12.5% of dry land for seeded forest regions and
-12.5% for hill terrain. Several separated centers produce coherent, irregular
-patches rather than map-wide speckles. Forest coverage describes the regions,
+12.5% for hill terrain. Centers now use approximately one per 24,000 eligible
+cells, bounded to 1-32, instead of one per 12,000 bounded to 2-64. The same
+coverage is concentrated into fewer, broader irregular regions; small maps can
+have one substantial area. Forest coverage describes the regions,
 not trunk-cell or literal canopy coverage: candidate density is 55% inside and
 0.1% outside, followed by the unchanged trunk-spacing and shoreline rules.
 Default water generation precedes regional hills; optional river canyons consume
@@ -6653,24 +7142,26 @@ Tests tied solely to retired painted roads, ASCII map elements, highway merge
 ramps and glyph-terrain animation have explicit skip reasons. Dedicated mesh,
 partition coverage, geometry, selection, traffic-circle, bridge and flow tests
 remain active; gameplay, saves and terminal UI tests are not disabled.
-The perspective mesh uses `ShorelineLayout.BlockyCell`: whole-cell, axis-aligned
-land/water blocks matching the hill terraces. Land tops retain their own level
-height; closed earthy faces descend to the water at block boundaries.
-Water-to-water boundaries never produce earth walls. The smoothed density field
-and `ShorelineLayout.Cell` remain unchanged for coastal-cap suppression and
-feature clearance, so changing the visible water
-edge does not change road centerlines, terrain costs or saved-map data.
+The perspective mesh uses `ShorelineLayout.Cell`: matching land/water polygons
+follow the shared smoothed-density contour rather than whole-cell block edges.
+Land retains the authoritative natural surface; closed earthy faces descend
+to the water along that contour. Wall tops share natural-surface edge splits
+and, beside nonbridge pavement, its actual grade. Shore clipping edges are not
+road-cut support boundaries. Water-to-water boundaries never produce earth
+walls. The density field and contour algorithm remain unchanged, so changing
+the visible water edge does not change road centerlines, terrain costs or
+saved-map data.
 Road bridge classification follows logical whole-cell water too: dry bank
 protrusions must not acquire short one-sided bridge decks from smoothed density.
 Dead-end curve padding stays inside its dry cell when the outward neighbor is
 water; other road curves and actual complete crossings retain their geometry.
 Ground mesh surface markers keep water blue and land green independently of raster atlas colors.
-Perspective atlases disable baked shoreline sand/blending: grass and water stay
-pure, with the block mesh defining their boundary. Bank tint uses a binary
-`ShorelineLayout.BankCell` mask for land cardinally adjoining logical water,
-sampled at cell centers. Straight and stepped edges share the same earthy
-palette rather than varying with the old smoothed density field. Diagonal-only
-contacts and off-map atlas padding do not receive bank tint.
+Perspective atlases disable baked shoreline sand/blending: mesh surface markers
+define the land/water boundary. The padded shoreline atlas stores continuous
+water density, coastal distance, beach strength and hill grass eligibility.
+Linear sampling and irregular feathering soften the earthy bank into meadow
+without introducing a square outer tint band. Hill eligibility and supported
+height gates preserve grass above the bank.
 Only classified sea/ocean coasts have sandy beaches: selected 12-cell coastal
 regions extend sand up to 3.5 cells inland, with a 0.25-cell inland transition.
 The narrow water-edge slope is separate from the level sandy area. Rivers and

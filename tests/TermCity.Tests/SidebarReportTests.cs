@@ -10,6 +10,91 @@ namespace TermCity.Tests;
 
 public class SidebarReportTests
 {
+    [Fact]
+    public void SelectedBuildingShowsNameAndSeparateServiceTypeAndClearsOnEmptyGroundOrRemoval()
+    {
+        var game = TestCity.Flat(rules: CityRules.Full);
+        var woodlot = game.Map.Content.Buildings.Get("Woodlot");
+        game.Map.SetBuilding(10, 10, woodlot);
+        var session = new GameSession(game);
+        Assert.Null(SidebarReport.SelectedBuilding(session));
+        session.SelectCell(new(10, 10));
+        Assert.Equal("Woodlot", SidebarReport.SelectedBuilding(session));
+        var type = SidebarReport.SelectedBuildingRows(session)[0];
+        Assert.Equal("Type", type[0].Text);
+        Assert.Equal("Fuel", type[1].Text);
+        session.SelectCell(new(11, 10));
+        Assert.Null(SidebarReport.SelectedBuilding(session));
+        session.SelectCell(new(10, 10));
+        game.Map.SetBuilding(10, 10, null);
+        Assert.Null(SidebarReport.SelectedBuilding(session));
+    }
+
+    [Fact]
+    public void SelectedBuildingUsesTheSameIdentityAcrossItsFootprint()
+    {
+        var game = TestCity.Flat();
+        var home = Assert.IsType<BuildingType>(game.Map.Content.Buildings.ForZone(ZoneType.Residential));
+        game.Map.SetBuildingFootprint(home, new(10, 10, 3, 3));
+        var session = new GameSession(game);
+        session.SelectCell(new(12, 12));
+        Assert.Equal(home.Name, SidebarReport.SelectedBuilding(session));
+        var rows = SidebarReport.SelectedBuildingRows(session).ToDictionary(row => row[0].Text, row => row[1].Text);
+        Assert.Equal("Homesteads", rows["Type"]);
+        Assert.Equal("10, 10", rows["Location"]);
+        Assert.Equal("3 x 3 cells", rows["Footprint"]);
+        Assert.DoesNotContain("Description", rows.Keys);
+        Assert.Equal(ChoiceHelpContent.CapacityText(home), rows["Capacity"]);
+        Assert.DoesNotContain("Staffing", rows.Keys);
+        Assert.DoesNotContain("Workload", rows.Keys);
+        session.SelectCell(new(10, 10));
+        Assert.Equal(home.Name, SidebarReport.SelectedBuilding(session));
+    }
+
+    [Fact]
+    public void SelectedServiceDetailsUseFundedUpkeepAndApplicableStaffingAndWorkload()
+    {
+        var game = TestCity.Flat(rules: CityRules.Full);
+        game.HighestMilestone = 250;
+        var fire = game.Map.Content.Buildings.Get("Fire Watch");
+        Assert.True(game.PlaceBuilding(fire, new(80, 5, 1, 1)).Success);
+        var session = new GameSession(game);
+        session.SelectCell(new(80, 5));
+        game.Budget.SetFunding(ServiceKind.Fire, .5);
+        game.Touch();
+        var rows = SidebarReport.SelectedBuildingRows(session).ToDictionary(row => row[0].Text, row => row[1].Text);
+        Assert.Equal($"{Fmt.Money((int)Math.Round(fire.WeeklyUpkeep * .5))}/week", rows["Upkeep"]);
+        Assert.Equal($"{fire.StaffingCapacity:N0} residents max", rows["Staffing"]);
+        Assert.Equal(game.Services.Workload(ServiceKind.Fire).ToString("P0"), rows["Workload"]);
+        game.Budget.SetFunding(ServiceKind.Fire, 0);
+        game.Touch();
+        rows = SidebarReport.SelectedBuildingRows(session).ToDictionary(row => row[0].Text, row => row[1].Text);
+        Assert.Equal($"{Fmt.Money(0)}/week", rows["Upkeep"]);
+        Assert.Equal("Unfunded", rows["Status"]);
+        session.SelectCell(new(1, 1));
+        Assert.Empty(SidebarReport.SelectedBuildingRows(session));
+    }
+
+    [Fact]
+    public void SelectedGarrisonShowsDefenderCapacityAndUnfinishedHomeKeepsPendingCapacity()
+    {
+        var game = TestCity.Flat();
+        var garrison = TestCity.Stamp(game, "Guard Post", new(10, 10));
+        var session = new GameSession(game);
+        session.SelectCell(new(garrison.X, garrison.Y));
+        var rows = SidebarReport.SelectedBuildingRows(session).ToDictionary(row => row[0].Text, row => row[1].Text);
+        Assert.Contains("0/4 living defenders", rows["Capacity"]);
+        Assert.DoesNotContain("Staffing", rows.Keys);
+        Assert.DoesNotContain("Workload", rows.Keys);
+        var home = TestCity.Stamp(game, "Cottage", new(30, 10));
+        game.BeginResidentialConstruction(home);
+        session.SelectCell(new(home.X, home.Y));
+        rows = SidebarReport.SelectedBuildingRows(session).ToDictionary(row => row[0].Text, row => row[1].Text);
+        Assert.StartsWith("Building (", rows["Status"]);
+        Assert.StartsWith("Pending;", rows["Capacity"]);
+        Assert.DoesNotContain("Upkeep", rows.Keys);
+    }
+
     [Theory]
     [InlineData(GameSpeed.Fast, 21)]
     [InlineData(GameSpeed.Medium, 7)]

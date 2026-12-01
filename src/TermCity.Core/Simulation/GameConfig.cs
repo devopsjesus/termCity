@@ -23,15 +23,20 @@ public sealed record GameConfig
     public bool HeroPrototype { get; init; }
     public bool HeroPracticeCourse { get; init; }
     public bool StandardHousingPilot { get; init; }
+    public bool PersistentEnemyCave { get; init; }
+    public bool CaveScouting { get; init; }
+    public bool GenerateRoads { get; init; } = true;
+    public bool ManualStarterUtilities { get; init; }
 
     /// <summary>Apply interactive defaults without changing missing-field semantics for saved configurations.</summary>
     public GameConfig WithSettlementDefaults(bool hero = true, bool fullSizeHousing = true)
     {
         if (Scenario != CityScenario.Random || HeroPracticeCourse) return this;
-        if (fullSizeHousing && (MapWidth < Rendering.StandardHouseLayout.MinimumEnclosureSize + 4 ||
-            MapHeight < Rendering.StandardHouseLayout.MinimumEnclosureSize + 4))
-            throw new ArgumentException("Full-size housing needs at least 68 cells on each map side. Choose a larger --size or --legacy-housing.");
-        return this with { HeroPrototype = hero, StandardHousingPilot = fullSizeHousing };
+        return this with
+        {
+            HeroPrototype = hero, StandardHousingPilot = fullSizeHousing, PersistentEnemyCave = true,
+            CaveScouting = true, GenerateRoads = false, ManualStarterUtilities = true,
+        };
     }
 
     /// <summary>The default map is 320x320 logical cells.</summary>

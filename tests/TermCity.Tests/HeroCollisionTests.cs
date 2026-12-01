@@ -348,6 +348,118 @@ public sealed class HeroCollisionTests(ITestOutputHelper output)
             [ground, new(new(new(-2, -2, -2), new(2, 2, 2)))]));
     }
 
+    [Fact]
+    public void RetainedGroundTrianglesPreserveBoxFirstQueriesAndOldWallBridgePackets()
+    {
+        HeroCollisionTriangle[] groundTriangles = [
+            new(new(-8, -.4f, -8), new(8, -.4f, -8), new(8, .4f, 8)),
+            new(new(-8, -.4f, -8), new(8, .4f, 8), new(-8, .4f, 8))];
+        HeroCollisionTriangle[] featureTriangles = [
+            new(new(-2, 3, 4), new(2, 3, 4), new(0, 4, 5))];
+        var floor = Box(new(0, -.5f, 0), new(16, 1, 16));
+        var wall = new HeroCollisionBox(new(2, 1, 0), new(.15f, 2, 8),
+            Quaternion.CreateFromAxisAngle(Vector3.UnitY, .3f));
+        var bridge = new HeroCollisionBox(new(-3, 2, 0), new(2, .2f, 6),
+            Quaternion.CreateFromAxisAngle(Vector3.UnitX, .2f));
+        var ground = new HeroCollisionWorld(Bounds, groundTriangles);
+        var features = new HeroCollisionWorld(Bounds, featureTriangles);
+        var original = HeroCollisionWorld.Combine([World(floor, wall, bridge), ground, features]);
+        var removed = HeroCollisionWorld.Combine([World(floor), ground, features]);
+        var rebuilt = new HeroCollisionWorld(Bounds, groundTriangles.Concat(featureTriangles), [floor, wall, bridge]);
+        for (int z = -4; z <= 4; z++)
+            for (int x = -4; x <= 4; x++)
+            {
+                var feet = new Vector3(x, 0, z);
+                Assert.Equal(rebuilt.Contains(feet, Radius, Height), original.Contains(feet, Radius, Height));
+                Assert.Equal(rebuilt.Move(feet, new(.7f, -.01f, .3f), Radius, Height),
+                    original.Move(feet, new(.7f, -.01f, .3f), Radius, Height));
+                Assert.Equal(rebuilt.TryGround(feet + new Vector3(0, 5, 0), 6, out var a, out var an),
+                    original.TryGround(feet + new Vector3(0, 5, 0), 6, out var b, out var bn));
+                Assert.Equal(a, b); Assert.Equal(an, bn);
+                Assert.Equal(rebuilt.TryResolvePenetration(feet, Radius, Height, out var ar),
+                    original.TryResolvePenetration(feet, Radius, Height, out var br));
+                Assert.Equal(ar, br);
+                Assert.Equal(rebuilt.Obstructed(feet + Vector3.UnitY, feet + new Vector3(4, 1, 2)),
+                    original.Obstructed(feet + Vector3.UnitY, feet + new Vector3(4, 1, 2)));
+                Assert.Equal(rebuilt.SweepProjectile(feet + Vector3.UnitY, feet + new Vector3(6, 1, 1), .02f, out var af),
+                    original.SweepProjectile(feet + Vector3.UnitY, feet + new Vector3(6, 1, 1), .02f, out var bf));
+                Assert.Equal(af, bf);
+            }
+        Parallel.For(0, 64, iteration =>
+        {
+            Assert.False(original.Contains(new(2, .05f, 0), Radius, Height));
+            Assert.True(removed.Contains(new(2, .05f, 0), Radius, Height));
+            Assert.True(original.TryGround(new(-3, 5, 0), 6, out var before, out _));
+            Assert.True(removed.TryGround(new(-3, 5, 0), 6, out var after, out _));
+            Assert.True(before.Y > 2);
+            Assert.InRange(after.Y, -.01f, .01f);
+        });
+    }
+
+    [Fact]
+    public void BoundedComponentsShareCompleteHouseAcrossWindowsWithoutExpandingQueryCoverage()
+    {
+        var left = new HeroCollisionBounds(new(-8, -5, -8), new(1, 15, 8));
+        var right = new HeroCollisionBounds(new(-1, -5, -8), new(8, 15, 8));
+        var houseBounds = new HeroCollisionBounds(new(-3, -.5f, -3), new(3, 5, 3));
+        HeroCollisionBox[] houseBoxes = [
+            Box(new(0, -.2f, 0), new(6, .4f, 6)),
+            Box(new(2, 1, 0), new(.15f, 2, 5)),
+            Box(new(0, 1, -2), new(1, 2, .15f))];
+        HeroCollisionTriangle[] roof = [
+            new(new(-3, 3, -3), new(3, 3, -3), new(3, 5, 3)),
+            new(new(-3, 3, -3), new(3, 5, 3), new(-3, 5, 3))];
+        var house = new HeroCollisionWorld(houseBounds, roof, houseBoxes);
+        foreach (var window in new[] { left, right })
+        {
+            var floor = Box(new(0, -.7f, 0), new(20, 1, 20));
+            var shared = HeroCollisionWorld.Combine(window, [new(window, boxes: [floor]), house]);
+            var rebuilt = new HeroCollisionWorld(window, roof, new[] { floor }.Concat(houseBoxes));
+            Assert.Equal(window, shared.Bounds);
+            Assert.Equal(rebuilt.TriangleCount, shared.TriangleCount);
+            for (int z = -4; z <= 4; z++)
+                for (int x = (int)window.Min.X + 1; x < window.Max.X; x++)
+                {
+                    var feet = new Vector3(x, .05f, z);
+                    Assert.Equal(rebuilt.Contains(feet, Radius, Height), shared.Contains(feet, Radius, Height));
+                    Assert.Equal(rebuilt.Move(feet, new(.7f, -.01f, .3f), Radius, Height),
+                        shared.Move(feet, new(.7f, -.01f, .3f), Radius, Height));
+                    Assert.Equal(rebuilt.TryGround(feet + Vector3.UnitY * 6, 8, out var a, out var an),
+                        shared.TryGround(feet + Vector3.UnitY * 6, 8, out var b, out var bn));
+                    Assert.Equal(a, b); Assert.Equal(an, bn);
+                    Assert.Equal(rebuilt.TryResolvePenetration(feet, Radius, Height, out var ar),
+                        shared.TryResolvePenetration(feet, Radius, Height, out var br));
+                    Assert.Equal(ar, br);
+                    Assert.Equal(rebuilt.Obstructed(feet + Vector3.UnitY, feet + new Vector3(.5f, 1, 1)),
+                        shared.Obstructed(feet + Vector3.UnitY, feet + new Vector3(.5f, 1, 1)));
+                    Assert.Equal(rebuilt.SweepProjectile(feet + Vector3.UnitY, feet + new Vector3(.5f, 1, 1), .02f, out var af),
+                        shared.SweepProjectile(feet + Vector3.UnitY, feet + new Vector3(.5f, 1, 1), .02f, out var bf));
+                    Assert.Equal(af, bf);
+                }
+            var outside = new Vector3(window.Max.X + .5f, 0, 0);
+            Assert.Equal(rebuilt.Contains(outside, Radius, Height), shared.Contains(outside, Radius, Height));
+            Assert.Equal(rebuilt.TryGround(outside, 8, out var ao, out var aon),
+                shared.TryGround(outside, 8, out var bo, out var bon));
+            Assert.Equal(ao, bo); Assert.Equal(aon, bon);
+            Assert.Equal(rebuilt.Obstructed(Vector3.UnitY, outside), shared.Obstructed(Vector3.UnitY, outside));
+            Assert.Equal(rebuilt.SweepProjectile(Vector3.UnitY, outside, .02f, out var afo),
+                shared.SweepProjectile(Vector3.UnitY, outside, .02f, out var bfo));
+            Assert.Equal(afo, bfo);
+        }
+        var old = HeroCollisionWorld.Combine(left, [house]);
+        var changed = new HeroCollisionWorld(houseBounds, roof, houseBoxes.Take(2));
+        var current = HeroCollisionWorld.Combine(right, [changed]);
+        Parallel.For(0, 64, iteration =>
+        {
+            Assert.False(old.Contains(new(0, .05f, -2), Radius, Height));
+            Assert.True(current.Contains(new(0, .05f, -2), Radius, Height));
+        });
+        Assert.False(HeroCollisionWorld.Combine(right, [house, new(left, ready: false)]).Ready);
+        Assert.Throws<ArgumentException>(() => HeroCollisionWorld.Combine(right, []));
+        Assert.Throws<ArgumentOutOfRangeException>(() => HeroCollisionWorld.Combine(new(Vector3.Zero, Vector3.Zero), [house]));
+        Assert.Throws<ArgumentException>(() => HeroCollisionWorld.Combine([new(left), house]));
+    }
+
     private static HeroCollisionWorld World(params HeroCollisionBox[] boxes) => new(Bounds, boxes: boxes);
     private static HeroCollisionBox Box(Vector3 center, Vector3 size) => new(center, size, Quaternion.Identity);
 }

@@ -13,10 +13,17 @@ Everything is deterministic for a seed. Nothing in `TermCity.Core` knows about t
 ### Residential construction
 
 Fresh normal settlements use the approved full-size pack-native Stone Home
-and persistent founder by default. The home plot is 10x10 rather than 5x5 and
-founding requires at least a 64x64 enclosure. Organic growth uses Stone Homes
-instead of the baseline Cottage/Timber Home candidates; other grades remain
-available. Stone Home capacity stays eight, with ordinary family arrivals,
+and persistent founder by default. The home plot is 10x10 rather than 5x5.
+Founding proves a joint fit for the hall and at least two complete
+future Stone Home plots, with shared gate, door, hall-step and repair clearance.
+There is no fixed 64x64 minimum or separate 68-cell map-side restriction;
+64x64 remains comfortable guidance. The proof does not construct, reserve,
+zone or populate the two home plots. New normal settlements do not receive a
+free well or woodlot; the player purchases those separately. Legacy saved
+configurations retain their supplied-starter behavior.
+Automatic normal growth uses only approved pack homes. Procedural housing
+grades are excluded from infill, zoned growth and density redevelopment;
+existing saved homes are preserved. Stone Home capacity stays eight, with ordinary family arrivals,
 demographics, taxes, utility use and services. Larger plots do not create extra
 residents. Construction remains simulation-driven, with seven shared visible
 pack-native phases; paths and services use the actual door position. Connected
@@ -27,6 +34,12 @@ remain aliases. New City applies the current defaults, while restarts, loaded
 configurations, geographic scenarios and diagnostic fixtures retain their
 established rules. Serialized configuration field defaults remain backward
 compatible; interactive defaults are applied at the new-game boundary.
+
+`CityGame.HousingPressure()` distinguishes actual residents, completed-home
+capacity and usable spare rooms from pending construction, blocked sites and
+remaining Slow-time construction duration. Pending buildings do not manufacture
+residents or completed vacancies. These read-only diagnostics do not change
+arrival quotas, capacities or immigration policy.
 
 Both settlement infill and ordinary zoned growth reserve a whole home plot before
 building it. A standard residence takes 30 seconds at Slow; additional levels,
@@ -55,8 +68,10 @@ through the hero; move clear to resume. Demolition cancels the site immediately.
 Dezoned sites are cancelled on the next simulation update. Active sites and their
 progress are included in saves and independent worker snapshots.
 
-Founding a motte-and-bailey enclosure reserves its walls and supplies starter fuel and
-water. Immigration and business demand commission individual buildings on shared,
+Founding a motte-and-bailey enclosure reserves its walls and raises the hall.
+New normal cities purchase fuel and water services separately; legacy
+supplied-starter configurations retain their well and woodlot.
+Immigration and business demand commission individual buildings on shared,
 unzoned interior land, rather than reserving residential/commercial/industrial strips.
 Site scores combine service-backed land value, proximity to the seat, gate traffic,
 nearby homes, trade variety and space between buildings. Markets and supply shops
@@ -116,7 +131,36 @@ time; wall cells and exterior land are excluded. Existing interior wear survives
 Fuel pollution is local: Charcoal Burners keep their output and smoke strength but
 reach only six cells (with a fading fringe to 7.5); Woodlots remain clean.
 
-At the permanent 100-person milestone the siege loop starts. Goblins approach over dry
+Fresh normal random maps place caves at seeded landscape sites, independently
+of founding. Placement keeps new settlements away from cave mouths and
+reserves their physical approaches. Initial density guides are one small-map
+cave, two or three medium-map caves and four or more large-map caves, subject
+to actual terrain and simulation results rather than fixed mandatory counts.
+Temporary enclosure constructors never create caves. Legacy loads, restarts,
+geographic scenarios and existing diagnostic defaults retain their behavior.
+
+One goblin scouting mission per cave explores at 1.5x normal goblin speed.
+Large-structure perception reaches 40 cells, subject to physical line of sight;
+ordinary combat ranges remain unchanged.
+Discovery requires physical perception of the settlement and a return trip
+to that cave. Killing a reporting scout prevents the report; a later expedition
+can try again. Reported knowledge is permanent and saved. Raids require both
+a successful report/preparation and permanent 100 population. Orcs and armored
+goblins may join the first reported raid in this mode; the legacy Orc milestone
+remains 250. Cave count does not multiply the global assault allocation.
+
+Normal cave assaults reserve an exact finite roster under the unchanged budget
+`min(120, 20 + 4 * assaultNumber + 8 * (tier - 1))`. Active and queued attackers
+together cannot exceed 120. Deterministic groups emerge over roughly 16-20
+simulation seconds; a blocked mouth defers at the same origin with an explicit
+warning, never an alternate spawn or teleport. Queued attackers keep an assault
+unfinished even when the visible enemy list is empty. Countdown, repair staging,
+first-species warnings and save validation account for that distinction.
+Snapshots, undo, saves, pause and speed retain the release plan and progress.
+Explicit requested-count debug waves remain immediate and exact.
+
+At the permanent 100-person milestone and, for scouting cities, a returned cave
+report, the siege loop starts. Raiders approach over dry
 land, attack individual components, and can breach walls. Towers shoot automatically;
 wall-top defenses add short-range splash or longer-range siege fire. Population
 milestones permanently unlock weapons and wall materials and also strengthen later
@@ -142,8 +186,9 @@ At 100 souls, Archer Barracks and Guard Posts recruit finite rosters of archers 
 soldiers, funded by upkeep. Archers climb gate/tower ladders to wall or tower decks;
 automatic soldiers stay inside, covering gates and corners until enemies breach.
 Direct player move/attack orders can still send troops to reachable destinations;
-manual move/attack orders return to automatic defense when completed. Orcs join
-goblin waves from 250 souls, with a sector forecast only for their first appearance.
+manual move/attack orders return to automatic defense when completed. Legacy
+waves introduce Orcs from 250 souls; scouting-mode raids may introduce them
+from the first reported 100-person raid.
 Permanent unlocks remain after population declines; this does not add road requirements.
 
 ## The loop

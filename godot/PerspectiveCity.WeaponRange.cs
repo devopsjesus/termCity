@@ -55,7 +55,7 @@ public partial class PerspectiveCity
 
     private bool SyncWeaponRange(GameSession session)
     {
-        if (session.ActiveWallDefenseGuide is not { } selected)
+        if (session.HeroControlled || session.ActiveWallDefenseGuide is not { } selected)
         {
             bool visible = _weaponRangeMesh.Visible;
             _weaponRangeMesh.Visible = false;

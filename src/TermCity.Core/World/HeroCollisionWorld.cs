@@ -67,11 +67,47 @@ public sealed class HeroCollisionWorld
             new(Build(first, count / 2), Build(first + count / 2, count - count / 2));
     }
 
+    /// <summary>
+    /// Assembles complete geometry components under the caller's prepared query window, sharing their
+    /// indexes without clipping or re-indexing. Component bounds describe local geometry, not coverage;
+    /// the caller must supply all required geometry throughout the prepared window.
+    /// </summary>
+    public static HeroCollisionWorld Combine(HeroCollisionBounds bounds, IReadOnlyList<HeroCollisionWorld> packets)
+    {
+        ValidateBounds(bounds);
+        ArgumentNullException.ThrowIfNull(packets);
+        if (packets.Count == 0) throw new ArgumentException("Collision composition needs at least one packet.", nameof(packets));
+        return Build(0, packets.Count);
+
+        HeroCollisionWorld Build(int first, int count) => count == 1
+            ? new(bounds, packets[first])
+            : new(bounds, Build(first, count / 2), Build(first + count / 2, count - count / 2));
+    }
+
+    private HeroCollisionWorld(HeroCollisionBounds bounds, HeroCollisionWorld source)
+    {
+        Bounds = bounds;
+        Ready = source.Ready;
+        _staticGeometry = source;
+        _staticTriangleCount = source.TriangleCount;
+        _staticBoxCount = source.BoxCount;
+        _triangles = [];
+        _boxes = [];
+        _boxAxes = [];
+        _cells = source._cells;
+        _boxCells = source._boxCells;
+    }
+
     private HeroCollisionWorld(HeroCollisionWorld first, HeroCollisionWorld second)
+        : this(first.Bounds, first, second)
     {
         if (first.Bounds != second.Bounds)
             throw new ArgumentException("Composed collision packets must cover the same prepared bounds.", nameof(second));
-        Bounds = first.Bounds;
+    }
+
+    private HeroCollisionWorld(HeroCollisionBounds bounds, HeroCollisionWorld first, HeroCollisionWorld second)
+    {
+        Bounds = bounds;
         Ready = first.Ready && second.Ready;
         _staticGeometry = first;
         _additionalGeometry = second;
@@ -124,9 +160,7 @@ public sealed class HeroCollisionWorld
         IEnumerable<HeroCollisionBox>? boxes = null, long version = 0, bool ready = true,
         HeroCollisionWorld? staticGeometry = null)
     {
-        if (!Finite(bounds.Min) || !Finite(bounds.Max) ||
-            bounds.Min.X >= bounds.Max.X || bounds.Min.Y >= bounds.Max.Y || bounds.Min.Z >= bounds.Max.Z)
-            throw new ArgumentOutOfRangeException(nameof(bounds));
+        ValidateBounds(bounds);
         Bounds = bounds;
         if (staticGeometry is not null && staticGeometry.Bounds != bounds)
             throw new ArgumentException("Shared collision geometry must cover the same prepared bounds.", nameof(staticGeometry));
@@ -634,6 +668,13 @@ public sealed class HeroCollisionWorld
     private static SpatialIndex.Query Query(SpatialIndex index, Vector3 a, Vector3 b) => new(index, a, b);
 
     private static int Cell(float coordinate) => (int)MathF.Floor(coordinate / CellSize);
+    private static void ValidateBounds(HeroCollisionBounds bounds)
+    {
+        if (!Finite(bounds.Min) || !Finite(bounds.Max) ||
+            bounds.Min.X >= bounds.Max.X || bounds.Min.Y >= bounds.Max.Y || bounds.Min.Z >= bounds.Max.Z)
+            throw new ArgumentOutOfRangeException(nameof(bounds));
+    }
+
     private static bool Finite(Vector3 point) =>
         float.IsFinite(point.X) && float.IsFinite(point.Y) && float.IsFinite(point.Z);
     private static void ValidateVolume(Vector3 feet, float radius, float height)

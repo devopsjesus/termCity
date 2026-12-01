@@ -12,10 +12,14 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
 {
     public bool Load { get; init; }
     public bool HeroPlayground { get; init; }
+    public bool QuaterniusBowTrial { get; init; }
+    public bool QuaterniusBowSmokeTest { get; init; }
     public bool QuaterniusHouseTrial { get; init; }
     public bool QuaterniusHouseSmokeTest { get; init; }
     public bool QuaterniusHousePopulated { get; init; }
     public bool StandardHousingSmokeTest { get; init; }
+    public bool CaveSmokeTest { get; init; }
+    public bool CaveScoutingSmokeTest { get; init; }
     public bool HeroWalkingSmokeTest { get; init; }
     public QuaterniusHouseMode QuaterniusHouseMode { get; init; }
     public bool HeroSmokeTest { get; init; }
@@ -86,7 +90,11 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
           --no-hero        Start a normal settlement without founder/hero controls
           --legacy-housing Use former generated homes and smaller plots in a new normal settlement
           --standard-housing-smoke-test Validate normal founding, full-size construction and first expansion
+          --cave-smoke-test Verify the persistent physical cave, picking, collision and grouped emergence (Debug only)
+          --cave-scouting-smoke-test Verify rendered scouts, report/preparation UI and the first reported raid (Debug only)
           --hero-playground Open an isolated founder playground; --load restores its separate save
+          --quaternius-bow-trial Inspect the default imported wooden bow in a separate Debug playground
+          --quaternius-bow-smoke-test Verify imported bow grips, string attachments, draw, picking and shared meshes
           --quaternius-house-trial Inspect household-scale houses with the Standard pack's authored roofs and PBR materials
           --quaternius-house-populated Add 100 residents to the isolated house comparison
           --quaternius-house-smoke-test Validate the imported house, picking, collision and hero view
@@ -193,6 +201,7 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
         bool cameraQuitTest = false;
         bool heroPlayground = false, heroSmokeTest = false, heroPerformanceTest = false, heroLadderSmokeTest = false;
         bool heroRangedSmokeTest = false;
+        bool quaterniusBowTrial = false, quaterniusBowSmoke = false;
         bool heroPeacetimePerformanceTest = false;
         bool heroRangedLoadouts = false;
         bool residenceSmokeTest = false;
@@ -202,6 +211,8 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
         bool quaterniusTrial = false, quaterniusSmoke = false, quaterniusModeSpecified = false;
         bool quaterniusPopulated = false;
         bool standardHousingSmoke = false;
+        bool caveSmoke = false;
+        bool caveScoutingSmoke = false;
         bool heroWalkingSmoke = false;
         QuaterniusHouseMode quaterniusMode = QuaterniusHouseMode.Merged;
         DiagnosticRenderQuality renderQuality = DiagnosticRenderQuality.Reference;
@@ -209,6 +220,8 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
         for (int i = 0; i < arguments.Length; i++)
         {
             string argument = arguments[i];
+            if (argument == "--cave-smoke-test") { caveSmoke = true; smokeTest = true; continue; }
+            if (argument == "--cave-scouting-smoke-test") { caveScoutingSmoke = true; smokeTest = true; continue; }
             if (argument == "--no-hero") { noHero = true; continue; }
             if (argument == "--legacy-housing") { legacyHousing = true; continue; }
             if (argument is "--standard-housing-pilot" or "--standard-housing-smoke-test")
@@ -255,6 +268,14 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
                 buildingMeshSmokeTest = true; smokeTest = true; continue;
             }
             if (argument == "--hero-ranged-loadouts") { heroRangedLoadouts = true; continue; }
+            if (argument is "--quaternius-bow-trial" or "--quaternius-bow-smoke-test")
+            {
+                quaterniusBowTrial = true;
+                heroPlayground = true;
+                config = config with { HeroPrototype = true };
+                if (argument == "--quaternius-bow-smoke-test") { quaterniusBowSmoke = true; smokeTest = true; }
+                continue;
+            }
             if (argument is "--hero-prototype" or "--hero-playground" or "--hero-smoke-test" or "--residence-smoke-test" or "--civic-art-smoke-test" or "--hero-performance-test" or
                 "--hero-peacetime-performance-test" or "--hero-ladder-smoke-test" or "--hero-ranged-smoke-test")
             {
@@ -697,17 +718,32 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
             config.Scenario != CityScenario.Random))
             throw new ArgumentException("The hero playground requires a separate random-city session; ladder/ranged courses require a new city.");
         if ((heroSmokeTest ? 1 : 0) + (heroPerformanceTest ? 1 : 0) + (heroLadderSmokeTest ? 1 : 0) + (heroRangedSmokeTest ? 1 : 0) +
-            (residenceSmokeTest ? 1 : 0) + (civicArtworkSmokeTest ? 1 : 0) > 1 ||
+            (residenceSmokeTest ? 1 : 0) + (civicArtworkSmokeTest ? 1 : 0) + (quaterniusBowSmoke ? 1 : 0) > 1 ||
             heroPlayground && smokeTest && !heroSmokeTest && !heroPerformanceTest && !heroLadderSmokeTest && !heroRangedSmokeTest &&
-            !residenceSmokeTest && !civicArtworkSmokeTest && !quaterniusSmoke && !heroWalkingSmoke)
+            !residenceSmokeTest && !civicArtworkSmokeTest && !quaterniusSmoke && !heroWalkingSmoke && !quaterniusBowSmoke)
             throw new ArgumentException("Choose a separate hero gameplay or performance diagnostic.");
+        if (quaterniusBowTrial && (!CityGame.DebugToolsAvailable || load || dump || quaterniusTrial ||
+            smokeTest && !quaterniusBowSmoke && !heroRangedSmokeTest))
+            throw new ArgumentException("The Quaternius bow trial requires a separate Debug playground without loading a save; use its bow or ranged smoke separately.");
         if (standardHousingSmoke && !CityGame.DebugToolsAvailable)
             throw new ArgumentException("--standard-housing-smoke-test requires a Debug build.");
+        if (caveSmoke || caveScoutingSmoke)
+        {
+            string mode = caveScoutingSmoke ? "--cave-scouting-smoke-test" : "--cave-smoke-test";
+            if (caveSmoke && caveScoutingSmoke || !CityGame.DebugToolsAvailable || load || dump || heroPlayground || debugStarter || debugSettlement ||
+                debugSiege || depthComparison || config.Scenario != CityScenario.Random || mediumCheckpointsPath is not null ||
+                arguments.Any(argument => argument.StartsWith("--", StringComparison.Ordinal) &&
+                    argument != mode && argument is not ("--seed" or "--size" or "--fps" or "--capture" or "--reduced-motion")))
+                throw new ArgumentException($"{mode} requires a separate fresh Debug random city.");
+            if (caveScoutingSmoke && !arguments.Contains("--seed")) config = config with { Seed = 1 };
+            config = config.WithSettlementDefaults();
+        }
         if (config.StandardHousingPilot && (load || config.Scenario != CityScenario.Random || heroPlayground ||
             debugStarter || debugSettlement || debugSiege || quaterniusTrial || depthComparison))
             throw new ArgumentException("--standard-housing-pilot requires a new normal random settlement, not a playground or preset.");
         if (config.StandardHousingPilot && arguments.Any(argument => argument.StartsWith("--", StringComparison.Ordinal) &&
-            argument.EndsWith("-test", StringComparison.Ordinal) && argument != "--standard-housing-smoke-test"))
+            argument.EndsWith("-test", StringComparison.Ordinal) &&
+            argument is not ("--standard-housing-smoke-test" or "--cave-smoke-test" or "--cave-scouting-smoke-test")))
             throw new ArgumentException("Use --standard-housing-smoke-test separately from other diagnostics.");
         if (quaterniusModeSpecified && !quaterniusTrial)
             throw new ArgumentException("--quaternius-house-mode requires the isolated Quaternius house trial.");
@@ -761,11 +797,14 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
             QuaterniusHouseTrial = quaterniusTrial, QuaterniusHouseSmokeTest = quaterniusSmoke,
             QuaterniusHousePopulated = quaterniusPopulated,
             StandardHousingSmokeTest = standardHousingSmoke,
+            CaveSmokeTest = caveSmoke,
+            CaveScoutingSmokeTest = caveScoutingSmoke,
             HeroWalkingSmokeTest = heroWalkingSmoke,
             QuaterniusHouseMode = quaterniusMode,
             BakedBuildingMeshes = bakedBuildingMeshes, BuildingMeshSmokeTest = buildingMeshSmokeTest,
             TimberDetails = timberDetails,
             HeroPlayground = heroPlayground, HeroSmokeTest = heroSmokeTest, HeroPerformanceTest = heroPerformanceTest,
+            QuaterniusBowTrial = quaterniusBowTrial, QuaterniusBowSmokeTest = quaterniusBowSmoke,
             ResidenceSmokeTest = residenceSmokeTest,
             CivicArtworkSmokeTest = civicArtworkSmokeTest,
             HeroLadderSmokeTest = heroLadderSmokeTest,

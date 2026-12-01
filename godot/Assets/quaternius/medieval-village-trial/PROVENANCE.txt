@@ -101,3 +101,37 @@ surfaces/materials. Original PBR images are shared, not copied per stage/home.
 Terrain foundation boxes use the same loaded pack stone maps and support the
 actual wall/corner envelope. Service/path entrances match the imported door.
 No new source modules, images, downloads or paid-tier assets were added.
+
+PLACEMENT REUSE AND RETIRED CAVE EXPERIMENTS
+The verified Standard archive's complete glTF inventory contains building,
+roof, stair and prop modules, but no rock, cave or landscape modules.
+The cave shell and its current stone material are original TermCity artwork,
+not Quaternius artwork or a reconstruction of another game's cave.
+Earlier rejected cave experiments reused MI_RockTrim from Corner_Exterior_Brick,
+first as a repeated atlas and then as selected gray slab UV patches.
+Neither treatment is used by the current cave renderer. No pack geometry,
+textures or materials are loaded for caves. Original shared procedural stone
+albedo, normal and roughness maps replace those experiments; the building
+assemblies continue using the approved original Quaternius materials.
+One shared shell mesh per geometry version supplies rendering, physical,
+projectile and picking triangles. Version zero retains saved box geometry.
+The archive and original license are retained unchanged.
+
+Normal Stone Home placement indicators reuse the complete shared pack meshes,
+authored roofs and original PBR maps. Construction stages and terrain supports
+use those same materials without generated roof shaders or foundation tints.
+The Standard pack does not supply a cave asset. The independent original cave
+artwork still requires native validation and user approval.
+
+NATURAL OUTCROP REVISION
+The rejected whole-atlas triplanar mapping repeated architectural trim bands.
+The new original shell has unequal shoulders, a high offset peak, broken ridge
+depths and broad irregular facets rather than a scaled/extruded barrel profile.
+Its empty mouth and passage remain part of the shared physical triangle shell;
+version-zero saved geometry is unchanged.
+The separate original stone surface uses broad low-contrast gray patches and
+shallow relief, not masonry joints, trim, copied texture patches or fine flecks.
+Three shared 256x256 maps retain full mip chains and stock PBR lighting. The
+surface is generated locally from deterministic periodic coarse fields; no
+new downloads, imported artwork, custom shader or building-pack tint is used.
+Native physical validation and user artwork approval are still required.

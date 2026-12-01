@@ -9,14 +9,15 @@ namespace TermCity.GodotApp;
 public partial class PerspectiveCity
 {
     private readonly record struct GroundEpoch(GameMap Map, int Terrain, int Roads,
-        MapOverlay Overlay, int Analysis, int TerrainStyle, int DepthStyle, bool RoadRendering);
+        MapOverlay Overlay, int Analysis, int TerrainStyle, int DepthStyle, bool RoadRendering,
+        NaturalHillSurface Natural);
     private sealed record GroundResult(double Milliseconds);
     private sealed record GroundWork(GroundEpoch Epoch, IReadOnlySet<(int X, int Y)> Requested,
         ConcurrentQueue<((int X, int Y) Key, RoadSurfaceMeshes.PreparedChunk Chunk)> Completed,
-        Task<GroundResult> Task, CancellationTokenSource Cancellation, long SnapshotBytes, RoadSurfaceMeshes Surfaces);
+        Task<GroundResult> Task, CancellationTokenSource Cancellation, long SnapshotBytes, RoadSurfaceMeshes[] Surfaces);
     private GroundWork? _cameraGroundWork;
     private sealed record GroundBatchContext(GroundEpoch Epoch, CellRect View, GameSession Session,
-        RoadSurfaceMeshes Surfaces, long Bytes);
+        RoadSurfaceMeshes[] Surfaces, long Bytes);
     private GroundBatchContext? _groundBatchContext;
     private CellRect? _stagingGroundView;
     private GroundEpoch? _preparedGroundEpoch;
@@ -37,7 +38,8 @@ public partial class PerspectiveCity
     private GroundEpoch GroundVersion(GameSession session) => new(session.Game.Map,
         session.Game.Map.TerrainVersion, _roads.Revision,
         session.Overlay, session.Overlay == MapOverlay.Off ? 0 : session.Game.AnalysisVersion,
-        (int)TerrainTreatment, (int)DepthTreatment, RoadRenderingEnabled);
+        (int)TerrainTreatment, (int)DepthTreatment, RoadRenderingEnabled,
+        TerrainSprite.CaptureNaturalSurface(session.Game.Map));
 
     private void CancelGroundPreparation()
     {
@@ -105,6 +107,9 @@ public partial class PerspectiveCity
         var map = session.Game.Map;
         ulong hash = 14695981039346656037;
         void Mix(int value) => hash = unchecked((hash ^ (uint)value) * 1099511628211);
+        ulong natural = NaturalGroundStamp(map, key.X, key.Y);
+        Mix(unchecked((int)natural));
+        Mix(unchecked((int)(natural >> 32)));
         Mix((int)TerrainTreatment); Mix((int)DepthTreatment); Mix((int)session.Overlay);
         Mix(RoadRenderingEnabled ? 1 : 0);
         if (session.Overlay != MapOverlay.Off) Mix(session.Game.AnalysisVersion);
@@ -223,8 +228,12 @@ public partial class PerspectiveCity
                 long started = System.Diagnostics.Stopwatch.GetTimestamp();
                 long allocated = GC.GetAllocatedBytesForCurrentThread();
                 var snapshot = session.Game.CreateSimulationSnapshot();
-                var roads = _roadLayout!.ForkForMap(snapshot.Map);
-                var surfaces = _roadSurfaces!.Fork(roads);
+                // Initialize lazy map data before the worker-local geometry caches run concurrently.
+                TerrainSprite.Flow(snapshot.Map);
+                TerrainSprite.WaterSurface(snapshot.Map, 0, 0);
+                ShorelineLayout.CoastalCellDistance(snapshot.Map, 0, 0);
+                var surfaces = Enumerable.Range(0, Math.Min(2, System.Environment.ProcessorCount))
+                    .Select(_ => _roadSurfaces!.Fork(_roadLayout!.ForkForMap(snapshot.Map), epoch.Natural)).ToArray();
                 var captured = new GameSession(snapshot, showGuide: false);
                 captured.SetOverlay(session.Overlay);
                 _groundBatchContext = new(epoch, view, captured, surfaces, GC.GetAllocatedBytesForCurrentThread() - allocated);
@@ -243,15 +252,19 @@ public partial class PerspectiveCity
             _cameraGroundWork = new(epoch, ordered.ToHashSet(), completed, Task.Run(() =>
             {
                 long started = System.Diagnostics.Stopwatch.GetTimestamp();
-                foreach (var key in ordered)
+                Parallel.For(0, context.Surfaces.Length, worker =>
                 {
-                    if (cancellation.IsCancellationRequested) break;
-                    var packet = reusable.TryGetValue(key, out var retained)
-                        ? PrepareGroundTextures(context.Session, retained, key.X, key.Y, textures)
-                        : PrepareGroundData(context.Session, context.Surfaces, key.X, key.Y, textures,
-                            reusablePixels.GetValueOrDefault(key));
-                    completed.Enqueue((key, packet));
-                }
+                    for (int index = worker; index < ordered.Length; index += context.Surfaces.Length)
+                    {
+                        if (cancellation.IsCancellationRequested) break;
+                        var key = ordered[index];
+                        var packet = reusable.TryGetValue(key, out var retained)
+                            ? PrepareGroundTextures(context.Session, retained, key.X, key.Y, textures)
+                            : PrepareGroundData(context.Session, context.Surfaces[worker], key.X, key.Y, textures,
+                                reusablePixels.GetValueOrDefault(key));
+                        completed.Enqueue((key, packet));
+                    }
+                });
                 return new GroundResult(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             }), cancellation, context.Bytes, context.Surfaces);
         }
@@ -283,7 +296,7 @@ public partial class PerspectiveCity
             return;
         }
         if (!current) return;
-        _roadSurfaces!.ReusePreparedDependencies(work.Surfaces);
+        foreach (var surfaces in work.Surfaces) _roadSurfaces!.ReusePreparedDependencies(surfaces);
         var result = work.Task.GetAwaiter().GetResult();
         GroundWorkerMilliseconds = result.Milliseconds;
         TotalGroundWorkerMilliseconds += result.Milliseconds;

@@ -9,6 +9,7 @@ namespace TermCity.Core.Simulation;
 public enum HeroButtons { None = 0, Sprint = 1, Block = 2, Jump = 4, Roll = 8, Attack = 16, DrawBow = 32, ReleaseBow = 64 }
 
 public enum HeroWeapon { SwordShield, Bow, FireBolt }
+public enum HeroWaterContact { Dry, Shallow, Deep }
 
 public readonly record struct HeroInput(long Sequence, float Forward, float Strafe, float Yaw, HeroButtons Buttons,
     float Pitch = 0, HeroWeapon? Weapon = null)
@@ -37,8 +38,9 @@ public readonly record struct HeroInput(long Sequence, float Forward, float Stra
 
 public sealed class HeroState
 {
-    public const float WalkSpeed = 2.5f;
-    public const float SprintSpeed = 4.2f;
+    public const float WalkSpeed = 3.2f;
+    public const float SprintSpeed = 5.2f;
+    public const float WadingSpeedFactor = .55f;
     public const float Radius = WorldScale.HumanRadius;
     public const float Height = WorldScale.HumanHeight;
     public const double MaximumHealth = 160;
@@ -92,6 +94,17 @@ public sealed class HeroState
     [JsonInclude] public int RecoverySearchIndex { get; internal set; }
     [JsonInclude] public float RallyX { get; internal set; }
     [JsonInclude] public float RallyZ { get; internal set; }
+    [JsonInclude] public float RallyY { get; internal set; }
+    [JsonInclude] public bool RallyOnHallSteps { get; internal set; }
+    [JsonInclude] public bool RecoveryProbeAtRally { get; internal set; }
+    [JsonInclude] public bool IsWading { get; internal set; }
+    [JsonInclude] public bool HasSafeBank { get; internal set; }
+    [JsonInclude] public float SafeBankX { get; internal set; }
+    [JsonInclude] public float SafeBankY { get; internal set; }
+    [JsonInclude] public float SafeBankZ { get; internal set; }
+    [JsonInclude] public bool WaterRescuePending { get; internal set; }
+    [JsonInclude] public bool WaterRescueBlocked { get; internal set; }
+    [JsonInclude] public long WaterRescueSequence { get; internal set; }
     [JsonInclude] public double Accumulator { get; internal set; }
     [JsonInclude] public long Tick { get; internal set; }
     [JsonInclude] public long AcknowledgedInput { get; internal set; }
@@ -104,7 +117,10 @@ public sealed class HeroState
     [JsonIgnore] public bool Incapacitated => Health <= 0;
     [JsonIgnore] public Vector3 Position => new(X, Y, Z);
     [JsonIgnore] public Vector3 RecoveryCollisionFocus => RecoveryProbe is { } probe
-        ? new(probe.X + .5f, RecoveryProbeHeight, probe.Y + .5f) : new(RallyX, 0, RallyZ);
+        ? RecoveryProbeAtRally ? new(RallyX, RecoveryProbeHeight, RallyZ) :
+            new(probe.X + .5f, RecoveryProbeHeight, probe.Y + .5f) : new(RallyX, RallyY, RallyZ);
+    [JsonIgnore] public Vector3 WaterRescueCollisionFocus => HasSafeBank
+        ? new(SafeBankX, SafeBankY + .05f, SafeBankZ) : new(RallyX, RallyY + .05f, RallyZ);
     [JsonIgnore] public string Equipment => Weapon switch
     {
         HeroWeapon.Bow => "Bow", HeroWeapon.FireBolt => "Fire bolt", _ => "Sword and shield",
@@ -145,6 +161,12 @@ public sealed class HeroState
         Blocking = source.Blocking; RecoverySeconds = source.RecoverySeconds;
         RecoveryProbe = source.RecoveryProbe; RecoveryProbeHeight = source.RecoveryProbeHeight;
         RecoverySearchIndex = source.RecoverySearchIndex;
+        RallyY = source.RallyY; RallyOnHallSteps = source.RallyOnHallSteps;
+        RecoveryProbeAtRally = source.RecoveryProbeAtRally;
+        IsWading = source.IsWading; HasSafeBank = source.HasSafeBank;
+        SafeBankX = source.SafeBankX; SafeBankY = source.SafeBankY; SafeBankZ = source.SafeBankZ;
+        WaterRescuePending = source.WaterRescuePending; WaterRescueSequence = source.WaterRescueSequence;
+        WaterRescueBlocked = source.WaterRescueBlocked;
         RallyX = source.RallyX; RallyZ = source.RallyZ; Accumulator = source.Accumulator;
         Tick = source.Tick; AcknowledgedInput = source.AcknowledgedInput;
         Route = (Pos[])source.Route.Clone(); RouteIndex = source.RouteIndex;
@@ -182,6 +204,13 @@ public sealed class HeroState
             DescentWallId is <= 0 || DescentSlot < 0 || IsClimbing && (Grounded || RollSeconds > 0) ||
             HitSequence < 0 || BlockSequence < 0 || DamageSequence < 0 || GuardBreakSequence < 0 ||
             RallyX < Radius || RallyZ < Radius || RallyX > width - Radius || RallyZ > height - Radius ||
+            !float.IsFinite(RallyY) || RallyY < -64 || RallyY > 4096 ||
+            !float.IsFinite(SafeBankX) || !float.IsFinite(SafeBankY) || !float.IsFinite(SafeBankZ) ||
+            HasSafeBank && (SafeBankX < Radius || SafeBankZ < Radius || SafeBankX > width - Radius ||
+                SafeBankZ > height - Radius || SafeBankY < -64 || SafeBankY > 4096) ||
+            WaterRescueSequence < 0 || WaterRescuePending && (IsClimbing || RollSeconds > 0 || IsWading) ||
+            WaterRescueBlocked && !WaterRescuePending ||
+            RecoveryProbeAtRally && RecoveryProbe is null ||
             !double.IsFinite(Health) || Health < 0 || Health > MaximumHealth ||
             !double.IsFinite(Stamina) || Stamina < 0 || Stamina > MaximumStamina ||
             !double.IsFinite(Accumulator) || Accumulator < 0 || Accumulator >= 1.0 / 60 + 1e-8 ||

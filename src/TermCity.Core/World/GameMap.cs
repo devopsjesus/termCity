@@ -74,6 +74,10 @@ public sealed partial class GameMap
     internal readonly byte[] PathLinkLayer;
     internal readonly Dictionary<int, double> BuildingEstablishedDays = [];
     internal readonly Dictionary<string, Simulation.TravelRoutes> TravelCache = [];
+    public int TravelCacheHits { get; internal set; }
+    public int TravelCacheMisses { get; internal set; }
+    public double TravelCacheBuildMilliseconds { get; internal set; }
+    public string LastTravelCacheInvalidation { get; private set; } = "new-map";
     internal double[]? TravelStepCosts;
     public int NavigationVersion { get; private set; }
     public int FootpathVersion { get; internal set; }
@@ -194,7 +198,7 @@ public sealed partial class GameMap
         if (Style(PathLayer[index]) != Style(wear)) FootpathVersion++;
         if ((PathLayer[index] >= 3) != (wear >= 3))
         {
-            TravelCache.Clear();
+            ClearTravelCache(nameof(SetPathWear));
             TravelStepCosts = null;
         }
         PathLayer[index] = (byte)wear;
@@ -437,10 +441,18 @@ public sealed partial class GameMap
         InvalidateTravel();
     }
 
-    internal void InvalidateTravel()
+    internal void ClearTravelCache(string reason)
+    {
+        LastTravelCacheInvalidation = reason;
+        TravelCache.Clear();
+    }
+
+    internal void InvalidateTravel() => InvalidateTravelCore();
+
+    private void InvalidateTravelCore([System.Runtime.CompilerServices.CallerMemberName] string caller = "")
     {
         NavigationVersion++;
-        TravelCache.Clear();
+        ClearTravelCache(caller);
         TravelStepCosts = null;
         PathRoutes = null;
         RoadAccessChanges.Clear();
@@ -625,10 +637,12 @@ public sealed partial class GameMap
                 _serviceCells.Remove(cell);
             }
             BuildingEstablishedDays.Remove(owner);
+            DoorStates.Remove(owner);
             BuildingRotations.Remove(owner);
             RemoveHouseYard(owner);
         }
         BuildingRotations.Remove(i);
+        DoorStates.Remove(i);
         RemoveHouseYard(i);
         BuildingLayer[i] = building?.Id ?? 0;
         ZoneRemovals.Remove(i);

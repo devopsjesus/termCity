@@ -191,7 +191,8 @@ public partial class PerspectiveCity
             var normal = (b - a).Cross(c - a).Normalized();
             surface.SetNormal(normal);
             surface.SetColor(HeroArtColor(color));
-            surface.AddVertex(a); surface.AddVertex(b); surface.AddVertex(c);
+            // Godot front faces wind clockwise; retain the outward lighting normal.
+            surface.AddVertex(a); surface.AddVertex(c); surface.AddVertex(b);
         }
         void Prism(Vector2[] outline, float front, float back, int color, Basis? orientation = null)
         {
@@ -216,6 +217,7 @@ public partial class PerspectiveCity
 
     private void DisposeHeroArtwork()
     {
+        DisposeQuaterniusBowArtwork();
         foreach (var mesh in _heroArtwork.Values) mesh.Dispose();
         _heroArtwork.Clear();
     }
