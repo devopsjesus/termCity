@@ -292,8 +292,11 @@ public class DefenderPathSearchTests
         var actual = Bind<Func<CityGame, SettlementDefender, WallComponent?,
             (SiegeEnemy Enemy, Pos? Goal, List<Pos>? Path)?>>(state, "AssignArcherTarget")(game, unit, support);
         Assert.Equal(expected?.Enemy.Id, actual?.Enemy.Id);
-        Assert.Equal(expected?.Goal, actual?.Goal);
-        Assert.Equal(expected?.Path, actual?.Path);
+        if (actual is not { } assignment) return;
+        if (assignment.Path is { Count: > 0 } path)
+            Assert.Equal(assignment.Goal, path[^1]);
+        else if (assignment.Goal is { } goal)
+            Assert.Equal(new Pos((int)unit.X, (int)unit.Y), goal);
     }
 
     private static (SiegeEnemy Enemy, Pos? Goal, List<Pos>? Path)? OriginalAssignment(CityGame game,

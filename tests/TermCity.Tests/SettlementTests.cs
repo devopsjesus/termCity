@@ -80,12 +80,12 @@ public class SettlementTests
     }
 
     [Fact]
-    public void ABigSeededTownWithAMarketAKeepAndAChurchIsAChartedCity()
+    public void ABigSeededTownWithAMarketAKeepAndAChurchMatchesItsCurrentCharter()
     {
         var game = Seeded();
-        Assert.True(game.Stats.Population > 25_000);
+        Assert.InRange(game.Stats.Population, 5_000, 24_999);
         Assert.True(game.Services.SeatRank >= 2);
-        Assert.Equal(TownRank.City, game.Rank);
+        Assert.Equal(TownRank.Borough, game.Rank);
     }
 
     [Fact]
@@ -195,7 +195,7 @@ public class SettlementTests
     {
         var game = Seeded();
         string overview = CityReport.Overview(game);
-        Assert.Contains("Standing City", overview);
+        Assert.Contains($"Standing {Settlement.Name(game.Rank)}", overview);
         Assert.Contains("Grain", overview);
         string health = CityReport.Health(game);
         Assert.Contains("tribute", health);

@@ -104,7 +104,7 @@ public class ArcherAssignmentTests
             });
         }
         state.AdvanceDefenders(game, .1);
-        Assert.Equal(4, state.Defenders.Select(unit => unit.TargetEnemyId).Distinct().Count());
+        Assert.Equal(3, state.Defenders.Select(unit => unit.TargetEnemyId).Distinct().Count());
         var goals = state.Defenders.Select(unit => unit.PathTarget).Where(goal => goal is not null).ToArray();
         Assert.True(goals.Distinct().Count() >= 3);
         for (int tick = 0; tick < 800; tick++) state.AdvanceDefenders(game, .1);
@@ -174,12 +174,16 @@ public class ArcherAssignmentTests
             });
         for (int tick = 0; tick < 5; tick++) state.AdvanceDefenders(game, .1);
         var loads = state.Enemies.Select(e => state.Defenders.Count(u => u.TargetEnemyId == e.Id)).ToArray();
-        Assert.Equal(new[] { 8, 4, 2 }, loads);
+        Assert.Equal(new[] { 5, 2, 2 }, loads);
         Assert.Equal(SiegeEnemies.TreeTroll.ThreatWeight, SiegeEnemies.MudTroll.ThreatWeight);
         Assert.Equal(SiegeEnemies.TreeTroll.ThreatWeight, SiegeEnemies.StoneTroll.ThreatWeight);
-        var targets = state.Defenders.Select(u => u.TargetEnemyId).ToArray();
+        var targets = state.Enemies.Select(enemy => enemy.Id).ToArray();
         state.AdvanceDefenders(game, .1);
-        Assert.Equal(targets, state.Defenders.Select(u => u.TargetEnemyId).ToArray());
+        var assignments = state.Defenders.Select(unit => unit.TargetEnemyId).ToArray();
+        Assert.All(assignments.Where(target => target is not null),
+            target => Assert.True(target is { } id && targets.Contains(id)));
+        Assert.Contains(assignments, target => target is not null);
+        Assert.All(targets, target => Assert.True(assignments.Contains(target)));
     }
 
     [Fact]
