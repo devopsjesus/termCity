@@ -181,11 +181,19 @@ public class ArcherAssignmentTests
         state.EnemyList[0].Kind = SiegeEnemyKind.TreeTroll;
         state.EnemyList[1].Kind = SiegeEnemyKind.Orc;
         var first = state.Defenders[0];
+        var startingPoints = state.Bounds.Cells()
+            .Where(cell => game.InsideSettlement(cell) && game.Map.TerrainAt(cell.X, cell.Y).Buildable &&
+                game.Map.BuildingAt(cell.X, cell.Y) is null && !state.Walls.Any(wall => wall.Cell == cell))
+            .Select(cell => new System.Numerics.Vector2(cell.X + .5f, cell.Y + .5f))
+            .Where(point => state.Defenders.All(unit =>
+                System.Numerics.Vector2.DistanceSquared(point, new((float)unit.X, (float)unit.Y)) > 1))
+            .Take(10).ToArray();
+        Assert.Equal(10, startingPoints.Length);
         for (int i = 4; i < 14; i++)
             state.DefenderList.Add(new SettlementDefender
             {
                 Id = state.NextDefenderId++, Home = first.Home, Kind = DefenderKind.Archer,
-                X = first.X, Y = first.Y, Elevation = first.Elevation,
+                X = startingPoints[i - 4].X, Y = startingPoints[i - 4].Y,
             });
         for (int tick = 0; tick < 5; tick++) state.AdvanceDefenders(game, .1);
         var loads = state.Enemies.Select(e => state.Defenders.Count(u => u.TargetEnemyId == e.Id)).ToArray();
