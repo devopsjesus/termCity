@@ -131,13 +131,20 @@ public class CityScenarioTests
         Assert.Throws<InvalidDataException>(() => SaveGameStore.Deserialize(json.ToJsonString()));
     }
 
+    [Fact]
+    public void SanFranciscoLegacySaveLoadsAndRestartsAtCurrentScale() =>
+        AssertLegacySaveLoadsAndRestartsAtCurrentScale(CityScenario.SanFrancisco);
+
     [Theory]
-    [InlineData(CityScenario.SanFrancisco)]
+    [Trait("TestTier", "Extended")]
     [InlineData(CityScenario.LosAngeles)]
     [InlineData(CityScenario.SanDiego)]
     [InlineData(CityScenario.Chicago)]
     [InlineData(CityScenario.StLouis)]
-    public void MissingLayoutVersionPreservesLegacySavesAndRestartUsesCurrentScale(CityScenario scenario)
+    public void OtherNamedCityLegacySavesLoadAndRestartAtCurrentScale(CityScenario scenario) =>
+        AssertLegacySaveLoadsAndRestartsAtCurrentScale(scenario);
+
+    private static void AssertLegacySaveLoadsAndRestartsAtCurrentScale(CityScenario scenario)
     {
         var config = new GameConfig
         {

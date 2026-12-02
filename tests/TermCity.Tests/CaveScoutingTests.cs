@@ -633,6 +633,7 @@ public class CaveScoutingTests(ITestOutputHelper output)
 
     [Fact]
     [Trait("Category", "CaveExplorationObservation")]
+    [Trait("TestTier", "Extended")]
     public void MediumSeedOneExtendedScoutingObservation()
     {
         var (game, site) = NaturalScoutCity(480, 1);
@@ -823,6 +824,7 @@ public class CaveScoutingTests(ITestOutputHelper output)
     [InlineData(640, 7)]
     [InlineData(640, 42)]
     [Trait("Category", "CavePlaytest")]
+    [Trait("TestTier", "Extended")]
     [Trait("Purpose", "Observation")]
     public void NaturalMapSitesAreIndependentOfFoundingAndMeasureReachableVersusIsolated(int size, int seed)
     {

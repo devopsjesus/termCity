@@ -22,7 +22,7 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - run: dotnet build TermCity.slnx -c Release
-      - run: dotnet test TermCity.slnx -c Debug --filter "Category!=Playthrough"
+      - run: dotnet test TermCity.slnx -c Debug --filter "TestTier!=Extended"
       - name: Install Windows Godot .NET and export templates
         if: runner.os == 'Windows'
         shell: pwsh

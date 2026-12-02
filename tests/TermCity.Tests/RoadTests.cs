@@ -531,6 +531,7 @@ public class HighwayGenerationTests(ITestOutputHelper output)
     [InlineData(320, 48)]
     [InlineData(160, 384)]
     [InlineData(80, 48)]
+    [Trait("TestTier", "Extended")]
     public void EveryBuildableCellIsWithinTheReferenceHighwayDistance(int width, int height)
     {
         foreach (int seed in Enumerable.Range(1, 12).Append(42).Append(137))
@@ -576,6 +577,7 @@ public class HighwayGenerationTests(ITestOutputHelper output)
     [InlineData(160, 96)]
     [InlineData(320, 192)]
     [InlineData(640, 384)]
+    [Trait("TestTier", "Extended")]
     public void IntercityCorridorsAreCurvedAndDoNotFormACompleteCartesianGrid(int width, int height)
     {
         foreach (int seed in new[] { 2, 7, 22, 42, 137 })
@@ -662,6 +664,7 @@ public class HighwayGenerationTests(ITestOutputHelper output)
     [InlineData(640, 384, 6)]
     [InlineData(640, 192, 3)]
     [InlineData(320, 48, 2)]
+    [Trait("TestTier", "Extended")]
     public void RandomHighwaysStaySparseAsMapAreaGrows(int width, int height, int maximumJunctions)
     {
         foreach (int seed in new[] { 1, 3, 17, 42, 137 })

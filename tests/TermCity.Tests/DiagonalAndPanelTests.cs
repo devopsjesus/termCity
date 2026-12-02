@@ -55,10 +55,18 @@ public class DiagonalHighwayTests
     }
 
     [Fact]
-    public void GeneratedHighwaysRunAtAnglesAndEveryRoadStillReachesTheEdge()
+    public void RepresentativeGeneratedHighwaysRunAtAnglesAndEveryRoadReachesTheEdge() =>
+        AssertGeneratedHighways([1, 7, 17], minimumAngledSegments: 1);
+
+    [Fact]
+    [Trait("TestTier", "Extended")]
+    public void GeneratedHighwaysRunAtAnglesAndEveryRoadStillReachesTheEdge() =>
+        AssertGeneratedHighways(Enumerable.Range(1, 30), minimumAngledSegments: 31);
+
+    private static void AssertGeneratedHighways(IEnumerable<int> seeds, int minimumAngledSegments)
     {
         int angledSegments = 0;
-        for (int seed = 1; seed <= 30; seed++)
+        foreach (int seed in seeds)
         {
             var game = CityGame.New(new GameConfig { Seed = seed });
             var map = game.Map;
@@ -74,13 +82,14 @@ public class DiagonalHighwayTests
             Assert.Equal(map.RoadCount, game.Network.ConnectedRoadCount);
         }
 
-        Assert.True(angledSegments > 30, $"Only {angledSegments} visible angled segments: highways are not flowing through the terrain.");
+        Assert.True(angledSegments >= minimumAngledSegments, $"Only {angledSegments} visible angled segments: highways are not flowing through the terrain.");
     }
 
     [Theory]
     [InlineData(80, 48)]
     [InlineData(160, 96)]
     [InlineData(320, 192)]
+    [Trait("TestTier", "Extended")]
     public void GeneratedHighwayCurvesTurnGently(int width, int height)
     {
         int turns = 0;
@@ -111,6 +120,7 @@ public class DiagonalHighwayTests
     [InlineData(160, 96)]
     [InlineData(320, 192)]
     [InlineData(640, 384)]
+    [Trait("TestTier", "Extended")]
     public void BridgesAreAlwaysStraight(int width, int height)
     {
         for (int seed = 1; seed <= 30; seed++)
@@ -131,6 +141,7 @@ public class DiagonalHighwayTests
     [InlineData(160, 96)]
     [InlineData(320, 192)]
     [InlineData(640, 384)]
+    [Trait("TestTier", "Extended")]
     public void GeneratedHighwaysNeverJoinSustainedPerpendicularLegs(int width, int height)
     {
         foreach (int seed in Enumerable.Range(1, 12).Append(42).Append(137))

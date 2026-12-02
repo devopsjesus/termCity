@@ -47,6 +47,8 @@ public class SimulationSnapshotTests
         Assert.Same(enemy, state.Enemies.Single(copy => copy.Id == enemy.Id));
         Assert.Same(unit, state.Defenders.Single(copy => copy.Id == unit.Id));
         Assert.Same(shot, state.Projectiles.Single(copy => copy.Id == shot.Id));
+        Assert.Equal(worker.Settlement.ArcherPostWalkHeightQueries, state.ArcherPostWalkHeightQueries);
+        Assert.Equal(worker.Settlement.ArcherPostWalkHeightCacheHits, state.ArcherPostWalkHeightCacheHits);
         Assert.Equal(worker.Settlement.Enemies.Single(copy => copy.Id == enemy.Id).Health, enemy.Health);
         Assert.Equal(.25, unit.AttackCooldown);
         Assert.Equal(.04, shot.Elapsed);
@@ -105,6 +107,8 @@ public class SimulationSnapshotTests
         for (int step = 0; step < 30; step++) game.Update(.05);
         var snapshot = game.CreateSimulationSnapshot();
         var originalState = game.Settlement!;
+        Assert.Equal(originalState.ArcherPostWalkHeightQueries, snapshot.Settlement!.ArcherPostWalkHeightQueries);
+        Assert.Equal(originalState.ArcherPostWalkHeightCacheHits, snapshot.Settlement.ArcherPostWalkHeightCacheHits);
         var wall = originalState.Walls[0];
         snapshot.Update(.05);
         game.PublishSimulationSnapshot(snapshot, []);

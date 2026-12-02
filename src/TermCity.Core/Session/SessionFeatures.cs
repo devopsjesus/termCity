@@ -31,6 +31,9 @@ public sealed record PlacementPreview(
     IReadOnlyList<Pos>? RoadStroke = null, int Rotation = 0, WallDefenseKind Defense = WallDefenseKind.None,
     WallRunPlan? WallPlan = null, IReadOnlyList<IReadOnlyList<System.Numerics.Vector2>>? WallEnclosures = null)
 {
+    private (CityGame Game, int MapVersion, int NavigationVersion, int TerrainVersion, int? SettlementRevision)? _roadPlanKey;
+    private IReadOnlySet<Pos>? _roadValidCells;
+
     /// <summary>Whether the placement covers any cell of <paramref name="block"/>.</summary>
     public bool Touches(CellRect block) => Cells is null
         ? Area.X <= block.Right && Area.Right >= block.X && Area.Y <= block.Bottom && Area.Bottom >= block.Y
@@ -38,7 +41,7 @@ public sealed record PlacementPreview(
 
     public bool IsValid(CityGame game, int x, int y) => Kind switch
     {
-        PlacementKind.Road => ValidCells?.Contains(new(x, y)) ?? game.CanPlaceRoad(x, y, Road),
+        PlacementKind.Road => RoadIsValid(game, new(x, y)),
         PlacementKind.Building => ValidCells?.Contains(new(x, y)) == true,
         PlacementKind.RoadTemplate => ValidCells?.Contains(new(x, y)) == true,
         PlacementKind.Settlement or PlacementKind.WallDefense or PlacementKind.WallRun or PlacementKind.Gate or
@@ -47,6 +50,26 @@ public sealed record PlacementPreview(
              game.Map.BuildingAt(x, y) is not null || game.Map.FeatureAt(x, y) is not null ||
              game.Map.PathWearAt(x, y) > 0,
     };
+
+    private bool RoadIsValid(CityGame game, Pos cell)
+    {
+        var key = RoadPlanKey(game);
+        if (_roadPlanKey != key || _roadValidCells is null)
+        {
+            _roadValidCells = game.PlanRoad(RoadStroke ?? Cells?.ToArray() ?? Area.Cells().ToArray(), Road).ToHashSet();
+            _roadPlanKey = key;
+        }
+        return _roadValidCells.Contains(cell);
+    }
+
+    internal void CacheRoadPlan(CityGame game)
+    {
+        _roadPlanKey = RoadPlanKey(game);
+        _roadValidCells = ValidCells;
+    }
+
+    private static (CityGame, int, int, int, int?) RoadPlanKey(CityGame game) =>
+        (game, game.MapVersion, game.Map.NavigationVersion, game.Map.TerrainVersion, game.Settlement?.Revision);
 
     public string Summary => $"{Name}: {Quote.Cells} valid, {Quote.Skipped} blocked, {Fmt.Money(Quote.Cost)}";
 }
@@ -240,6 +263,7 @@ public sealed partial class GameSession
             stroke is null ? road.Name : road.Name + " crossing";
         Preview = new(PlacementKind.Road, ActiveArea, Game.QuotePlannedRoad(cells, plan, road), name, Road: road,
             Cells: stroke?.ToHashSet(), ValidCells: plan.ToHashSet(), RoadStroke: stroke);
+        Preview.CacheRoadPlan(Game);
         Changed?.Invoke();
     }
 
@@ -402,6 +426,7 @@ public sealed partial class GameSession
             error is not null ? road.Name + ": " + error : hasGap ? road.Name + " line (gaps)" : road.Name + " line",
             Road: road, Cells: line.ToHashSet(),
             ValidCells: laid, RoadStroke: line);
+        Preview.CacheRoadPlan(Game);
         Changed?.Invoke();
     }
 

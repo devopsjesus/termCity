@@ -4522,6 +4522,12 @@ checkpoint before replaying retained inputs. Empty paused warm-up jobs publish
 only completed analysis caches, never actor state. Explicit quick-saves synchronize
 queued inputs before writing, so save-and-quit includes pending simulation time.
 
+Both full and combat-only settlement publications preserve the archer walk-height
+query/cache-hit diagnostics. Road-preview validity is replanned once when the game,
+map/navigation/terrain version or settlement revision changes, using the complete
+original stroke so bridge and grade rules remain intact. Cell highlights reuse
+that plan rather than retaining stale validity after an edit or replanning per cell.
+
 Siege scheduling uses the same speed-scaled 0.1-second accumulator and update
 cap as serial combat, including the epsilon at a tick boundary. Sub-tick inputs
 remain cheap to enqueue; first-wave creation and combat-only ticks no longer run
@@ -5773,7 +5779,7 @@ save/load/autosave guards and feedback. It has no Godot dependency.
 
 Accelerated default-rules gameplay regression tests cover two seeds on each random map size,
 using paid actions, no loans and a mid-play save/load. They take up to about an hour on large maps, so CI
-skips them (`--filter "Category!=Playthrough"`); run them locally. The target is the final 10,000-person milestone:
+skips them as part of the `Extended` test tier; run them locally. The target is the final 10,000-person milestone:
 
 ```bash
 dotnet test tests/TermCity.Tests/TermCity.Tests.csproj --filter 'Category=Playthrough' --logger 'console;verbosity=detailed'
@@ -7402,7 +7408,8 @@ plus growth buildings for every zone.
 ## Tests and CI
 
 ```bash
-dotnet test TermCity.slnx -c Release
+dotnet test TermCity.slnx -c Debug --filter "TestTier!=Extended"
+dotnet test TermCity.slnx -c Debug --filter "TestTier=Extended"
 dotnet test tests/TermCity.Tests/TermCity.Tests.csproj \
   --filter "FullyQualifiedName~GodotPresentationTests|FullyQualifiedName~CityScenarioTests"
 godot --headless --path godot -- --smoke-test --seed 42 --size large
@@ -7422,8 +7429,14 @@ Success prints `TERMCITY_GODOT_SMOKE_OK`; failures log an error and exit nonzero
 Headless tests supply a logical viewport; screenshots require a graphical display.
 
 CI runs on pull requests targeting main. Windows/Linux/macOS jobs build the complete Release
-solution and run tests without rebuilding. A Linux Godot .NET job builds the desktop project and
-runs headless engine checks. Unit coverage and engine checks are complementary.
+solution and run xUnit in Debug, excluding `TestTier=Extended`. That opt-in tier groups the
+guided playthrough, cave scouting observations, selected large-world generation and
+save/restart tests, and broad water and highway seed sweeps. PR CI keeps representative
+water and highway seeds and the San Francisco legacy-save migration; the remaining named-city
+migrations run in the extended tier. Run that tier locally with the second command above;
+omit the filter to run both tiers. The existing category filters still select individual playtests.
+A Linux Godot .NET job builds the desktop project and runs headless engine checks, independently
+of the xUnit filter.
 
 ## Export
 

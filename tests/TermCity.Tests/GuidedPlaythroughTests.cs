@@ -14,6 +14,7 @@ public class GuidedPlaythroughTests(ITestOutputHelper output)
 {
     [Theory]
     [Trait("Category", "Playthrough")]
+    [Trait("TestTier", "Extended")]
     [InlineData("480x288", 42)]
     [InlineData("560x336", 42)]
     [InlineData("large", 42)]

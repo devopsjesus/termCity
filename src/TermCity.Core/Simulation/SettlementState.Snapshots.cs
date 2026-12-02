@@ -166,6 +166,8 @@ public sealed partial class SettlementState
         _patrolStagingSide = source._patrolStagingSide;
         _patrolNavigationVersion = source._patrolNavigationVersion;
         ArcherReachabilityBuilds = source.ArcherReachabilityBuilds;
+        ArcherPostWalkHeightQueries = source.ArcherPostWalkHeightQueries;
+        ArcherPostWalkHeightCacheHits = source.ArcherPostWalkHeightCacheHits;
         DefenderStaticReachabilityBuilds = source.DefenderStaticReachabilityBuilds;
         EnemyTraversalSearchesStarted = source.EnemyTraversalSearchesStarted;
         EnemyTraversalPlanningPasses = source.EnemyTraversalPlanningPasses;
