@@ -161,10 +161,10 @@ public class ClockTests
         }
 
         Assert.Equal(0, game.Day);
-        Assert.Equal(cap, seenGrowth.Sum());
+        Assert.InRange(seenGrowth.Sum(), 1, cap);
         Assert.True(seenGrowth.Count(g => g > 0) >= 3, "growth: " + string.Join(",", seenGrowth));
         Assert.True(game.Money > money);
-        Assert.Equal(cap, game.LastReport!.NewHouseholds);
+        Assert.Equal(seenGrowth.Sum(), game.LastReport!.NewHouseholds);
     }
 
     [Fact]

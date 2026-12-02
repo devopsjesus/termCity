@@ -92,11 +92,16 @@ public class HeroEnemyTraversalTests(ITestOutputHelper output)
             $"Cannot cross platform {link.TopLanding} to {game.Hero.Position}; contains=" +
             game.HeroCollision!.Contains(link.TopLanding, (float)enemy.CollisionRadius, WorldScale.Feet((float)enemy.HeightFeet)));
         var route = enemy.Route.ToArray();
+        const int maxPlanningTicks = 1024;
+        int planningTicks = 0, movementTicks = 0;
         bool climbed = false;
-        for (int i = 0; i < 160; i++)
+        while (movementTicks < 160 && planningTicks < maxPlanningTicks)
         {
             var previous = enemy.WorldFeet(game.Map);
+            long passes = game.Settlement.EnemyTraversalPlanningPasses;
             game.Settlement!.Advance(game, .1);
+            if (game.Settlement.EnemyTraversalPlanningPasses != passes) planningTicks++;
+            else movementTicks++;
             Assert.InRange(Vector3.Distance(previous, enemy.WorldFeet(game.Map)), 0, .26f);
             if (enemy.IsClimbing)
             {
@@ -105,22 +110,29 @@ public class HeroEnemyTraversalTests(ITestOutputHelper output)
             }
             if (climbed && !enemy.IsClimbing && enemy.Elevation > .5f) break;
         }
+        Assert.True(planningTicks < maxPlanningTicks, "Ascent planning did not finish within the bounded budget.");
         Assert.True(climbed, $"Never climbed: {enemy.WorldFeet(game.Map)}, target {game.Hero!.Position}, link {link}");
         Assert.False(enemy.IsClimbing, $"Stopped at {enemy.WorldFeet(game.Map)}, progress={enemy.LadderProgress}, link={link}");
         Assert.InRange(enemy.WorldFeet(game.Map).Y, link.Top.Y - .03f, link.Top.Y + .03f);
         Assert.Equal(route, enemy.Route);
         game.Hero = null;
+        planningTicks = movementTicks = 0;
         bool descended = false;
-        for (int i = 0; i < 300 && (enemy.Elevation > .01f || enemy.IsClimbing); i++)
+        while (movementTicks < 300 && planningTicks < maxPlanningTicks &&
+            (enemy.Elevation > .01f || enemy.IsClimbing))
         {
             var previous = enemy.WorldFeet(game.Map);
+            long passes = game.Settlement.EnemyTraversalPlanningPasses;
             game.Settlement!.Advance(game, .1);
+            if (game.Settlement.EnemyTraversalPlanningPasses != passes) planningTicks++;
+            else movementTicks++;
             Assert.InRange(Vector3.Distance(previous, enemy.WorldFeet(game.Map)), 0, .26f);
             descended |= enemy.IsClimbing;
         }
         output.WriteLine($"Traversal {kind}, side={side}: planning passes={game.Settlement!.EnemyTraversalPlanningPasses}, " +
             $"worst={game.Settlement.EnemyTraversalPlanningWorstMilliseconds:F3}ms, " +
             $"probes={game.Settlement.EnemyTraversalWalkProbes}, cache hits={game.Settlement.EnemyTraversalConnectionCacheHits}");
+        Assert.True(planningTicks < maxPlanningTicks, "Descent planning did not finish within the bounded budget.");
         Assert.True(descended);
         Assert.False(enemy.IsClimbing, $"Descent stopped at {enemy.WorldFeet(game.Map)}, progress={enemy.LadderProgress}, " +
             $"mount={enemy.LadderMounting}, link={game.Settlement!.HeroLadders(game).FirstOrDefault(l => l.WallId == enemy.LadderWallId && l.Slot == enemy.LadderSlot)}");

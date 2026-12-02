@@ -48,7 +48,7 @@ public class BuildingStatusTests
         game.Budget.SetFunding(ServiceKind.Fire, 0.5);
         game.Touch();
         Assert.Equal(Rgb.Hex(0xffe066), CellInspector.Status(game, new Pos(80, 5))!.Color);
-        Assert.Equal("50% funded", CellInspector.Status(game, new Pos(80, 5), concise: true)!.Text);
+        Assert.Equal($"{0.5:P0} funded", CellInspector.Status(game, new Pos(80, 5), concise: true)!.Text);
         game.Budget.SetFunding(ServiceKind.Fire, 0);
         game.Touch();
         Assert.Equal("Inactive: no funding", CellInspector.Status(game, new Pos(80, 5))!.Text);

@@ -23,6 +23,53 @@ jobs:
           dotnet-version: 10.0.x
       - run: dotnet build TermCity.slnx -c Release
       - run: dotnet test TermCity.slnx -c Debug --filter "Category!=Playthrough"
+      - name: Install Windows Godot .NET and export templates
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $release = "https://github.com/godotengine/godot/releases/download/4.7.2-stable"
+          Invoke-WebRequest "$release/Godot_v4.7.2-stable_mono_win64.zip" -OutFile "$env:RUNNER_TEMP/godot.zip"
+          Expand-Archive "$env:RUNNER_TEMP/godot.zip" -DestinationPath "$env:RUNNER_TEMP/godot"
+          Invoke-WebRequest "$release/Godot_v4.7.2-stable_mono_export_templates.tpz" -OutFile "$env:RUNNER_TEMP/templates.zip"
+          Expand-Archive "$env:RUNNER_TEMP/templates.zip" -DestinationPath "$env:RUNNER_TEMP/templates"
+          $templates = "$env:APPDATA/Godot/export_templates/4.7.2.stable.mono"
+          New-Item -ItemType Directory -Force -Path $templates | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/templates/templates/*" -Destination $templates -Recurse
+          "GODOT_EXE=$env:RUNNER_TEMP/godot/Godot_v4.7.2-stable_mono_win64/Godot_v4.7.2-stable_mono_win64_console.exe" >> $env:GITHUB_ENV
+      - name: Export Windows game
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path godot/exports/windows | Out-Null
+          & $env:GODOT_EXE --headless --path godot --editor --import
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:GODOT_EXE --headless --path godot --export-release "Windows" exports/windows/termcity-godot.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check exported Windows startup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $player = (Resolve-Path godot/exports/windows/termcity-godot.exe).Path
+          Push-Location $env:RUNNER_TEMP
+          try {
+            & $player --headless --quit-after 1 -- --smoke-test --seed 42 --size large 2>&1 |
+              Tee-Object -FilePath "$env:RUNNER_TEMP/windows-export-smoke.log"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (!(Select-String -Path "$env:RUNNER_TEMP/windows-export-smoke.log" -SimpleMatch "TERMCITY_GODOT_STARTUP_OK" -Quiet)) {
+              throw "Exported Windows game did not complete startup."
+            }
+          } finally {
+            Pop-Location
+          }
+      - name: Upload Windows game
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: termcity-windows-x64
+          path: godot/exports/windows/
+          if-no-files-found: error
+          retention-days: 14
 
   godot:
     name: Godot desktop smoke

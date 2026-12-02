@@ -5912,9 +5912,9 @@ internal static class GodotSmoke
                 $"tooltip='{savePathLabel.TooltipText}'.");
         }
         Require(!savePathLabel.IsVisibleInTree(), "Quick-save path must be hidden during gameplay.");
-        Require(status.Text.StartsWith(CellInspector.Summary(session.Game, session.Cursor), StringComparison.Ordinal) &&
-            status.Text.Contains("Selection 3x1 (3 cells)", StringComparison.Ordinal),
-            "Multi-cell selection details are not beside the cell details in the bottom status line.");
+        Require(session.Selection is { Width: 3, Height: 1 } &&
+            status.Text == $"Inspect: {CellInspector.Location(session.Game, session.Cursor)}",
+            "Multi-cell selection must retain a terrain-only bottom status line.");
         session.ClearSelection();
         session.PlaceCursor(originalCursor);
 
@@ -5935,9 +5935,9 @@ internal static class GodotSmoke
             !session.Prompt.Choices.Any(c => c.Label is "Budget" or "Report" or "Undo"),
             "Esc menu must focus on configuration rather than city actions.");
         CheckStatusPath();
-        Require(status.Text == $"Seed {session.Game.Config.Seed} | {session.Game.Map.Width}x{session.Game.Map.Height}" &&
+        Require(status.Text == (session.HasCursor ? $"Inspect: {CellInspector.Location(session.Game, session.Cursor)}" : "") &&
             Math.Abs(status.GlobalPosition.X) < 1,
-            "Game menu seed and map dimensions must appear at the bottom left.");
+            "The game menu must retain terrain-only information at the bottom left.");
         Require(!session.Prompt!.Choices.Any(choice => choice.Label is "Back to game" or "Quit"),
             "Game menu must replace Back to game and Quit rows with footer actions.");
         var menuQuit = Descendants(host).OfType<Button>().Single(button => button.Name == "GameMenuQuit");
@@ -6024,8 +6024,7 @@ internal static class GodotSmoke
         await KeyEvent(Key.Enter);
         Require(session.Prompt is null, "Game menu Cancel must close the dialog without quitting.");
         Require(!savePathLabel.IsVisibleInTree() &&
-            status.Text.StartsWith(session.HasCursor ? CellInspector.Summary(session.Game, session.Cursor) : "Press F1 for HELP",
-                StringComparison.Ordinal),
+            status.Text == (session.HasCursor ? $"Inspect: {CellInspector.Location(session.Game, session.Cursor)}" : ""),
             "Closing the game menu must hide metadata and restore normal gameplay status.");
         OpenGameMenu(host);
         await Frames();
@@ -7307,11 +7306,10 @@ internal static class GodotSmoke
                 option.EmitSignal(Button.SignalName.Pressed);
                 await frames();
                 var coverageStatus = Descendants(host).OfType<Label>().Single(label => label.Name == "PeasantStatus");
-                Require(coverageStatus.IsVisibleInTree() &&
+                Require(!coverageStatus.IsVisibleInTree() &&
                     coverageStatus.Text == SidebarReport.ServiceStatus(session.Game, kind).Text &&
-                    coverageStatus.HorizontalAlignment == HorizontalAlignment.Right &&
-                    Math.Abs(coverageStatus.GetGlobalRect().End.X - host.Size.X) < 1,
-                    "Building submenus must show relevant service status at the bottom right.");
+                    coverageStatus.TooltipText == SidebarReport.ServiceStatusDetails(session.Game, kind),
+                    "Building submenus must keep service status out of the terrain-only footer.");
                 var capacityStats = Descendants(host).OfType<GridContainer>().Single(node => node.Name == "ConstructionStats");
                 var capacityLabels = capacityStats.GetChildren().OfType<PanelContainer>()
                     .Select(cell => cell.GetChild<Label>(0)).ToArray();

@@ -200,6 +200,7 @@ public partial class Main : Control
                     $"bounds={game.Settlement!.Bounds} goblins={game.Settlement.Enemies.Count} focus={settlementFocus}");
             if (_options.SmokeTest)
             {
+                GD.Print("TERMCITY_GODOT_STARTUP_OK");
                 Callable.From(RunSmokeTest).CallDeferred();
             }
             else if (_options.QuaterniusHouseTrial)
