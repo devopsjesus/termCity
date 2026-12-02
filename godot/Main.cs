@@ -526,8 +526,10 @@ public partial class Main : Control
             }
             if (_options.HeroPerformanceTest)
             {
-                await HeroPerformanceSmoke.Run(this, _options.CapturePath, requireSiege: !_options.HeroPeacetimePerformanceTest,
-                    exerciseLoadouts: _options.HeroRangedLoadouts);
+                await HeroPerformanceSmoke.Run(this, _options.CapturePath,
+                    requireSiege: !_options.HeroPeacetimePerformanceTest,
+                    exerciseLoadouts: _options.HeroRangedLoadouts,
+                    requireScouting: _options.HeroScoutingPerformanceTest);
                 Map.Perspective!.PrintBuildingMeshProfile("HeroComplete");
                 GD.Print("TERMCITY_HERO_PERFORMANCE_OK");
                 await QuitAfterAudio();

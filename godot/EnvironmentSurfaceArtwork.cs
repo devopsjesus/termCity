@@ -6,7 +6,7 @@ namespace TermCity.GodotApp;
 /// <summary>Original TermCity surface artwork, not imported Quaternius textures.</summary>
 internal static class EnvironmentSurfaceArtwork
 {
-    internal enum Surface { Grass, Earth, Water, Bark, Foliage }
+    internal enum Surface { Grass, Earth, Water, Bark, Foliage, Mud }
     internal const int Size = 512;
     internal sealed record Maps(byte[] AlbedoRoughness, byte[] Normal);
 
@@ -24,11 +24,14 @@ internal static class EnvironmentSurfaceArtwork
                 float u = (float)x / Size, v = (float)y / Size;
                 float broad = Field(u, v, 4, 4, 17);
                 float body = Field(u, v, 11, 11, 39);
-                pigment[at] = broad * .7f + body * .3f;
+                float grain = surface == Surface.Mud ? Field(u, v, 47, 47, 97) : 0;
+                pigment[at] = surface == Surface.Mud ? broad * .4f + body * .25f + grain * .35f :
+                    broad * .7f + body * .3f;
                 heights[at] = surface switch
                 {
                     Surface.Grass => .12f + broad * .12f + body * .07f,
                     Surface.Earth => Clods(u, v, 12, 12, 73) * .6f + broad * .17f,
+                    Surface.Mud => .12f + broad * .20f + body * .15f + grain * .18f,
                     Surface.Bark => Clods(u, v, 13, 3, 113) * .65f + Field(u, v, 22, 4, 51) * .13f,
                     Surface.Foliage => .1f + broad * .18f,
                     Surface.Water => .5f + MathF.Sin(MathF.Tau * (u * 3 + v * 2)) * .12f
@@ -48,6 +51,7 @@ internal static class EnvironmentSurfaceArtwork
         {
             Surface.Grass => (new Vector3(.25f, .34f, .14f), new Vector3(.43f, .49f, .24f)),
             Surface.Earth => (new Vector3(.34f, .27f, .18f), new Vector3(.53f, .44f, .31f)),
+            Surface.Mud => (new Vector3(.25f, .215f, .17f), new Vector3(.40f, .35f, .28f)),
             Surface.Water => (new Vector3(.12f, .28f, .32f), new Vector3(.19f, .39f, .42f)),
             Surface.Bark => (new Vector3(.24f, .18f, .12f), new Vector3(.43f, .33f, .22f)),
             Surface.Foliage => (new Vector3(.17f, .27f, .10f), new Vector3(.34f, .44f, .17f)),
@@ -69,7 +73,7 @@ internal static class EnvironmentSurfaceArtwork
                 };
                 Write(albedo, pixel, color, roughness);
                 float Sample(int sx, int sy) => heights[Wrap(sy, Size) * Size + Wrap(sx, Size)];
-                float relief = surface == Surface.Water ? 8 : 5;
+                float relief = surface == Surface.Water ? 8 : surface == Surface.Mud ? 16 : 5;
                 var normal = new Vector3((Sample(x - 1, y) - Sample(x + 1, y)) * relief,
                     (Sample(x, y - 1) - Sample(x, y + 1)) * relief, 1).Normalized();
                 Write(normals, pixel, normal * .5f + Vector3.One * .5f, 1);

@@ -1102,13 +1102,45 @@ public sealed partial class CityGame
                 for (int x = Math.Max(0, p.X - reach); x <= Math.Min(Map.Width - 1, p.X + reach); x++)
                     if (IsSettlementWall(x, y) || Map.BuildingAt(x, y) is not null || Map.ZoneAt(x, y) != ZoneType.None)
                         obstacles.Add(new(x, y));
-        if (obstacles.Count == 0) return plan;
-
         var planned = plan.ToDictionary(p => Map.Index(p.X, p.Y), _ => type);
-        var bounds = obstacles.Aggregate(CellRect.Single(obstacles.First()),
+        var bounds = plan.Aggregate(CellRect.Single(plan[0]),
             (area, p) => area.Union(CellRect.Single(p)));
+        int left = Math.Max(0, bounds.X - reach), top = Math.Max(0, bounds.Y - reach);
+        int right = Math.Min(Map.Width, bounds.X + bounds.Width + reach);
+        int bottom = Math.Min(Map.Height, bounds.Y + bounds.Height + reach);
+        bool checkGrade = new CellRect(left, top, right - left, bottom - top).Cells().Any(p =>
+            !Map.TerrainAt(p.X, p.Y).Buildable || TerrainSprite.Elevation(Map, p.X, p.Y) != 0);
+        if (!checkGrade && obstacles.Count == 0) return plan;
         var paths = RoadCurves.Extract(Map, (_, _) => false, planned)
             .Where(path => RoadCurves.Intersects(path, bounds, reach)).ToArray();
+        if (checkGrade)
+        {
+            var surface = new RoadMeshLayout(Map, paths);
+            foreach (var segment in plan.SelectMany(p => surface.AtCell(p.X, p.Y)).Distinct())
+            {
+                float length = System.Numerics.Vector2.Distance(segment.A, segment.B);
+                int steps = Math.Max(1, (int)Math.Ceiling(length / .25f));
+                var previous = segment.A;
+                float previousHeight = surface.HeightAt(previous);
+                for (int step = 1; step <= steps; step++)
+                {
+                    var point = System.Numerics.Vector2.Lerp(segment.A, segment.B, step / (float)steps);
+                    float height = surface.HeightAt(point);
+                    if (Math.Abs(height - previousHeight) >
+                        RoadRules.MaximumGrade * System.Numerics.Vector2.Distance(previous, point) + .00001f)
+                    {
+                        float grade = Math.Abs(height - previousHeight) /
+                            System.Numerics.Vector2.Distance(previous, point);
+                        error = $"Road grade exceeds {RoadRules.MaximumGrade * 100:0}% " +
+                            $"({grade * 100:0}% near {point.X:0.#},{point.Y:0.#}). Choose a gentler route.";
+                        return [];
+                    }
+                    previous = point;
+                    previousHeight = height;
+                }
+            }
+        }
+        if (obstacles.Count == 0) return plan;
         var geometry = new RoadGeometry(Map, paths);
         // Do not disturb legacy overlaps, but a new road or widening must not consume an occupied plot.
         return obstacles.Any(p => geometry.OverlapsCell(p.X, p.Y) &&
@@ -1287,7 +1319,8 @@ public sealed partial class CityGame
         if (Enumerable.Range(1, template.Width - 2).Any(dx => Enumerable.Range(1, template.Height - 2)
             .Any(dy => Map.HasRoad(origin.X + dx, origin.Y + dy))))
             return $"{template.Name} needs an open grassy center; remove roads inside the ring first.";
-        return null;
+        PlanRoad(template.Cells(origin), Map.Content.Roads.Get(template.RoadName), out var gradeError);
+        return gradeError;
     }
 
     public Quote QuoteRoadTemplate(RoadTemplate template, Pos origin) =>

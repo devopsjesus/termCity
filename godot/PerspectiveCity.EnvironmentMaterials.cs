@@ -98,11 +98,14 @@ public partial class PerspectiveCity
     {
         var grass = EnvironmentTextures(EnvironmentSurfaceArtwork.Surface.Grass);
         var earth = EnvironmentTextures(EnvironmentSurfaceArtwork.Surface.Earth);
+        var mud = EnvironmentTextures(EnvironmentSurfaceArtwork.Surface.Mud);
         var water = EnvironmentTextures(EnvironmentSurfaceArtwork.Surface.Water);
         material.SetShaderParameter("environment_grass", grass.AlbedoRoughness);
         material.SetShaderParameter("environment_grass_render_scale", (float)RenderScale);
         material.SetShaderParameter("environment_earth", earth.AlbedoRoughness);
         material.SetShaderParameter("environment_earth_normal", earth.Normal);
+        material.SetShaderParameter("environment_mud", mud.AlbedoRoughness);
+        material.SetShaderParameter("environment_mud_normal", mud.Normal);
         material.SetShaderParameter("environment_water", water.AlbedoRoughness);
         material.SetShaderParameter("environment_water_normal", water.Normal);
     }
@@ -217,6 +220,8 @@ public partial class PerspectiveCity
         uniform sampler2D shore_image : filter_linear, repeat_disable;
         uniform sampler2D environment_earth : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
         uniform sampler2D environment_earth_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+        uniform sampler2D environment_mud : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+        uniform sampler2D environment_mud_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
         uniform sampler2D environment_water : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
         uniform sampler2D environment_water_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
         uniform sampler2D natural_foundation_mask : filter_nearest, repeat_disable;
@@ -233,8 +238,9 @@ public partial class PerspectiveCity
         }
 
         void fragment() {
-            float grass_footprint = max(length(dFdx(terrain_world.xz)), length(dFdy(terrain_world.xz)))
-                * environment_grass_render_scale;
+            vec2 ground_dx = dFdx(terrain_world.xz);
+            vec2 ground_dy = dFdy(terrain_world.xz);
+            float grass_footprint = max(length(ground_dx), length(ground_dy)) * environment_grass_render_scale;
             vec3 world_normal = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
             if (natural_foundation_mask_enabled) {
                 vec2 mask_uv = (terrain_world.xz - natural_foundation_mask_bounds.xy)
@@ -251,6 +257,7 @@ public partial class PerspectiveCity
             vec4 surface = earth;
             vec3 detail_normal = earth_normal;
             float grass_grouping = 1.0;
+            float ground_wetness = 0.0;
             if (!water_surface && (kind == 1.0 || kind == 2.0)) {
                 environment_sample_grass(terrain_world.xz, grass_footprint, surface, detail_normal);
                 surface.rgb *= environment_grass_terrain_tint(terrain_world.y, world_normal.y);
@@ -290,22 +297,43 @@ public partial class PerspectiveCity
                         float lens = exp(-2.0 * (across * across / (width * width)
                             + along * along / (extent * extent)));
                         float fade = smoothstep(0.0, 0.18, phase) * (1.0 - smoothstep(0.78, 1.0, phase));
-                        surface.rgb = mix(surface.rgb, vec3(0.21, 0.43, 0.47), lens * fade * 0.32);
+                        surface.rgb = mix(surface.rgb, vec3(0.20, 0.53, 0.56), lens * fade * 0.32);
                         detail_normal.xy += (vec2(-tangent.y, tangent.x) * across / width
                             + tangent * along / extent) * lens * fade * 0.12;
                     }
                 }
             } else {
                 vec4 shore = texture(shore_image, (UV * 16.0 + 1.0) / 18.0);
-                float bank = environment_grass_edge(terrain_world.xz, smoothstep(0.03, 0.38, shore.r)) * shore.a;
-                bank *= 1.0 - smoothstep(0.05, 0.25, terrain_world.y);
+                float bank_height = shore.a * (1.0 - smoothstep(0.05, 0.25, terrain_world.y));
                 float sand = (1.0 - smoothstep(3.25, 3.5, shore.g)) * smoothstep(0.6, 0.7, shore.b);
                 sand = environment_grass_edge(terrain_world.xz, sand);
                 sand *= 1.0 - step(0.76, terrain_tint.a);
-                surface = mix(surface, earth * vec4(0.76, 0.83, 0.74, 1.0), bank);
-                surface = mix(surface, earth * vec4(1.40, 1.43, 1.34, 1.0), sand);
-                detail_normal = mix(detail_normal, earth_normal, max(bank, sand));
-                grass_grouping = mix(grass_grouping, 1.0, max(bank, sand));
+                if ((shore.r > 0.005 && bank_height > 0.0) || sand > 0.0) {
+                    vec2 bank_field = environment_grass_noise(terrain_world.xz / 0.65 + vec2(37.1, -8.4));
+                    float fine_weight = 1.0 - smoothstep(0.025, 0.08, grass_footprint);
+                    float fine = 0.0;
+                    if (fine_weight > 0.0)
+                        fine = (environment_grass_noise(terrain_world.xz / 0.14 + vec2(-17.3, 29.6)).x - 0.5)
+                            * fine_weight;
+                    float bank_start = 0.065 + (bank_field.x - 0.5) * 0.035;
+                    float bank = smoothstep(bank_start, bank_start + 0.07, shore.r - fine * 0.008) * bank_height;
+                    float soil_cover = max(bank, sand);
+                    float wet = smoothstep(0.16, 0.39, shore.r + (bank_field.y - 0.5) * 0.07);
+                    vec2 mud_uv = terrain_world.xz / 2.5;
+                    vec4 mud = textureGrad(environment_mud, mud_uv, ground_dx / 2.5, ground_dy / 2.5);
+                    vec3 mud_normal = textureGrad(environment_mud_normal, mud_uv,
+                        ground_dx / 2.5, ground_dy / 2.5).rgb * 2.0 - 1.0;
+                    mud_normal = normalize(vec3(mud_normal.xy * mix(0.65, 0.35, wet), mud_normal.z));
+                    vec4 bank_surface = vec4(mud.rgb * mix(vec3(1.0), vec3(0.62, 0.65, 0.68), wet),
+                        mix(mud.a, 0.63, wet));
+                    vec4 sand_surface = vec4(mud.rgb * vec3(1.90, 1.95, 1.90) * mix(1.0, 0.68, wet),
+                        mix(0.98, 0.73, wet));
+                    surface = mix(surface, bank_surface, bank);
+                    surface = mix(surface, sand_surface, sand);
+                    detail_normal = mix(detail_normal, mud_normal, soil_cover);
+                    grass_grouping *= 1.0 - soil_cover;
+                    ground_wetness = wet * soil_cover;
+                }
             }
 
             // World-space grouping stays continuous even at categorical packet edges.
@@ -315,7 +343,7 @@ public partial class PerspectiveCity
             if (terrain_balanced && !water_surface) surface.rgb *= 0.98;
             ALBEDO = surface.rgb * terrain_tint.rgb;
             ROUGHNESS = surface.a;
-            SPECULAR = water_surface ? 0.38 : 0.16;
+            SPECULAR = water_surface ? 0.38 : mix(0.16, 0.28, ground_wetness);
             vec3 axis = abs(world_normal.x) < 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
             vec3 across = normalize(axis - world_normal * dot(axis, world_normal));
             vec3 along = cross(across, world_normal);

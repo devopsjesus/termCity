@@ -234,10 +234,12 @@ public sealed partial class GameSession
         _previewMenu = CaptureMenu() ?? _selectedMenu;
         road ??= Game.DefaultRoad;
         var stroke = SelectedWaterCrossing();
-        Preview = stroke is null
-            ? new(PlacementKind.Road, ActiveArea, Game.QuoteRoad(ActiveArea, road), road.Name, Road: road)
-            : new(PlacementKind.Road, ActiveArea, Game.QuoteRoad(stroke, road), road.Name + " crossing", Road: road,
-                Cells: stroke.ToHashSet(), ValidCells: Game.PlanRoad(stroke, road).ToHashSet(), RoadStroke: stroke);
+        var cells = stroke ?? ActiveArea.Cells().ToArray();
+        var plan = Game.PlanRoad(cells, road, out var error);
+        string name = error is not null ? road.Name + ": " + error :
+            stroke is null ? road.Name : road.Name + " crossing";
+        Preview = new(PlacementKind.Road, ActiveArea, Game.QuotePlannedRoad(cells, plan, road), name, Road: road,
+            Cells: stroke?.ToHashSet(), ValidCells: plan.ToHashSet(), RoadStroke: stroke);
         Changed?.Invoke();
     }
 

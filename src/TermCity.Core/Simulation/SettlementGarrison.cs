@@ -225,6 +225,8 @@ public sealed partial class SettlementState
     private readonly List<DefenderStaticReachability> _defenderStaticReachability = [];
     internal int DefenderStaticReachabilityBuilds { get; private set; }
     internal int ArcherReachabilityBuilds { get; private set; }
+    internal int ArcherPostWalkHeightQueries { get; private set; }
+    internal int ArcherPostWalkHeightCacheHits { get; private set; }
     private int _defenderPathNavigation = -1, _defenderPathTowerState;
 
     private void RefreshDefenderPathCells(CityGame game)
@@ -259,6 +261,18 @@ public sealed partial class SettlementState
         if (!_defenderPathCells.TryGetValue(cell, out var cached))
             _defenderPathCells[cell] = cached = (GroundPassable(game, cell), WallWalkSupport(cell));
         return cached;
+    }
+
+    private float ArcherPostWalkHeight(CityGame game, WallComponent wall)
+    {
+        if (_defenderWalkHeights.TryGetValue(wall.Id, out float height))
+        {
+            ArcherPostWalkHeightCacheHits++;
+            return height;
+        }
+        height = WallDamageLayout.ActorWalkHeight(wall, game.Map);
+        _defenderWalkHeights[wall.Id] = height;
+        return height;
     }
 
     private bool DefenderInteriorCell(CityGame game, Pos cell)
@@ -615,9 +629,12 @@ public sealed partial class SettlementState
             .SelectMany(PatrolSpots).Distinct().Select(ArcherPostAt)
             .Where(post => post.HasValue).Select(post => post!.Value);
 
-    private static float ArcherPostHeight(CityGame game, ArcherPost post) =>
-        TerrainSprite.Elevation(game.Map, post.Support.Cell.X, post.Support.Cell.Y) +
-        WallDamageLayout.ActorWalkHeight(post.Support, game.Map);
+    private float ArcherPostHeight(CityGame game, ArcherPost post)
+    {
+        ArcherPostWalkHeightQueries++;
+        return TerrainSprite.Elevation(game.Map, post.Support.Cell.X, post.Support.Cell.Y) +
+            ArcherPostWalkHeight(game, post.Support);
+    }
 
     private bool ArcherPostReserved(CityGame game, SettlementDefender unit, ArcherPost post)
     {
@@ -669,7 +686,7 @@ public sealed partial class SettlementState
                 var at = new Pos(barrier / 2 % game.Map.Width, barrier / 2 / game.Map.Width);
                 var support = barrier % 2 != 0 ? DefenderPathCell(game, at).Support : null;
                 var point = support is null ? new System.Numerics.Vector2(at.X + .5f, at.Y + .5f) : WallWalkPoint(at, support);
-                float height = support is null ? 0 : WallDamageLayout.ActorWalkHeight(support, game.Map);
+                float height = support is null ? 0 : ArcherPostWalkHeight(game, support);
                 bool occupied = false;
                 foreach (var other in DefenderList)
                     if (other.Id != unit.Id && Math.Abs(other.Elevation - height) < .3f &&
@@ -842,6 +859,8 @@ public sealed partial class SettlementState
         if (game.Paused || seconds <= 0) return;
         RefreshDefenderPathCells(game);
         _defenderWalkHeights.Clear();
+        ArcherPostWalkHeightQueries = 0;
+        ArcherPostWalkHeightCacheHits = 0;
         var enemies = EnemyList.Select(enemy => enemy.Id).ToHashSet();
         foreach (var stale in _archerRangePosts.Keys.Where(id => !enemies.Contains(id)).ToArray())
             _archerRangePosts.Remove(stale);

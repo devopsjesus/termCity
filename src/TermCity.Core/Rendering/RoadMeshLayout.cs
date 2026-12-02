@@ -140,11 +140,13 @@ public sealed partial class RoadMeshLayout
                 }
             }
             var terrainHeights = heights.ToArray();
+            foreach (var (index, height) in deckHeights) heights[index] = height;
             for (int pass = 0; pass < 4; pass++)
             {
                 var smoothed = heights.ToArray();
                 for (int i = 1; i < heights.Count - 1; i++)
-                    smoothed[i] = (heights[i - 1] + heights[i] * 2 + heights[i + 1]) / 4;
+                    if (!deckHeights.ContainsKey(i))
+                        smoothed[i] = (heights[i - 1] + heights[i] * 2 + heights[i + 1]) / 4;
                 for (int i = 0; i < heights.Count; i++) heights[i] = smoothed[i];
                 if (path.Closed) heights[0] = heights[^1] = (heights[0] + heights[^1]) / 2;
             }
@@ -436,7 +438,8 @@ public sealed partial class RoadMeshLayout
         bool uniform = true;
         foreach (var segment in nearby)
         {
-            if (bridge && !segment.Bridge) continue;
+            if (bridge && !segment.Bridge && !nearby.Any(deck => deck.Bridge &&
+                ReferenceEquals(deck.Path, segment.Path) && ContainsRibbon(deck.Corridor, point))) continue;
             var delta = segment.B - segment.A;
             float t = Math.Clamp(Vector2.Dot(point - segment.A, delta) / delta.LengthSquared(), 0, 1);
             float distance = Vector2.DistanceSquared(point, segment.A + delta * t);

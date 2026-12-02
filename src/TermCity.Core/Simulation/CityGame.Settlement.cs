@@ -99,6 +99,50 @@ public sealed partial class CityGame
         return ActionResult.Ok($"Debug: started wave {Settlement.WaveNumber} with {swarmSize} goblins, replacing the previous swarm.");
     }
 
+    public ActionResult DebugStageSiegeEnemy(int enemyId, Pos cell)
+    {
+        if (DebugSiegeError() is { } error) return ActionResult.Fail(error);
+        var settlement = Settlement!;
+        if (!Map.InBounds(cell.X, cell.Y) || settlement.Bounds.Contains(cell.X, cell.Y) ||
+            Map.Caves.Any(cave => cave.Reservation.Contains(cell)) ||
+            !Map.TerrainAt(cell.X, cell.Y).Buildable || Map.BuildingAt(cell.X, cell.Y) is not null ||
+            Map.FeatureAt(cell.X, cell.Y) is not null || Map.HasRoad(cell.X, cell.Y))
+            return ActionResult.Fail("The staged siege enemy must occupy clear, buildable land outside the settlement and caves.");
+        var enemy = settlement.EnemyList.FirstOrDefault(candidate =>
+            candidate.Id == enemyId && candidate.Health > 0 && !settlement.IsCaveScout(candidate.Id));
+        if (enemy is null) return ActionResult.Fail("Choose a living siege attacker, not a cave scout.");
+        double x = cell.X + 0.5, y = cell.Y + 0.5;
+        if (settlement.EnemyList.Any(other => other.Id != enemy.Id && other.Health > 0 &&
+            Math.Pow(x - other.X, 2) + Math.Pow(y - other.Y, 2) <
+            Math.Pow(enemy.CollisionRadius + other.CollisionRadius, 2)))
+            return ActionResult.Fail("The staged siege enemy would overlap another living enemy.");
+
+        enemy.X = enemy.PreviousX = x;
+        enemy.Y = enemy.PreviousY = y;
+        enemy.Elevation = enemy.PreviousElevation = 0;
+        enemy.LadderWallId = null;
+        enemy.LadderSlot = 0;
+        enemy.LadderProgress = 0;
+        enemy.LadderDescending = enemy.LadderMounting = false;
+        enemy.FallVelocity = 0;
+        enemy.PursuingHero = false;
+        enemy.HeroTarget = default;
+        enemy.Route = [cell];
+        enemy.RouteIndex = 0;
+        enemy.WalkDistance = enemy.PreviousWalkDistance = 0;
+        enemy.MotionInitialized = true;
+        enemy.TraversalPlan = null;
+        enemy.TraversalSearch = null;
+        enemy.TraversalConnections.Clear();
+        enemy.AttackCooldown = enemy.BlockedSeconds = 0;
+        enemy.OrcAttacking = false;
+        enemy.OrcAttackSeconds = enemy.PreviousOrcAttackSeconds = 0;
+        settlement.Revision++;
+        NotifyStateChanged();
+        SiegeChanged?.Invoke();
+        return ActionResult.Ok($"Debug: staged siege enemy {enemy.Id} at {cell} for the hero performance fixture.");
+    }
+
     public ActionResult DebugRemoveGoblins()
     {
         if (DebugSiegeError() is { } error) return ActionResult.Fail(error);
@@ -553,7 +597,7 @@ public static partial class SettlementDebugSetup
     }
 
     public static Pos Apply(CityGame game, bool siege = false, BaileyGateSide gateSide = BaileyGateSide.Right,
-        int? wallWidth = null, int? wallHeight = null)
+        int? wallWidth = null, int? wallHeight = null, bool caveAdjacent = false)
     {
         if (!CityGame.DebugToolsAvailable) throw new InvalidOperationException("Settlement presets require a Debug build.");
         if (game.LoadedFromSave || game.SimulationStarted || game.Settlement is not null ||
@@ -568,15 +612,59 @@ public static partial class SettlementDebugSetup
             ? new[] { (Width: requestedWidth, Height: requestedHeight) }
             : siege ? new[] { (64, 64), (56, 56), (48, 48), (40, 40), (36, 36) } :
                 new[] { (64, 64), (56, 56), (48, 48), (40, 40), (36, 36) };
+        var selectedGateSide = gateSide;
+        if (caveAdjacent)
+            foreach (var (width, height) in sizes)
+            {
+                foreach (var cave in game.Map.Caves)
+                {
+                    foreach (int turn in new[] { 0, 1, 3, 2 })
+                    {
+                        foreach (int shift in new[] { 0, -8, 8, -16, 16, -24, 24 })
+                        {
+                            var caveSide = (BaileyGateSide)(((int)cave.Facing + turn) % 4);
+                            var rock = cave.Reservation;
+                            CellRect bounds = caveSide switch
+                            {
+                                BaileyGateSide.Right => new(rock.Right + GameMap.CaveFoundingClearance + 1,
+                                    cave.Mouth.Y - height / 2 + shift, width, height),
+                                BaileyGateSide.Left => new(rock.X - GameMap.CaveFoundingClearance - width,
+                                    cave.Mouth.Y - height / 2 + shift, width, height),
+                                BaileyGateSide.Bottom => new(cave.Mouth.X - width / 2 + shift,
+                                    rock.Bottom + GameMap.CaveFoundingClearance + 1, width, height),
+                                _ => new(cave.Mouth.X - width / 2 + shift,
+                                    rock.Y - GameMap.CaveFoundingClearance - height, width, height),
+                            };
+                            var approachGate = caveSide switch
+                            {
+                                BaileyGateSide.Right => BaileyGateSide.Left,
+                                BaileyGateSide.Left => BaileyGateSide.Right,
+                                BaileyGateSide.Bottom => BaileyGateSide.Top,
+                                _ => BaileyGateSide.Bottom,
+                            };
+                            if (game.SettlementPlacementError(bounds, approachGate) is not null ||
+                                game.QuoteSettlement(bounds, approachGate).Cost > game.Money ||
+                                siege && game.SettlementResidentialCapacity(bounds, approachGate) < 100) continue;
+                            chosen = bounds;
+                            selectedGateSide = approachGate;
+                            break;
+                        }
+                        if (chosen is not null) break;
+                    }
+                    if (chosen is not null) break;
+                }
+                if (chosen is not null) break;
+            }
         foreach (var (width, height) in sizes)
         {
+            if (chosen is not null) break;
             for (int y = 1; y + height < game.Map.Height && chosen is null; y++)
                 for (int x = 1; x + width < game.Map.Width; x++)
                 {
                     var bounds = new CellRect(x, y, width, height);
-                    if (game.SettlementPlacementError(bounds, gateSide) is not null) continue;
-                    if (game.QuoteSettlement(bounds, gateSide).Cost > game.Money) continue;
-                    if (siege && game.SettlementResidentialCapacity(bounds, gateSide) < 100) continue;
+                    if (game.SettlementPlacementError(bounds, selectedGateSide) is not null) continue;
+                    if (game.QuoteSettlement(bounds, selectedGateSide).Cost > game.Money) continue;
+                    if (siege && game.SettlementResidentialCapacity(bounds, selectedGateSide) < 100) continue;
                     chosen = bounds;
                     break;
                 }
@@ -586,7 +674,7 @@ public static partial class SettlementDebugSetup
             throw new DebugSettlementSiteUnavailableException(wallWidth is { } w && wallHeight is { } h
                 ? $"No affordable {w}x{h} enclosure with dry, reachable starter sites fits this map. Choose smaller walls or a different map."
                 : "No affordable enclosure with dry, reachable starter sites fits this map.");
-        var result = game.FoundSettlement(area, gateSide);
+        var result = game.FoundSettlement(area, selectedGateSide);
         if (!result.Success) throw new InvalidOperationException(result.Message);
         if (siege)
         {

@@ -46,6 +46,37 @@ public class DebugSiegeControlsTests
         Assert.Equal(saved, SaveGameStore.Serialize(SaveGameStore.Deserialize(saved)));
     }
 
+    [Fact]
+    public void PerformanceFixtureStagesOneLivingAttackerOnClearExteriorLand()
+    {
+        if (!CityGame.DebugToolsAvailable) return;
+        var game = CityGame.New(new GameConfig { Seed = 42 });
+        SettlementDebugSetup.Apply(game, siege: true);
+        var settlement = game.Settlement!;
+        var enemy = settlement.Enemies.First(candidate => candidate.Health > 0);
+        int centerY = settlement.Bounds.Y + settlement.Bounds.Height / 2;
+        var cell = (from dy in Enumerable.Range(-20, 41)
+                    from dx in Enumerable.Range(12, 40)
+                    let candidate = new Pos(settlement.Bounds.Right + dx, centerY + dy)
+                    where game.Map.InBounds(candidate.X, candidate.Y) &&
+                        game.Map.TerrainAt(candidate.X, candidate.Y).Buildable &&
+                        game.Map.BuildingAt(candidate.X, candidate.Y) is null &&
+                        game.Map.FeatureAt(candidate.X, candidate.Y) is null &&
+                        !game.Map.HasRoad(candidate.X, candidate.Y) &&
+                        settlement.Enemies.Where(other => other.Id != enemy.Id && other.Health > 0).All(other =>
+                            Math.Pow(candidate.X + .5 - other.X, 2) + Math.Pow(candidate.Y + .5 - other.Y, 2) >=
+                            Math.Pow(enemy.CollisionRadius + other.CollisionRadius, 2))
+                    select candidate).First();
+        Assert.False(game.DebugStageSiegeEnemy(enemy.Id, new(settlement.Bounds.X, settlement.Bounds.Y)).Success);
+        Assert.True(game.DebugStageSiegeEnemy(enemy.Id, cell).Success);
+        Assert.Equal(cell.X + .5, enemy.X);
+        Assert.Equal(cell.Y + .5, enemy.Y);
+        Assert.Equal(enemy.X, enemy.PreviousX);
+        Assert.Equal(enemy.Y, enemy.PreviousY);
+        Assert.Equal(new[] { cell }, enemy.Route);
+        Assert.Equal(0, enemy.RouteIndex);
+    }
+
     [Theory]
     [InlineData(-1)]
     [InlineData(0)]

@@ -2,20 +2,42 @@ using System.Diagnostics;
 using Godot;
 using TermCity.Core.Rendering;
 using TermCity.Core.Simulation;
+using TermCity.Core.Util;
 using static TermCity.GodotApp.SettlementSmoke;
 
 namespace TermCity.GodotApp;
 
 internal static class HeroPerformanceSmoke
 {
-    public static async Task Run(Main host, string? capture, bool requireSiege = true, bool exerciseLoadouts = false)
+    public static async Task Run(Main host, string? capture, bool requireSiege = true, bool exerciseLoadouts = false,
+        bool requireScouting = false)
     {
         var session = host.Session;
         var game = session.Game;
         game.ProfileUpdates = true;
+        if (requireScouting)
+        {
+            Require(exerciseLoadouts && game.Config.CaveScouting && game.Config.PersistentEnemyCave &&
+                game.Map.Caves.Count > 0,
+                "Scouting hero performance requires ranged loadouts and seeded persistent caves.");
+            if (game.Settlement?.WaveNumber == 0)
+            {
+                var wave = game.DebugStartSiegeWave(24);
+                Require(wave.Success, $"Could not start the scouting performance siege: {wave.Message}");
+                GD.Print($"TERMCITY_HERO_SCOUTING_SIEGE {wave.Message}");
+            }
+        }
         Require(game.Hero is not null && game.Stats.Population >= 100 && game.Settlement is not null &&
             (!requireSiege || game.Settlement.Enemies.Count > 0),
             "Hero performance requires a populated settlement and, unless explicitly profiling peacetime, an active siege.");
+        if (requireScouting)
+        {
+            Require(exerciseLoadouts && game.Config.CaveScouting && game.Config.PersistentEnemyCave &&
+                game.Map.Caves.Count > 0,
+                "Scouting hero performance requires ranged loadouts and seeded persistent caves.");
+            GD.Print($"TERMCITY_HERO_SCOUTING_MAP bounds={game.Settlement!.Bounds} hero={game.Hero!.Position} " +
+                $"caves={string.Join(",", game.Map.Caves.Select(cave => $"{cave.Id}@{cave.Mouth.X},{cave.Mouth.Y}"))}");
+        }
         host.Map.SetPerspective(true);
         session.ClosePrompt();
         session.SelectHero();
@@ -40,9 +62,21 @@ internal static class HeroPerformanceSmoke
             Require(ready.Elapsed.TotalSeconds < 60, "Populated hero scene did not become ready.");
             await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
         }
-        VerifyGroundRetention(host);
-        VerifyHouseWindowRetention(host);
-        Require(session.ToggleHeroControl(), "The populated founder must be possessable.");
+        if (requireScouting)
+        {
+            Require(session.ToggleHeroControl(), "The populated founder must be possessable.");
+            await WaitForScouts(host);
+            await WaitForSimulationIdle(host);
+            await StageHeroInPerformanceLane(host, session, game, view);
+        }
+        else
+        {
+            VerifyGroundRetention(host);
+            VerifyHouseWindowRetention(host);
+            session.SelectHero(center: false);
+        }
+        if (!session.HeroControlled)
+            Require(session.ToggleHeroControl(), "The populated founder must be possessable.");
         var entry = Stopwatch.StartNew();
         await Frames(host);
         while (host.HeroPreparing)
@@ -52,6 +86,10 @@ internal static class HeroPerformanceSmoke
         }
         double entryReadyMilliseconds = entry.Elapsed.TotalMilliseconds;
         VerifyActorRigProjection(view);
+        if (requireScouting)
+            await AimAtVisibleEnemy(host, game, view, capture);
+        host.HeroLookSamples.Clear();
+        session.ResetHeroPerformanceSamples();
         game.Paused = false;
         long rangedShotsStart = game.Hero!.ShotSequence;
         var frames = new List<double>();
@@ -61,6 +99,8 @@ internal static class HeroPerformanceSmoke
         long lastCollisionVersion = view.HeroCollisionPacketVersion;
         var workerSamples = new List<(double Milliseconds, TermCity.Core.Session.SimulationTimings Costs)>();
         double peakBacklog = 0;
+        int peakEnemyHealthBars = 0;
+        int peakActiveScouts = 0, peakCaveNavigationWork = 0;
         int peakConstructionSites = game.ResidentialConstruction.Count, peakConstructionWorkers = 0;
         double worstFrame = 0, worstFrameAt = 0;
         view.EnableFrameTimings(host.GetViewport());
@@ -98,11 +138,19 @@ internal static class HeroPerformanceSmoke
                 collisionSamples.Add(view.LastHeroCollisionCapture);
                 lastCollisionVersion = view.LastHeroCollisionCapture.Version;
             }
+            peakEnemyHealthBars = Math.Max(peakEnemyHealthBars, host.Map.HeroEnemyHealthBarsDrawn);
             if (frames[^1] > worstFrame) { worstFrame = frames[^1]; worstFrameAt = duration.Elapsed.TotalSeconds; }
             previous = now;
             peakBacklog = Math.Max(peakBacklog, session.PendingSimulationSeconds);
             peakConstructionSites = Math.Max(peakConstructionSites, game.ResidentialConstruction.Count);
             peakConstructionWorkers = Math.Max(peakConstructionWorkers, view.ConstructionWorkersDrawn);
+            if (requireScouting && game.Settlement is { } scoutingSettlement)
+            {
+                peakActiveScouts = Math.Max(peakActiveScouts,
+                    scoutingSettlement.CaveScouts.Count(mission => mission.ScoutId.HasValue && !mission.Reported));
+                peakCaveNavigationWork = Math.Max(peakCaveNavigationWork,
+                    scoutingSettlement.CaveNavigationWorkLastStep);
+            }
             if (session.SimulationCompleted)
                 workerSamples.Add((session.LastBackgroundSimulationMilliseconds, session.LastSimulationTimings));
         }
@@ -136,6 +184,8 @@ internal static class HeroPerformanceSmoke
             $"orc-motion-cold={PerspectiveCity.OrcMotionLoadMilliseconds:0.00}ms " +
             $"collision-packet-version={view.HeroCollisionPacketVersion} " +
             $"ack-budget=100/250ms frame-budget=33.3ms " +
+            $"ack-worst-worker={session.WorstHeroAcknowledgementWorkerMilliseconds:0.00}ms " +
+            $"ack-worst-work={session.WorstHeroAcknowledgementWork} " +
             $"ack-frame-within-budget={ack95 <= 100 && samples[^1] <= 250 && frame95 <= 33.3} " +
             $"graphical={DisplayServer.GetName() != "headless"}");
         if (DisplayServer.GetName() != "headless")
@@ -148,8 +198,17 @@ internal static class HeroPerformanceSmoke
             GD.Print($"TERMCITY_HERO_RENDER_LATENCY response-p95={rendered[(int)(rendered.Length * .95)]:0.00}ms " +
                 $"look-p95={look[(int)(look.Length * .95)]:0.00}ms response-budget=100ms look-budget=33.3ms");
         }
-        GD.Print($"TERMCITY_HERO_ENEMY_HEALTH bars={host.Map.HeroEnemyHealthBarsDrawn} " +
+        GD.Print($"TERMCITY_HERO_ENEMY_HEALTH bars-peak={peakEnemyHealthBars} " +
             $"worst-draw={host.Map.HeroEnemyHealthWorstMilliseconds:0.00}ms");
+        GD.Print($"TERMCITY_HERO_SCOUTING required={requireScouting} active-peak={peakActiveScouts} " +
+            $"navigation-work-peak={peakCaveNavigationWork}");
+        if (requireScouting)
+        {
+            Require(peakEnemyHealthBars > 0,
+                "The scouting hero performance run must render at least one visible enemy health bar.");
+            Require(peakActiveScouts > 0 && peakCaveNavigationWork > 0,
+                "The scouting hero performance run must exercise a live scout and cave navigation work.");
+        }
         foreach (var sample in workerSamples.OrderByDescending(s => s.Milliseconds).Take(5))
             GD.Print($"TERMCITY_HERO_WORKER total={sample.Milliseconds:0.00}ms hero-siege={sample.Costs.Siege:0.00}ms " +
                 $"day={sample.Costs.Day:0.00}ms analysis={sample.Costs.Analysis:0.00}ms navigation={sample.Costs.Navigation:0.00}ms " +
@@ -192,6 +251,186 @@ internal static class HeroPerformanceSmoke
         if (peakBacklog >= 1) failures.Add($"Hero pending time reached {peakBacklog:0.000}s; budget is less than 1s.");
         GD.Print($"TERMCITY_HERO_BUDGET_RESULT within-budget={failures.Count == 0} failures={failures.Count}");
         if (failures.Count > 0) throw new PerformanceBudgetExceededException(string.Join(" ", failures));
+    }
+
+    private static async Task AimAtVisibleEnemy(Main host, CityGame game, PerspectiveCity view, string? capture)
+    {
+        var hero = game.Hero!;
+        var enemy = game.Settlement!.Enemies.FirstOrDefault(candidate =>
+            candidate.Health > 0 && !game.Settlement.IsCaveScout(candidate.Id) &&
+            view.RenderedEnemyPosition(candidate.Id) is not null &&
+            Math.Pow(candidate.X - hero.X, 2) + Math.Pow(candidate.Y - hero.Z, 2) < 64);
+        Require(enemy is not null, "The staged performance target must be a living, rendered siege enemy near the hero.");
+        var position = view.RenderedEnemyPosition(enemy!.Id)!.Value;
+        float targetYaw = MathF.Atan2((float)(hero.X - position.X), (float)(hero.Z - position.Z));
+        bool paused = game.Paused;
+        game.Paused = false;
+        host._Input(new InputEventMouseMotion
+        {
+            Relative = new((view.HeroLookYaw - targetYaw) / .0025f, 0),
+        });
+        await Frames(host);
+        game.Paused = paused;
+        await Frames(host);
+        if (view.TryEnemyHealthPoint(game.Settlement, enemy, out _) &&
+            host.Map.HeroEnemyHealthBarsDrawn > 0)
+        {
+            GD.Print($"TERMCITY_HERO_HEALTH_TARGET enemy={enemy.Id} kind={enemy.Kind}");
+            return;
+        }
+        await Capture(host, capture is null ? null : Path.ChangeExtension(capture, ".hero-target.png"));
+        throw new InvalidOperationException($"The staged enemy {enemy.Id} did not produce a visible health bar.");
+    }
+
+    private static async Task WaitForScouts(Main host)
+    {
+        var session = host.Session;
+        var originalSpeed = session.Game.Speed;
+        session.Game.Speed = GameSpeed.Fast;
+        var timer = Stopwatch.StartNew();
+        int navigationWorkObserved = 0;
+        while (true)
+        {
+            var settlement = session.Game.Settlement;
+            var activeMissions = settlement?.CaveScouts.Where(mission =>
+                mission.ScoutId.HasValue && !mission.Reported).ToArray() ?? [];
+            int activeScouts = activeMissions.Length;
+            int emergedScouts = activeMissions.Count(mission => mission.HasEmerged);
+            int exploringScouts = activeMissions.Count(mission => mission.HasEmerged && !mission.Returning);
+            int navigationWork = settlement?.CaveNavigationWorkLastStep ?? 0;
+            navigationWorkObserved += navigationWork;
+            if (activeScouts > 0 && emergedScouts > 0 && exploringScouts > 0 && navigationWorkObserved > 0)
+            {
+                session.Game.Speed = originalSpeed;
+                session.Game.Paused = true;
+                GD.Print($"TERMCITY_HERO_SCOUTING_PREFLIGHT active={activeScouts} emerged={emergedScouts} " +
+                    $"exploring={exploringScouts} " +
+                    $"navigation-work={navigationWorkObserved}");
+                return;
+            }
+            Require(timer.Elapsed.TotalSeconds < 20,
+                $"Cave scouting did not produce an emerged scout with navigation work: active={activeScouts} " +
+                $"emerged={emergedScouts} exploring={exploringScouts} navigation={navigationWork}.");
+            session.UpdateResponsive(.1);
+            await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+    }
+
+    private static async Task StageHeroInPerformanceLane(Main host, TermCity.Core.Session.GameSession session,
+        CityGame game, PerspectiveCity view)
+    {
+        var settlement = game.Settlement!;
+        var lane = FindPerformanceLane(game);
+        foreach (var cell in lane.Cells())
+        {
+            game.Map.ClearCell(cell.X, cell.Y);
+            game.Map.SetTerrain(cell.X, cell.Y, game.Map.Content.Terrains.Base);
+        }
+        game.Touch();
+        var target = settlement.Enemies.FirstOrDefault(enemy =>
+            enemy.Health > 0 && !settlement.IsCaveScout(enemy.Id)) ??
+            throw new InvalidOperationException("The scouting performance fixture has no living siege target.");
+        int centerX = lane.X + lane.Width / 2, centerY = lane.Y + lane.Height / 2;
+        var targetCell = lane.Cells()
+            .Where(cell => cell.X >= lane.X + 8 && cell.X <= lane.Right - 2 &&
+                cell.Y >= lane.Y + 2 && cell.Y <= lane.Bottom - 2)
+            .OrderBy(cell => Math.Abs(cell.X - centerX) + Math.Abs(cell.Y - centerY))
+            .FirstOrDefault(cell => settlement.Enemies.Where(other =>
+                other.Id != target.Id && other.Health > 0).All(other =>
+                Math.Pow(cell.X + .5 - other.X, 2) + Math.Pow(cell.Y + .5 - other.Y, 2) >=
+                Math.Pow(target.CollisionRadius + other.CollisionRadius, 2)));
+        Require(targetCell.X != 0, "The controlled performance lane must have room for a non-overlapping siege target.");
+        var staged = game.DebugStageSiegeEnemy(target.Id, targetCell);
+        Require(staged.Success, staged.Message);
+
+        var hero = game.Hero!;
+        typeof(HeroState).GetProperty(nameof(HeroState.Weapon))!.SetValue(hero, HeroWeapon.Bow);
+        float x = targetCell.X - 4.5f, z = targetCell.Y + .5f;
+        float ground = view.RenderedGroundHeight(game.Map, x, z);
+        var position = new System.Numerics.Vector3(x, ground + .325f, z);
+        var collision = view.CaptureHeroCollision(session, position);
+        Require(collision.Ready, "The controlled performance lane needs a ready collision capture.");
+        if (!TryClear(collision, position, out var clearPosition))
+        {
+            bool contained = collision.Contains(position, HeroState.Radius, HeroState.Height);
+            bool resolved = collision.TryResolvePenetration(position, HeroState.Radius, HeroState.Height, out var resolution);
+            throw new InvalidOperationException($"The controlled performance lane must provide a collision-clear hero position: " +
+                $"arena={lane} target={targetCell} position={position} ground={ground:0.000} bounds={collision.Bounds} " +
+                $"contains={contained} resolved={resolved} resolution={resolution} " +
+                $"resolution-clear={resolved && !collision.Contains(resolution, HeroState.Radius, HeroState.Height)}.");
+        }
+        SetHeroPosition(hero, clearPosition);
+        session.SetHeroCollision(collision);
+        view.Sync(session, host.Map.Size);
+        await WaitForSceneReady(host, view, "Controlled hero performance lane");
+        GD.Print($"TERMCITY_HERO_SCOUTING_STAGE arena={lane} target={target.Id}@{targetCell} " +
+            $"hero={clearPosition} active-scouts={settlement.CaveScouts.Count(mission => mission.ScoutId.HasValue && !mission.Reported)}");
+    }
+
+    private static CellRect FindPerformanceLane(CityGame game)
+    {
+        var settlement = game.Settlement!;
+        var bounds = settlement.Bounds;
+        int centerX = bounds.X + bounds.Width / 2, centerY = bounds.Y + bounds.Height / 2;
+        const int width = 28, height = 16, margin = 70;
+        var candidates = new[]
+        {
+            new CellRect(bounds.Right + margin, centerY - height / 2, width, height),
+            new CellRect(bounds.X - margin - width, centerY - height / 2, width, height),
+            new CellRect(centerX - width / 2, bounds.Bottom + margin, width, height),
+            new CellRect(centerX - width / 2, bounds.Y - margin - height, width, height),
+        };
+        foreach (var lane in candidates)
+        {
+            if (lane.X < 2 || lane.Y < 2 || lane.Right >= game.Map.Width - 2 ||
+                lane.Bottom >= game.Map.Height - 2 || Intersects(lane, bounds)) continue;
+            if (game.Map.Caves.Any(cave => Intersects(lane, cave.Reservation, padding: 3))) continue;
+            return lane;
+        }
+        throw new InvalidOperationException("No clear exterior area is available for the controlled hero performance lane.");
+
+        static bool Intersects(CellRect a, CellRect b, int padding = 0) =>
+            a.X <= b.Right + padding && a.Right + padding >= b.X &&
+            a.Y <= b.Bottom + padding && a.Bottom + padding >= b.Y;
+    }
+
+    private static async Task WaitForSimulationIdle(Main host)
+    {
+        var session = host.Session;
+        var timer = Stopwatch.StartNew();
+        while (session.BackgroundSimulationPending || session.PendingSimulationSeconds > 0)
+        {
+            Require(timer.Elapsed.TotalSeconds < 60, "The scouting simulation did not become idle before staging.");
+            session.UpdateResponsive(0);
+            await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+    }
+
+    private static async Task WaitForSceneReady(Main host, PerspectiveCity view, string label)
+    {
+        var timer = Stopwatch.StartNew();
+        while (!view.VisibleTerrainReady || view.ObjectStreamingPending || !view.PathPresentationReady)
+        {
+            Require(timer.Elapsed.TotalSeconds < 60, $"{label} did not become ready.");
+            await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+        await Frames(host);
+    }
+
+    private static bool TryClear(TermCity.Core.World.HeroCollisionWorld collision,
+        System.Numerics.Vector3 position, out System.Numerics.Vector3 clearPosition)
+    {
+        clearPosition = position;
+        if (collision.Contains(position, HeroState.Radius, HeroState.Height)) return true;
+        return collision.TryResolvePenetration(position, HeroState.Radius, HeroState.Height, out clearPosition) &&
+            collision.Contains(clearPosition, HeroState.Radius, HeroState.Height);
+    }
+
+    private static void SetHeroPosition(HeroState hero, System.Numerics.Vector3 position)
+    {
+        typeof(HeroState).GetProperty(nameof(HeroState.X))!.SetValue(hero, position.X);
+        typeof(HeroState).GetProperty(nameof(HeroState.Y))!.SetValue(hero, position.Y);
+        typeof(HeroState).GetProperty(nameof(HeroState.Z))!.SetValue(hero, position.Z);
     }
 
     private static void VerifyActorRigProjection(PerspectiveCity view)

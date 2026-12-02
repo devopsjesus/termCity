@@ -27,6 +27,7 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
     public bool CivicArtworkSmokeTest { get; init; }
     public bool HeroPerformanceTest { get; init; }
     public bool HeroPeacetimePerformanceTest { get; init; }
+    public bool HeroScoutingPerformanceTest { get; init; }
     public bool HeroRangedLoadouts { get; init; }
     public bool HeroLadderSmokeTest { get; init; }
     public bool HeroRangedSmokeTest { get; init; }
@@ -104,6 +105,7 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
           --residence-smoke-test Verify residential construction stages, picking and close-up artwork
           --civic-art-smoke-test Verify civic gallery and founder entry/interior/exit through the bailey hall
           --hero-performance-test Measure first-person input/frame latency in a populated siege
+          --hero-scouting-performance-test Measure hero/ranged performance with live cave scouting navigation
           --hero-peacetime-performance-test Measure first-person latency at an explicit saved location without requiring enemies
           --hero-ranged-loadouts Exercise sword, bow and fire bolt during a hero performance diagnostic
           --hero-ladder-smoke-test Verify automatic climbing, jumping aggro and enemy ladder pursuit
@@ -203,6 +205,7 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
         bool heroRangedSmokeTest = false;
         bool quaterniusBowTrial = false, quaterniusBowSmoke = false;
         bool heroPeacetimePerformanceTest = false;
+        bool heroScoutingPerformanceTest = false;
         bool heroRangedLoadouts = false;
         bool residenceSmokeTest = false;
         bool civicArtworkSmokeTest = false;
@@ -277,6 +280,7 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
                 continue;
             }
             if (argument is "--hero-prototype" or "--hero-playground" or "--hero-smoke-test" or "--residence-smoke-test" or "--civic-art-smoke-test" or "--hero-performance-test" or
+                "--hero-scouting-performance-test" or
                 "--hero-peacetime-performance-test" or "--hero-ladder-smoke-test" or "--hero-ranged-smoke-test")
             {
                 config = config with { HeroPrototype = true };
@@ -285,12 +289,16 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
                 if (argument == "--hero-smoke-test") { heroSmokeTest = true; smokeTest = true; }
                 if (argument == "--residence-smoke-test") { residenceSmokeTest = true; smokeTest = true; }
                 if (argument == "--civic-art-smoke-test") { civicArtworkSmokeTest = true; smokeTest = true; }
-                if (argument is "--hero-performance-test" or "--hero-peacetime-performance-test")
+                if (argument is "--hero-performance-test" or "--hero-scouting-performance-test" or "--hero-peacetime-performance-test")
                 {
-                    if (heroPerformanceTest && heroPeacetimePerformanceTest != (argument == "--hero-peacetime-performance-test"))
-                        throw new ArgumentException("Choose either siege or peacetime hero profiling.");
+                    bool peacetime = argument == "--hero-peacetime-performance-test";
+                    bool scouting = argument == "--hero-scouting-performance-test";
+                    if (heroPerformanceTest && (heroPeacetimePerformanceTest != peacetime ||
+                        heroScoutingPerformanceTest != scouting))
+                        throw new ArgumentException("Choose one hero performance workload.");
                     heroPerformanceTest = true; smokeTest = true;
-                    heroPeacetimePerformanceTest = argument == "--hero-peacetime-performance-test";
+                    heroPeacetimePerformanceTest = peacetime;
+                    heroScoutingPerformanceTest = scouting;
                 }
                 if (argument == "--hero-ladder-smoke-test") { heroLadderSmokeTest = true; smokeTest = true; }
                 if (argument == "--hero-ranged-smoke-test") { heroRangedSmokeTest = true; smokeTest = true; }
@@ -765,6 +773,12 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
             throw new ArgumentException("Enable the hero prototype before founding, not when loading an existing city.");
         if ((heroPerformanceTest || heroSmokeTest) && load && string.IsNullOrWhiteSpace(loadPath))
             throw new ArgumentException("Hero checkpoint benchmarks require an explicit --load path.");
+        if (heroScoutingPerformanceTest)
+        {
+            if (load || config.Scenario != CityScenario.Random)
+                throw new ArgumentException("--hero-scouting-performance-test requires a fresh random city.");
+            config = config.WithSettlementDefaults();
+        }
         if (heroPeacetimePerformanceTest && !load)
             throw new ArgumentException("Peacetime hero profiling requires an explicit --load checkpoint.");
         if (heroRangedLoadouts && !heroPerformanceTest)
@@ -810,6 +824,7 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
             HeroLadderSmokeTest = heroLadderSmokeTest,
             HeroRangedSmokeTest = heroRangedSmokeTest,
             HeroPeacetimePerformanceTest = heroPeacetimePerformanceTest,
+            HeroScoutingPerformanceTest = heroScoutingPerformanceTest,
             HeroRangedLoadouts = heroRangedLoadouts,
             Load = load, LoadPath = loadPath, Help = help, DumpMap = dump, FramesPerSecond = fps, ReducedMotion = reducedMotion,
             RenderQuality = renderQuality,

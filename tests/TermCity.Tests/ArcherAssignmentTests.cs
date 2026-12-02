@@ -62,6 +62,21 @@ public class ArcherAssignmentTests
     }
 
     [Fact]
+    public void ArcherPostWalkHeightsUseThePerStepCache()
+    {
+        var game = Battle(6);
+        var state = game.Settlement!;
+        state.AdvanceDefenders(game, .1);
+        Assert.True(state.ArcherPostWalkHeightQueries > 0);
+        Assert.True(state.ArcherPostWalkHeightCacheHits > 0);
+
+        state.Walls.First(wall => wall.IsTower && wall.Health > 0).Health = 0;
+        state.AdvanceDefenders(game, .1);
+        Assert.True(state.ArcherPostWalkHeightQueries > 0);
+        Assert.True(state.ArcherPostWalkHeightCacheHits > 0);
+    }
+
+    [Fact]
     public void ArchersRebalanceAfterDeathsAndConvergeOnTheLastSurvivor()
     {
         var game = Battle(4);
@@ -104,7 +119,13 @@ public class ArcherAssignmentTests
             });
         }
         state.AdvanceDefenders(game, .1);
-        Assert.Equal(4, state.Defenders.Select(unit => unit.TargetEnemyId).Distinct().Count());
+        var targetIds = state.Defenders.Select(unit => unit.TargetEnemyId).Distinct().Count();
+        Assert.True(targetIds == 4, $"Expected four covered threats, got {targetIds}. " +
+            $"Defenders: {string.Join("; ", state.Defenders.Select(unit =>
+                $"{unit.Id}@{unit.X:F1},{unit.Y:F1} z={unit.Elevation:F1} target={unit.TargetEnemyId} " +
+                $"goal={unit.PathTarget} path={unit.PathIndex}/{unit.Path.Count} retry={unit.PathRetrySeconds:F1}"))}. " +
+            $"Enemies: {string.Join("; ", state.Enemies.Select(enemy =>
+                $"{enemy.Id}:{enemy.Kind}@{enemy.X:F1},{enemy.Y:F1}"))}");
         var goals = state.Defenders.Select(unit => unit.PathTarget).Where(goal => goal is not null).ToArray();
         Assert.True(goals.Distinct().Count() >= 3);
         for (int tick = 0; tick < 800; tick++) state.AdvanceDefenders(game, .1);
@@ -174,7 +195,12 @@ public class ArcherAssignmentTests
             });
         for (int tick = 0; tick < 5; tick++) state.AdvanceDefenders(game, .1);
         var loads = state.Enemies.Select(e => state.Defenders.Count(u => u.TargetEnemyId == e.Id)).ToArray();
-        Assert.Equal(new[] { 8, 4, 2 }, loads);
+        Assert.True(loads.SequenceEqual(new[] { 8, 4, 2 }), $"Expected weighted loads [8, 4, 2], got " +
+            $"[{string.Join(", ", loads)}]. Defenders: {string.Join("; ", state.Defenders.Select(unit =>
+                $"{unit.Id}@{unit.X:F1},{unit.Y:F1} z={unit.Elevation:F1} target={unit.TargetEnemyId} " +
+                $"goal={unit.PathTarget} path={unit.PathIndex}/{unit.Path.Count} retry={unit.PathRetrySeconds:F1}"))}. " +
+            $"Enemies: {string.Join("; ", state.Enemies.Select(enemy =>
+                $"{enemy.Id}:{enemy.Kind}@{enemy.X:F1},{enemy.Y:F1}"))}");
         Assert.Equal(SiegeEnemies.TreeTroll.ThreatWeight, SiegeEnemies.MudTroll.ThreatWeight);
         Assert.Equal(SiegeEnemies.TreeTroll.ThreatWeight, SiegeEnemies.StoneTroll.ThreatWeight);
         var targets = state.Defenders.Select(u => u.TargetEnemyId).ToArray();

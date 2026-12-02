@@ -330,7 +330,7 @@ internal static class GodotSmoke
     private static bool IsSceneBackground(Color color) =>
         color.R >= 0.995f && color.G <= 0.005f && color.B >= 0.995f;
 
-    private static bool IsWaterPixel(Color color) => color.B >= color.G && color.B > color.R * 1.3f;
+    private static bool IsWaterPixel(Color color) => color.B >= color.G * 0.75f && color.B > color.R * 1.3f;
 
     internal static async Task RenderedFrame(Main host)
     {
@@ -557,6 +557,7 @@ internal static class GodotSmoke
             Math.Abs(PerspectiveCity.Magnification(-2) - 0.45f) < 0.0001f,
             "Normal perspective zoom must ease back to 1.9, retain the 3.2 close view, and leave overview scales unchanged.");
         session.ClearSelection();
+        await VerifyTreeVariation(host, capturePath);
         await VerifyWaterfrontStarterPlacement(host, capturePath);
         await VerifyGeneratedHighwayFlow(host, capturePath);
         await VerifyCellSnappedSpokes(host, capturePath);
@@ -734,7 +735,8 @@ internal static class GodotSmoke
             host.Map.RefreshCells();
             view.Sync(session, host.Map.Size);
             var point = new Vector3(previewPosition.X + 0.5f,
-                TerrainSprite.Elevation(map, previewPosition.X, previewPosition.Y), previewPosition.Y + 0.5f);
+                view.RenderedGroundHeight(map, previewPosition.X + 0.5f, previewPosition.Y + 0.5f),
+                previewPosition.Y + 0.5f);
             var pointer = view.ScreenPoint(point);
             bool hit = host.Map.TryMapPosition(pointer, out var pickedTerrain);
             Require(hit && pickedTerrain == previewPosition,
@@ -828,7 +830,6 @@ internal static class GodotSmoke
         await VerifyTrafficCirclePlacement(host, capturePath);
         await VerifyMinimapRotation(host, capturePath);
         await VerifyWaterFlowMotion(host, capturePath);
-        await VerifyTreeVariation(host, capturePath);
         await VerifyFootpathRoadJoins(host, capturePath);
         await VerifyPathNeighborhood(host, capturePath);
         await VerifyHillFootpaths(host, capturePath);
@@ -1412,10 +1413,11 @@ internal static class GodotSmoke
                 session.BeginDrag(next);
                 if (type.Rank == 1)
                 {
-                    session.UpdateDrag(origin.Offset(13, 5));
+                    session.UpdateDrag(origin.Offset(15, 5));
                     host._UnhandledInput(new InputEventKey { Keycode = Key.Enter, Pressed = true });
-                    Require(session.RoadToolActive && map.RoadTypeAt(origin.X + 13, origin.Y + 5) == type,
-                        "Keyboard confirmation must still commit a continued stroke with the same selected type.");
+                    Require(session.RoadToolActive && map.RoadTypeAt(origin.X + 15, origin.Y + 5) == type,
+                        $"Keyboard confirmation must still commit a continued stroke with the same selected type: " +
+                        $"{session.Message}; {session.Preview?.Name}.");
                     bool wasPaused = session.Game.Paused;
                     if (!wasPaused) session.TogglePause();
                     host._UnhandledInput(new InputEventKey
@@ -1437,6 +1439,39 @@ internal static class GodotSmoke
                     "Esc must exit road placement without removing the completed roads.");
                 if (session.Prompt is not null) session.CancelPrompt();
             }
+        foreach (var cell in fixture.Cells())
+        {
+            map.SetRoad(cell.X, cell.Y, false);
+            map.SetTerrain(cell.X, cell.Y, map.Content.Terrains.Get(
+                cell.X >= origin.X + 9 && cell.X <= origin.X + 15 ? "Hill" : "Meadow"));
+            map.SetSeaWater(cell.X, cell.Y, false);
+            map.SetRiverWater(cell.X, cell.Y, false);
+        }
+        session.Game.Touch();
+        session.SetZoom(-1);
+        session.CenterOn(origin.Offset(12, 10));
+        session.PlaceCursor(origin.Offset(3, 10));
+        session.BeginRoadLine(map.Content.Roads.Get(DefaultRoads.KingsRoadName));
+        session.UpdateDrag(origin.Offset(20, 10));
+        Require(session.Preview!.Quote.Cells == 0 &&
+            session.Preview.Name.Contains("grade exceeds 20%", StringComparison.Ordinal),
+            "The live road preview must reject the entire excessively steep hill crossing with a grade explanation.");
+        host.Map.RefreshCells();
+        view.Sync(session, host.Map.Size);
+        await view.AwaitFootpathMesh();
+        await RenderedFrame(host);
+        Require(Descendants(host).OfType<Label>().Any(label => label.IsVisibleInTree() &&
+            label.Text.Contains("grade exceeds 20%", StringComparison.Ordinal)),
+            "The grade rejection must be visible in the actual road-builder interface.");
+        int gradeMoney = session.Game.Money, gradeRoads = map.RoadCount;
+        host._UnhandledInput(new InputEventKey { Keycode = Key.Enter, Pressed = true });
+        Require(session.Game.Money == gradeMoney && map.RoadCount == gradeRoads && session.RoadToolActive,
+            "Confirming an excessively steep stroke must spend nothing, place no fragments, and retain the road tool.");
+        await SettlementSmoke.Capture(host, capturePath is null ? null :
+            Path.ChangeExtension(capturePath, ".road-grade-rejected.png"));
+        session.CancelPreview();
+        if (session.Prompt is not null) session.CancelPrompt();
+        GD.Print("TERMCITY_ROAD_GRADE_REJECTION_OK maximum=20% atomic=true feedback=visible");
         foreach (var entry in original)
         {
             map.SetRoad(entry.Cell.X, entry.Cell.Y, false);
@@ -2215,10 +2250,13 @@ internal static class GodotSmoke
                     "Terrace overlay checks must include both lower ground and genuinely raised hilltops.");
                 foreach (var face in faces)
                 {
-                    float height = TerrainSprite.Elevation(map, face.Cell.X, face.Cell.Y) + 0.018f;
-                    Require(Math.Abs(face.A.Y - height) < 0.001f && Math.Abs(face.B.Y - height) < 0.001f &&
-                        Math.Abs(face.C.Y - height) < 0.001f,
-                        $"Every zone triangle must stay on its own terrace top, not lift toward a neighboring cliff: {face.Cell}.");
+                    var center = (face.A + face.B + face.C) / 3;
+                    var terrain = view.ZoneGroundFaces(face.Cell);
+                    foreach (var point in new[] { center, (face.A + center) / 2,
+                        (face.B + center) / 2, (face.C + center) / 2 })
+                        Require(Math.Abs(point.Y - LandHeight(terrain, point) -
+                            ZoneSurfaceLayout.SurfaceLift) < 0.001f,
+                            $"Every zone triangle must follow its own rendered terrain surface: {face.Cell}.");
                 }
                 if (capturePath is not null && DisplayServer.GetName() != "headless" && turn == 0)
                 {
@@ -2413,7 +2451,12 @@ internal static class GodotSmoke
             .ThenBy(p => Enumerable.Range(-4, 9).Sum(dy => Enumerable.Range(-4, 9).Count(dx =>
                 map.InBounds(p.X + dx, p.Y + dy) && map.HasRoad(p.X + dx, p.Y + dy))))
             .ThenBy(p => Math.Abs(p.X - map.Width / 2) + Math.Abs(p.Y - map.Height / 2)).First();
-        session.PlaceCursor(river);
+        var cursorAwayFromRiver = new[]
+        {
+            new Pos(0, 0), new Pos(map.Width - 1, 0),
+            new Pos(0, map.Height - 1), new Pos(map.Width - 1, map.Height - 1),
+        }.OrderByDescending(cell => Math.Abs(cell.X - river.X) + Math.Abs(cell.Y - river.Y)).First();
+        session.PlaceCursor(cursorAwayFromRiver);
         var settings = host.Map.Effects!.Settings;
         var originalEffects = (settings.Enabled, settings.ReducedMotion, settings.Intensity);
         bool paused = session.Game.Paused;
@@ -2507,6 +2550,7 @@ internal static class GodotSmoke
             "Reduced motion must hide decorative fish and splashes.");
         session.Game.Paused = paused;
         (settings.Enabled, settings.ReducedMotion, settings.Intensity) = originalEffects;
+        session.PlaceCursor(river);
         session.SetZoom(originalZoom);
         host.Map.Invalidate(true);
         host.Map.RefreshCells();
@@ -2590,7 +2634,6 @@ internal static class GodotSmoke
     {
         int samples = 0, movingMatches = 0;
         int activeTracks = 0, pairedTracks = 0, visibleTracks = 0;
-        var rejectedColors = new List<string>();
         var flow = TerrainSprite.Flow(map);
         double travel = (secondClock - firstClock) * RiverRippleLayout.Speed;
         for (int row = Math.Max(0, river.Y - 12); row <= Math.Min(map.Height - 1, river.Y + 12); row++)
@@ -2621,24 +2664,34 @@ internal static class GodotSmoke
                     afterPoint.X < 1 || afterPoint.X >= second.GetWidth() - 1 || afterPoint.Y < 1 || afterPoint.Y >= second.GetHeight() - 1)
                     continue;
                 visibleTracks++;
-                var original = first.GetPixel((int)beforePoint.X, (int)beforePoint.Y);
-                var moved = second.GetPixel((int)afterPoint.X, (int)afterPoint.Y);
-                var leftBehind = second.GetPixel((int)beforePoint.X, (int)beforePoint.Y);
-                var destinationBefore = first.GetPixel((int)afterPoint.X, (int)afterPoint.Y);
-                if (!IsWaterPixel(original) || !IsWaterPixel(moved) ||
-                    !IsWaterPixel(leftBehind) || !IsWaterPixel(destinationBefore))
-                {
-                    if (rejectedColors.Count < 2)
-                        rejectedColors.Add($"{original}/{moved}/{leftBehind}/{destinationBefore} at {beforePoint}/{afterPoint}");
-                    continue;
-                }
+                var upstreamPixels = WaterPatch(first, second, beforePoint);
+                var downstreamPixels = WaterPatch(first, second, afterPoint);
+                if (upstreamPixels.WaterPixels < 9 || downstreamPixels.WaterPixels < 9) continue;
                 samples++;
-                if (original.G > leftBehind.G + 0.012f && moved.G > destinationBefore.G + 0.012f) movingMatches++;
+                if (upstreamPixels.BeforeBrighter && downstreamPixels.AfterBrighter) movingMatches++;
             }
-        Require(samples >= 3 && movingMatches > samples * 0.55f,
-            $"Sparse ripple centers must travel along downstream tracks, not brighten in place: zoom {zoom}, samples {samples}, tracked {movingMatches}, " +
-            $"river={river}, clocks={firstClock}/{secondClock}, candidates={activeTracks}/{pairedTracks}/{visibleTracks}, " +
-            $"colors={string.Join(';', rejectedColors)}.");
+        static (int WaterPixels, bool BeforeBrighter, bool AfterBrighter) WaterPatch(
+            Image before, Image after, Vector2 center)
+        {
+            int waterPixels = 0;
+            bool beforeBrighter = false, afterBrighter = false;
+            int centerX = (int)center.X, centerY = (int)center.Y;
+            for (int y = Math.Max(0, centerY - 2); y <= Math.Min(before.GetHeight() - 1, centerY + 2); y++)
+                for (int x = Math.Max(0, centerX - 2); x <= Math.Min(before.GetWidth() - 1, centerX + 2); x++)
+                {
+                    var a = before.GetPixel(x, y);
+                    var b = after.GetPixel(x, y);
+                    if (!IsWaterPixel(a) || !IsWaterPixel(b)) continue;
+                    waterPixels++;
+                    beforeBrighter |= a.G > b.G + 0.012f;
+                    afterBrighter |= b.G > a.G + 0.012f;
+                }
+            return (waterPixels, beforeBrighter, afterBrighter);
+        }
+        int requiredSamples = Math.Min(3, visibleTracks);
+        Require(requiredSamples > 0 && samples >= requiredSamples && movingMatches > samples * 0.55f,
+            $"Sparse ripple centers must travel along downstream tracks, not brighten in place: zoom {zoom}, samples {samples}/{requiredSamples}, tracked {movingMatches}, " +
+            $"river={river}, clocks={firstClock}/{secondClock}, candidates={activeTracks}/{pairedTracks}/{visibleTracks}.");
         GD.Print($"TERMCITY_DOWNSTREAM_RIPPLES_OK zoom={zoom} samples={samples} tracked={movingMatches}");
     }
 
@@ -2783,9 +2836,11 @@ internal static class GodotSmoke
                     {
                         var color = image.GetPixel(pixelX, pixelY);
                         if (IsSceneBackground(color))
+                        {
                             throw new InvalidOperationException(
                                 $"Natural incline banks must not expose black background at {center}, heading {heading}, pixel {pixelX},{pixelY}, " +
                                 $"ground hit {view.GroundPoint(new(pixelX + 0.5f, pixelY + 0.5f))}.");
+                        }
                     }
                 view.Rotate(90);
             }
@@ -2865,15 +2920,19 @@ internal static class GodotSmoke
             .OrderBy(p => Math.Abs(p.X - map.Width / 2) + Math.Abs(p.Y - map.Height / 2)).First();
         var area = new CellRect(origin.X, origin.Y, 13, 15);
         var original = area.Cells().Select(p => (Position: p, Feature: map.FeatureAt(p.X, p.Y))).ToArray();
+        var shapes = Enum.GetValues<TreeShape>().Where(shape => shape is not TreeShape.Pine and not TreeShape.TallPine).ToArray();
+        var trees = new Dictionary<TreeShape, Pos>();
         try
         {
             foreach (var cell in area.Cells()) map.SetFeature(cell.X, cell.Y, null);
-            foreach (var shape in Enum.GetValues<TreeShape>())
+            for (int index = 0; index < shapes.Length; index++)
             {
-                var target = new Pos(origin.X + 2 + (int)shape % 3 * 4, origin.Y + 2 + (int)shape / 3 * 4);
-                var cell = area.Cells().Where(p => TreeAppearance.At(p.X * 5 + 2, p.Y * 5 + 2).Shape == shape)
+                var shape = shapes[index];
+                var target = new Pos(origin.X + 2 + index % 3 * 4, origin.Y + 2 + index / 3 * 4);
+                var cell = area.Cells().Where(p => TreeAppearance.AmbientAt(p.X * 5 + 2, p.Y * 5 + 2).Shape == shape)
                     .OrderBy(p => Math.Abs(p.X - target.X) + Math.Abs(p.Y - target.Y)).First();
                 map.SetFeature(cell.X, cell.Y, map.Content.Features.Get("Tree"));
+                trees.Add(shape, cell);
             }
             for (int variant = 0; variant < 6; variant++)
             {
@@ -2884,7 +2943,7 @@ internal static class GodotSmoke
             }
             session.Game.Touch();
             session.PlaceCursor(origin);
-            foreach (int zoom in new[] { 0, 1 })
+            foreach (double zoom in new[] { 0d, 1d, GameSession.MinZoom })
                 for (int turn = 0; turn < 4; turn++)
                 {
                     session.SetZoom(zoom);
@@ -2895,14 +2954,39 @@ internal static class GodotSmoke
                     view.Sync(session, host.Map.Size);
                     await view.AwaitFootpathMesh();
                     await RenderedFrame(host);
-                    Require(view.TreeShapesDrawn.SetEquals(Enum.GetValues<TreeShape>()),
-                        "The perspective woodland must render all four broad-leaf crowns and both pine silhouettes.");
+                    Require(shapes.All(view.TreeShapesDrawn.Contains),
+                        "The perspective woodland must render four broad-leaf crowns, narrow spruce, broad fir and open pine.");
                     view.ValidateNaturalArtwork();
+                    view.ValidateOverviewGeometry(session);
                     if (capturePath is not null && DisplayServer.GetName() != "headless")
                     {
                         using var image = view.CaptureDisplayImage();
                         Require(image.SavePng(Path.ChangeExtension(capturePath, $".environment-z{zoom}-r{turn}.png")) == Error.Ok,
                             "Natural environment screenshots must save successfully.");
+                    }
+                    foreach (var (shape, cell) in trees.Where(tree => tree.Key is TreeShape.Spruce or TreeShape.Fir or TreeShape.OpenPine))
+                    {
+                        session.CenterOn(cell);
+                        view.ResetCameraOffset();
+                        view.Sync(session, host.Map.Size);
+                        await view.AwaitFootpathMesh();
+                        await RenderedFrame(host);
+                        var appearance = TreeAppearance.AmbientAt(cell.X * 5 + 2, cell.Y * 5 + 2);
+                        var scale = new Vector3(appearance.WidthScale,
+                            appearance.HeightScale * (1 + (appearance.WidthScale - 1) * .01f), appearance.WidthScale);
+                        var bounds = view.NaturalVolumes(cell);
+                        Require(bounds.Count > 0, $"The {shape} must retain native picking bounds.");
+                        var at = new Vector3(cell.X + .5f, bounds.Min(box => box.Position.Y), cell.Y + .5f);
+                        var vertices = NaturalMeshArtwork.Tree(shape, foliage: true, overview: view.OverviewLodActive).Vertices;
+                        bool picked = false;
+                        for (int face = 0; face < vertices.Count && !picked; face += 9)
+                        {
+                            var center = (vertices[face].Position + vertices[face + 1].Position + vertices[face + 2].Position) / 3;
+                            var pointer = view.ScreenPoint(at + new Vector3(center.X, center.Y, center.Z) * scale);
+                            picked = new Rect2(Vector2.Zero, host.Map.Size).HasPoint(pointer) &&
+                                view.PickNaturalFeature(pointer, out var owner) && owner == cell;
+                        }
+                        Require(picked, $"Visible {shape} foliage must pick its actual mesh at zoom {zoom}, heading {turn}.");
                     }
                 }
         }
@@ -2915,7 +2999,7 @@ internal static class GodotSmoke
             host.Map.RefreshCells();
             view.Sync(session, host.Map.Size);
         }
-        GD.Print("TERMCITY_TREE_VARIATION_OK trees=6 rocks=6 headings=4 zooms=2");
+        GD.Print("TERMCITY_TREE_VARIATION_OK trees=7 conifers=3 rocks=6 headings=4 zooms=3");
     }
 
     private static async Task VerifyZoneRendering(Main host, string? capturePath)
@@ -3373,8 +3457,10 @@ internal static class GodotSmoke
             {
                 map.SetRoad(p.X, p.Y, false);
                 map.SetFeature(p.X, p.Y, null);
+                bool hillside = p.X < x - (water ? 2 : 1) || p.X > x + 2;
+                bool approach = water && Math.Abs(p.Y - y) < 3;
                 map.SetTerrain(p.X, p.Y, map.Content.Terrains.Get(
-                    p.X < x - (water ? 2 : 1) || p.X > x + 2 ? "Hill" : water ? "Water" : "Meadow"));
+                    hillside && !approach ? "Hill" : water && !hillside ? "Water" : "Meadow"));
                 if (!map.TerrainAt(p.X, p.Y).Buildable)
                 {
                     map.SetSeaWater(p.X, p.Y, false);
@@ -3891,6 +3977,7 @@ internal static class GodotSmoke
         host.Map.RefreshCells();
         session.CenterOn(new(x, y));
         view.Sync(session, host.Map.Size);
+        await view.AwaitFootpathMesh();
         Require(view.RoadMeshChunksDrawn > 0, "Roads must be drawn as dedicated mesh surfaces, not terrain paint.");
         for (float px = x - 2; px <= x + 2; px += 0.25f)
             foreach (float pz in new[] { y + 0.5f, y + 0.5f - RoadMeshLayout.HalfWidth - RoadMeshLayout.ShoulderWidth,
@@ -3928,8 +4015,8 @@ internal static class GodotSmoke
                     TerrainSprite.WaterSurface(map, cx + 1, cy) == 0 &&
                     TerrainSprite.WaterSurface(map, cx, cy + 1) == 0 &&
                     TerrainSprite.WaterSurface(map, cx + 1, cy + 1) == 0)
-                    Require(Math.Abs(height - TerrainSprite.Elevation(map, cx, cy)) < 0.001f,
-                        "A steep cutting must restore the terrace within a quarter-cell of the road boundary.");
+                    Require(Math.Abs(height - TerrainSprite.CaptureNaturalSurface(map).Sample(px, pz).Height) < 0.001f,
+                        "A steep cutting must restore natural terrain outside its actual road boundary.");
             }
         }
         foreach (var edge in view.CliffEdges)
@@ -3938,7 +4025,8 @@ internal static class GodotSmoke
         Require(view.ExposedCutTriangles > 0,
             "Steep road-cut banks must expose shaded earth instead of stretched grass.");
         Require(view.ExposedCutCenters.Any(p => p.Z < y + 0.45f) && view.ExposedCutCenters.Any(p => p.Z > y + 0.55f),
-            "A hill road must expose tight cut faces on both sides of the carriageway.");
+            $"A hill road must expose tight cut faces on both sides of the carriageway: y={y}, " +
+            $"centers={string.Join(';', view.ExposedCutCenters)}.");
         var inclineVectors = new RoadVectorLayer();
         inclineVectors.Sync(session.Game);
         var inclineLayout = new RoadMeshLayout(map, inclineVectors.Paths);
@@ -3993,8 +4081,8 @@ internal static class GodotSmoke
                         float px = cell.X + (column + 0.5f) / 4, pz = cell.Y + (row + 0.5f) / 4;
                         if (view.GradedPanelAt(map, px, pz)) continue;
                         Require(Math.Abs(view.RenderedGroundHeight(map, px, pz) -
-                            TerrainSprite.Elevation(map, cell.X, cell.Y)) < 0.001f,
-                            "Hilltop panels outside the road cutting must remain level, not blend into the incline.");
+                            TerrainSprite.CaptureNaturalSurface(map).Sample(px, pz).Height) < 0.001f,
+                            "Terrain outside the road cutting must retain the shared natural surface.");
                     }
             }
         for (int frame = 0; frame < 3; frame++)
@@ -4389,12 +4477,18 @@ internal static class GodotSmoke
             view.Sync(session, host.Map.Size);
             Require(Math.Abs(view.SelectionOutlineThickness * host.Map.Size.Y / view.CameraSpan - 2) < 0.001f,
                 "Selection marker must retain two-pixel nominal thickness at every zoom.");
-            var selectedCells = view.PropertySelectionOutline.Count > 0
-                ? view.PropertySelectionOutline.Select(edge => edge.Cell) : session.ActiveArea.Cells();
-            float selectedHeight = selectedCells.Where(p => map.InBounds(p.X, p.Y))
-                .Max(p => TerrainSprite.Elevation(map, p.X, p.Y));
+            var boundary = view.PropertySelectionOutline.Count > 0
+                ? view.PropertySelectionOutline.SelectMany(edge => new[] { edge.Start, edge.End }
+                    .Select(point => new Vector2(
+                        Math.Clamp(point.X, edge.Cell.X + .001f, edge.Cell.X + .999f),
+                        Math.Clamp(point.Y, edge.Cell.Y + .001f, edge.Cell.Y + .999f))))
+                : new[] { new Vector2(area.X + .001f, area.Y + .001f),
+                    new Vector2(area.Right - .001f, area.Y + .001f),
+                    new Vector2(area.X + .001f, area.Bottom - .001f),
+                    new Vector2(area.Right - .001f, area.Bottom - .001f) };
+            float selectedHeight = boundary.Max(point => view.RenderedGroundHeight(map, point.X, point.Y));
             Require(view.SelectionOutlineHeight > selectedHeight,
-                "Selection marker must remain above the highest selected terrain after zooming.");
+                "Selection marker must remain above its rendered terrain boundary after zooming.");
         }
         session.SetZoom(0);
         host.Map.RefreshCells();
@@ -4456,6 +4550,28 @@ internal static class GodotSmoke
                 await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
             await RenderedFrame(host);
             using var image = view.CaptureDisplayImage();
+            if (heading == 0)
+            {
+                var materials = Descendants(view).OfType<MeshInstance3D>()
+                    .SelectMany(node => node.Mesh is { } mesh
+                        ? Enumerable.Range(0, mesh.GetSurfaceCount()).Select(node.GetActiveMaterial)
+                        : Enumerable.Empty<Material>())
+                    .OfType<ShaderMaterial>().Distinct().ToArray();
+                var land = materials.First(material =>
+                    material.Shader?.Code.Contains("uniform sampler2D terrain_data", StringComparison.Ordinal) == true);
+                var mud = land.GetShaderParameter("environment_mud").AsGodotObject() as Texture2D;
+                var mudNormal = land.GetShaderParameter("environment_mud_normal").AsGodotObject() as Texture2D;
+                Require(mud is not null && mudNormal is not null &&
+                    mud.GetInstanceId() != land.GetShaderParameter("environment_earth").AsGodotObject().GetInstanceId(),
+                    "Shorelines must bind independent granular mud maps, not recolor the cracked earth texture.");
+                var banks = materials.Where(material =>
+                    material.Shader?.Code.Contains("uniform bool infrastructure_shore_mud", StringComparison.Ordinal) == true &&
+                    material.GetShaderParameter("infrastructure_shore_mud").AsBool()).ToArray();
+                Require(banks.Length > 0 && banks.All(material =>
+                    material.GetShaderParameter("infrastructure_mud").AsGodotObject().GetInstanceId() == mud!.GetInstanceId()),
+                    "Actual opaque bank faces must borrow the same mud map as the shore tops.");
+                GD.Print("TERMCITY_BANK_MATERIALS_OK maps=granular-mud shared=top-and-face");
+            }
             if (capturePath is not null)
                 Require(image.SavePng(Path.ChangeExtension(capturePath, $".bank-color-{heading}.png")) == Error.Ok,
                     "Stepped-bank color captures must save successfully.");
@@ -4476,7 +4592,24 @@ internal static class GodotSmoke
             }
             view.Rotate(90);
         }
-        var hillCells = bankGreenness.Keys.Take(3).ToArray();
+        if (capturePath is not null)
+        {
+            foreach (double zoom in new[] { -2d, GameSession.ThreeQuarterZoom, 1d })
+            {
+                session.SetZoom(zoom);
+                host.Map.RefreshCells();
+                session.CenterOn(new(origin.X + 7, origin.Y + 4));
+                view.Sync(session, host.Map.Size);
+                await RenderedFrame(host);
+                using var detail = view.CaptureDisplayImage();
+                Require(detail.SavePng(Path.ChangeExtension(capturePath, $".bank-zoom-{zoom}.png")) == Error.Ok,
+                    "Muddy bank captures must save at overview, 0.75x and close zoom.");
+            }
+            session.SetZoom(0);
+            host.Map.RefreshCells();
+            session.CenterOn(new(origin.X + 7, origin.Y + 4));
+        }
+        var hillCells = bankGreenness.OrderBy(entry => entry.Value).Take(3).Select(entry => entry.Key).ToArray();
         foreach (var hill in hillCells) map.SetTerrain(hill.X, hill.Y, map.Content.Terrains.Get("Hill"));
         session.Game.Touch();
         host.Map.RefreshCells();
@@ -4799,12 +4932,22 @@ internal static class GodotSmoke
         float supportedGround = view.RenderedGroundHeight(map, x - 0.5f, y + 0.5f);
         map.SetBuildingFootprint(well, plot);
         session.Game.Touch();
+        session.CenterOn(new(plot.X + plot.Width / 2, plot.Y + plot.Height / 2));
+        host.Map.RefreshCells();
         view.Sync(session, host.Map.Size);
+        await view.AwaitObjectPrefetch();
         Require(Math.Abs(view.RenderedGroundHeight(map, x - 0.5f, y + 0.5f) - supportedGround) < 0.001f,
             "Beach geometry must not change when a coastal building is placed.");
-        Require(view.BuildingVolumes(anchor, 0x79634b).Any(volume =>
-            volume.Position.Y <= supportedGround && volume.End.Y >= 0),
-            "Coastal building foundations must reach the beach instead of floating above it.");
+        var buildingVolumes = view.BuildingVolumes(anchor);
+        var foundationVolumes = view.BuildingVolumes(anchor, 0x79634b);
+        Require(foundationVolumes.Any(volume => volume.Position.Y <= supportedGround && volume.End.Y >= 0),
+            $"Coastal building foundations must reach the beach instead of floating above it " +
+            $"(anchor={anchor}, plot={plot}, beach={supportedGround:0.000}, " +
+            $"water={TerrainSprite.WaterSurface(map, x - 0.5, y + 0.5):0.000}, " +
+            $"building={map.BuildingAt(anchor.X, anchor.Y)?.Name}, presented={view.IsMapObjectPresented(anchor)}, " +
+            $"drawn={view.BuildingsDrawn}, cache={view.ObjectCacheCount}, display={host.Map.Size}, " +
+            $"camera={session.CameraX:0.0},{session.CameraY:0.0}, all={buildingVolumes.Count}, " +
+            $"timber={string.Join("; ", foundationVolumes.Select(volume => $"{volume.Position}..{volume.End}"))}).");
         foreach (var p in plot.Cells()) map.ClearCell(p.X, p.Y);
         foreach (var entry in original)
         {

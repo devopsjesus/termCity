@@ -23,7 +23,7 @@ public class StandardHousingPilotTests(ITestOutputHelper output)
         if (noHero) arguments.Add("--no-hero");
         if (legacyHousing) arguments.Add("--legacy-housing");
         var config = GodotOptions.Parse(arguments.ToArray()).Config;
-        var game = TestCity.Flat(config: config with { MapWidth = 128, MapHeight = 128 });
+        var game = TestCity.Flat(config: config with { MapWidth = 192, MapHeight = 192 });
         foreach (int cell in game.Map.RoadCells.ToArray())
             game.Map.SetRoad(cell % game.Map.Width, cell / game.Map.Width, false);
         game.Touch();

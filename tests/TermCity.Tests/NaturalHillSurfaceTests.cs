@@ -393,6 +393,42 @@ public class NaturalHillSurfaceTests
     }
 
     [Theory]
+    [InlineData(16, 133)]
+    [InlineData(20, 132)]
+    public void RoundedNaturalShoulderIntersectionsDoNotLeaveHeightDiscontinuousTJunctions(int x, int z)
+    {
+        var game = CityGame.New(new GameConfig { Seed = 42, MapWidth = 320, MapHeight = 320 });
+        game.Map.SetPreviewElevationProfile(TerrainElevationProfile.Triple);
+        double[] xs = [17.503162, 17.652275, 17.80139, 17.950502, 18.099617, 18.24873,
+            18.397842, 18.546955, 18.696068, 18.845182, 18.994295];
+        double[] zs = [127.13913, 128.11768, 129.09624, 130.0748, 131.05334, 132.0319,
+            133.01047, 133.98901, 134.96758, 135.94614, 136.92468];
+        var path = new RoadPath(game.Map.Content.Roads.Get("King's Road"), true, false,
+            xs.Select(value => value * RoadCurves.CellWidth).ToArray(),
+            zs.Select(value => value * RoadCurves.CellHeight).ToArray());
+        var roads = new RoadMeshLayout(game.Map, [path]);
+        var triangles = roads.SupportCell(x, z).Triangles;
+        Assert.NotEmpty(triangles);
+        foreach (var point in triangles.Distinct())
+            for (int face = 0; face < triangles.Count; face += 3)
+                for (int edge = 0; edge < 3; edge++)
+                {
+                    var a = triangles[face + edge];
+                    var b = triangles[face + (edge + 1) % 3];
+                    var delta = new Vector2(b.X - a.X, b.Z - a.Z);
+                    double length = (double)delta.X * delta.X + (double)delta.Y * delta.Y;
+                    if (length == 0) continue;
+                    double t = (((double)point.X - a.X) * delta.X + ((double)point.Z - a.Z) * delta.Y) / length;
+                    if (t <= .001 || t >= .999) continue;
+                    double cross = delta.X * ((double)point.Z - a.Z) - delta.Y * ((double)point.X - a.X);
+                    if (cross * cross > length * 1e-10) continue;
+                    float height = (float)(a.Y + (b.Y - a.Y) * t);
+                    Assert.True(Math.Abs(point.Y - height) < .001f,
+                        $"Shoulder node {point} leaves a T-junction on {a}-{b}, edge height {height}.");
+                }
+    }
+
+    [Theory]
     [InlineData(42, 12.999636f, 35.94291f)]
     [InlineData(1, 22.5f, 76.36001f)]
     public void NaturalCombatRoadBoundaryCounterexamplesHavePhysicalGround(int seed, float x, float z)

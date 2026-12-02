@@ -507,6 +507,7 @@ internal sealed class RoadSurfaceMeshes
                 float expectedCellArea = 1;
                 var tint = tintAt?.Invoke(x, y) ?? Colors.White;
                 var shoreline = Shoreline(map, x, y);
+                conformEdges |= shoreline.Count > 1;
                 {
                     if (nearby.Length == 0)
                     {
@@ -643,6 +644,16 @@ internal sealed class RoadSurfaceMeshes
                     }
                     foreach (var surface in surfaces)
                         foreach (var point in surface.Polygon) edgePoints.Add(point);
+                    foreach (var shore in shoreEdges)
+                        foreach (var polygon in nearby.SelectMany(segment =>
+                            new[] { _polygons[segment].Corridor, _polygons[segment].Road })
+                            .Concat(Remnants(map, x, y)))
+                            for (int edge = 0; edge < polygon.Length; edge++)
+                            {
+                                var hit = Geometry2D.SegmentIntersectsSegment(shore.A, shore.B,
+                                    polygon[edge], polygon[(edge + 1) % polygon.Length]);
+                                if (hit.VariantType == Variant.Type.Vector2) edgePoints.Add((Vector2)hit);
+                            }
                     foreach (var cell in new[] { (x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1) })
                     {
                         foreach (var polygon in Remnants(map, cell.Item1, cell.Item2))
@@ -1156,23 +1167,10 @@ internal sealed class RoadSurfaceMeshes
                 {
                     var delta = b - a;
                     if (delta.LengthSquared() < 0.00000001f) return;
-                    var cuts = new List<float> { 0, 1 };
-                    foreach (var point in SplitEdge(a, b))
-                        cuts.Add(Math.Clamp((point - a).Dot(delta) / delta.LengthSquared(), 0, 1));
-                    foreach (var polygon in nearby.SelectMany(s => new[] { _polygons[s].Corridor, _polygons[s].Road })
-                        .Concat(Remnants(map, x, y)))
-                        for (int i = 0; i < polygon.Length; i++)
-                        {
-                            var hit = Geometry2D.SegmentIntersectsSegment(a, b, polygon[i], polygon[(i + 1) % polygon.Length]);
-                            if (hit.VariantType != Variant.Type.Vector2) continue;
-                            var point = (Vector2)hit;
-                            cuts.Add(Math.Clamp((point - a).Dot(delta) / delta.LengthSquared(), 0, 1));
-                        }
-                    cuts.Sort();
-                    for (int i = 1; i < cuts.Count; i++)
+                    var points = SplitEdge(a, b);
+                    for (int i = 1; i < points.Length; i++)
                     {
-                        if (cuts[i] - cuts[i - 1] < 0.00001f) continue;
-                        var start = a.Lerp(b, cuts[i - 1]); var end = a.Lerp(b, cuts[i]);
+                        var start = points[i - 1]; var end = points[i];
                         bool excavated = CutForCell(x, y, (start + end) / 2);
                         float topA = LandSurface(x, y, start);
                         float topB = LandSurface(x, y, end);
@@ -1295,7 +1293,8 @@ internal sealed class RoadSurfaceMeshes
                     }
                     var normal = (topB - topA).Cross(lowA - topA).Normalized();
                     float shade = _litInfrastructure || normal.X + normal.Z < 0 ? 1 : 0.78f;
-                    var color = new Color(0x72 / 255f * shade, 0x5b / 255f * shade, 0x40 / 255f * shade);
+                    var color = new Color(0x72 / 255f * shade, 0x5b / 255f * shade, 0x40 / 255f * shade,
+                        kind == "shore" ? 0 : 1);
                     Face(topA, topB, lowB, lowA, color);
                     if (!belowRoad && kind != "shore") cutEdges.Add((a, b));
                     if (kind == "cut") cutCenters.Add((topA + topB + lowA + lowB) / 4);

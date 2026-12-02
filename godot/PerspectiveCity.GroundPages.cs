@@ -70,7 +70,8 @@ public partial class PerspectiveCity
             }
         }
         if (checkedChunks == 0) throw new InvalidOperationException("Ground batching validation needs visible terrain.");
-        if (!TerrainStudyNormalsCorrect) throw new InvalidOperationException("Batched ground surface normals are invalid.");
+        if (TerrainStudyNormalError is { } normalError)
+            throw new InvalidOperationException($"Batched ground surface normals are invalid: {normalError}");
         GD.Print($"TERMCITY_COMBINED_GROUND_OK chunks={checkedChunks} geometry=exact materials=preserved normals=valid");
         var retained = _mountedGroundChunks.First();
         var cachedMesh = _roadChunks[retained].Ground;

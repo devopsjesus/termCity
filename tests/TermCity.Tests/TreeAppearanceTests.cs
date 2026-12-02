@@ -86,7 +86,7 @@ public class TreeAppearanceTests(ITestOutputHelper output)
             var trees = Enumerable.Range(0, 24).SelectMany(x => Enumerable.Range(0, 24).Select(y =>
             {
                 int sx = x * 5 + 2, sy = y * 5 + 2;
-                var look = TreeAppearance.At(sx, sy);
+                var look = TreeAppearance.AmbientAt(sx, sy);
                 if (quantized) look = look with
                 {
                     WidthScale = .9f + CellHash.Pick(sx + 71, sy - 23, 5) * .05f,
@@ -124,10 +124,59 @@ public class TreeAppearanceTests(ITestOutputHelper output)
             Assert.Equal(appearance.Parts(), TreeAppearance.At(x, y).Parts());
             return appearance;
         })).ToArray();
-        Assert.Equal(Enum.GetValues<TreeShape>().Order(), trees.Select(tree => tree.Shape).Distinct().Order());
+        Assert.Equal(Enum.GetValues<TreeShape>().Where(shape => shape < TreeShape.Spruce).Order(),
+            trees.Select(tree => tree.Shape).Distinct().Order());
         Assert.InRange(trees.Count(tree => tree.IsPine), trees.Length / 4, trees.Length / 2);
         Assert.Equal(3, trees.Where(tree => !tree.IsPine).Select(tree => tree.Palette).Distinct().Count());
         Assert.True(trees.Select(tree => (tree.WidthScale, tree.HeightScale)).Distinct().Count() >= 20);
+    }
+
+    [Fact]
+    public void AmbientConifersAreBalancedDeterministicAndPreserveExistingDistribution()
+    {
+        var conifers = new Dictionary<TreeShape, int>();
+        for (int x = -48; x < 48; x++)
+            for (int y = -48; y < 48; y++)
+            {
+                var original = TreeAppearance.At(x, y);
+                var ambient = TreeAppearance.AmbientAt(x, y);
+                Assert.Equal(ambient, TreeAppearance.AmbientAt(x, y));
+                Assert.Equal(ambient.Parts(), TreeAppearance.AmbientAt(x, y).Parts());
+                Assert.Equal(original, ambient with { Shape = original.Shape });
+                Assert.Equal(original.IsPine, ambient.IsPine);
+                if (!original.IsPine)
+                {
+                    Assert.Equal(original, ambient);
+                    continue;
+                }
+                Assert.Contains(ambient.Shape, new[] { TreeShape.Spruce, TreeShape.Fir, TreeShape.OpenPine });
+                conifers[ambient.Shape] = conifers.GetValueOrDefault(ambient.Shape) + 1;
+            }
+        Assert.Equal(3, conifers.Count);
+        int total = conifers.Values.Sum();
+        Assert.All(conifers.Values, count => Assert.InRange(count, total * .28, total * .39));
+    }
+
+    [Fact]
+    public void AmbientConifersHaveDistinctNarrowBroadAndOpenCrownsWithinMeshBudgets()
+    {
+        var spruce = NaturalMeshArtwork.Tree(TreeShape.Spruce, foliage: true);
+        var fir = NaturalMeshArtwork.Tree(TreeShape.Fir, foliage: true);
+        var pine = NaturalMeshArtwork.Tree(TreeShape.OpenPine, foliage: true);
+        float Width(NaturalMeshArtwork mesh) => mesh.Vertices.Max(vertex => vertex.Position.X) -
+            mesh.Vertices.Min(vertex => vertex.Position.X);
+        float Bottom(NaturalMeshArtwork mesh) => mesh.Vertices.Min(vertex => vertex.Position.Y);
+        Assert.True(Width(fir) > Width(spruce) * 1.4f);
+        Assert.True(Bottom(pine) > Bottom(fir) + 1);
+        foreach (var shape in new[] { TreeShape.Spruce, TreeShape.Fir, TreeShape.OpenPine })
+        {
+            int detailed = NaturalMeshArtwork.Tree(shape, false).TriangleCount +
+                NaturalMeshArtwork.Tree(shape, true).TriangleCount;
+            int overview = NaturalMeshArtwork.Tree(shape, false, true).TriangleCount +
+                NaturalMeshArtwork.Tree(shape, true, true).TriangleCount;
+            Assert.InRange(detailed, 1, 3500);
+            Assert.True(overview < detailed / 2);
+        }
     }
 
     [Theory]

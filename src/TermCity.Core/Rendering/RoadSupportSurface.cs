@@ -160,15 +160,19 @@ public sealed partial class RoadMeshLayout
                 {
                     var delta = new Vector2(end.X - start.X, end.Z - start.Z);
                     double length = (double)delta.X * delta.X + (double)delta.Y * delta.Y;
+                    // Repeated natural-facet clipping has the same four-ULP bound as support queries.
+                    double rounding = 4 * (Math.Abs(delta.X) * Math.Max(Ulp(start.Z), Ulp(end.Z)) +
+                        Math.Abs(delta.Y) * Math.Max(Ulp(start.X), Ulp(end.X)));
                     var cuts = points.Select(point => (Point: point,
                         T: (((double)point.X - start.X) * delta.X + ((double)point.Z - start.Z) * delta.Y) / length))
                         .Where(cut => cut.T >= 0 && cut.T < 1 &&
                             Math.Abs(SupportPolygons.Cross(delta,
-                                new(cut.Point.X - start.X, cut.Point.Z - start.Z))) == 0)
+                                new(cut.Point.X - start.X, cut.Point.Z - start.Z))) <= rounding)
                         .OrderBy(cut => cut.T);
                     foreach (var cut in cuts)
                         if (boundary.Count == 0 || boundary[^1] != cut.Point) boundary.Add(cut.Point);
                 }
+                static float Ulp(float value) => MathF.BitIncrement(value) - value;
             }
             return cache.Store(cache.Cells, cell,
                 new(conformed.ToArray(), raw.Remnants.Select(polygon => polygon.ToArray()), raw.RoundedJoins));

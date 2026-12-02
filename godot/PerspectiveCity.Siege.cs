@@ -545,7 +545,7 @@ public partial class PerspectiveCity
                 climbGrip.Y = Math.Min(climbGrip.Y, ladder.Top.Y - WallDamageLayout.LadderRungSpacing);
                 var wrist = new Vector3(side * .35f, .42f, -.08f).Lerp(Local(climbGrip), climbAttachment);
                 var shoulder = new Vector3(side * .35f, .9f, 0);
-                var elbow = GodotVector(ClimbingPose.Elbow(Num(shoulder), Num(wrist), .26f, .26f, new(side, 0, .2f)));
+                var elbow = GodotVector(ClimbingPose.Elbow(Num(shoulder), Num(wrist), .3f, .3f, new(side, 0, .2f)));
                 Segment(shoulder, elbow, .15f, 0x66834c);
                 Segment(elbow, wrist, .13f, 0x66834c);
                 Part(wrist, new(.13f, .10f, .12f), 0x718c4e);

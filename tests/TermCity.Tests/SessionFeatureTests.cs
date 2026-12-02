@@ -320,6 +320,30 @@ public class SessionFeatureTests
     }
 
     [Fact]
+    public void SteepRoadRejectionIsExplainedInThePreviewAndKeepsTheToolActive()
+    {
+        var session = Session();
+        var map = session.Game.Map;
+        map.SetPreviewElevationProfile(TerrainElevationProfile.Triple);
+        foreach (var cell in new CellRect(40, 40, 11, 21).Cells())
+            map.SetTerrain(cell.X, cell.Y, map.Content.Terrains.Get("Hill"));
+        session.Game.Touch();
+        session.PlaceCursor(new(30, 50));
+        session.BeginRoadLine();
+        session.UpdateDrag(new(60, 50));
+        Assert.Contains("grade exceeds 20%", session.Preview!.Name);
+        Assert.Equal(0, session.Preview.Quote.Cells);
+        Assert.Empty(session.Preview.ValidCells!);
+        int money = session.Game.Money;
+        var result = session.ConfirmPreview();
+        Assert.False(result.Success);
+        Assert.Contains("grade exceeds 20%", result.Message);
+        Assert.Equal(money, session.Game.Money);
+        Assert.True(session.RoadToolActive);
+        Assert.All(Enumerable.Range(30, 31), x => Assert.False(map.HasRoad(x, 50)));
+    }
+
+    [Fact]
     public void ParallelRoadRejectionIsExplainedInTheLivePreviewAndKeepsTheToolActive()
     {
         var session = Session();

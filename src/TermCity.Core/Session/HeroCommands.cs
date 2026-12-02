@@ -26,6 +26,18 @@ public sealed partial class GameSession
     public bool HeroSelected { get; private set; }
     public event Action? HeroGeometryChanged;
 
+    public void ResetHeroPerformanceSamples()
+    {
+        _heroInputTimes.Clear();
+        _heroAcknowledgementSamples.Clear();
+        _heroRenderPending.Clear();
+        _heroRenderedSamples.Clear();
+        LastHeroAcknowledgementMilliseconds = 0;
+        WorstHeroAcknowledgementMilliseconds = 0;
+        WorstHeroAcknowledgementWorkerMilliseconds = 0;
+        WorstHeroAcknowledgementWork = default;
+    }
+
     public void SetHeroCollision(HeroCollisionWorld collision)
     {
         ArgumentNullException.ThrowIfNull(collision);

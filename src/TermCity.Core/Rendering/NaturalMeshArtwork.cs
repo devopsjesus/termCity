@@ -12,16 +12,17 @@ public sealed class NaturalMeshArtwork
 
     private NaturalMeshArtwork(List<NaturalMeshVertex> vertices) => Vertices = vertices.AsReadOnly();
 
+    private static readonly int TreeShapeCount = Enum.GetValues<TreeShape>().Length;
     private static readonly Lazy<NaturalMeshArtwork[]> Trees = new(() =>
-        Enumerable.Range(0, 24).Select(index => BuildTree((TreeShape)(index % 6),
-            foliage: index / 6 % 2 == 1, overview: index / 12 == 1)).ToArray());
+        Enumerable.Range(0, TreeShapeCount * 4).Select(index => BuildTree((TreeShape)(index % TreeShapeCount),
+            foliage: index / TreeShapeCount % 2 == 1, overview: index / (TreeShapeCount * 2) == 1)).ToArray());
     private static readonly Lazy<NaturalMeshArtwork[]> Rocks = new(() =>
         Enumerable.Range(0, 12).Select(index => BuildRock(index % 6, index >= 6)).ToArray());
 
     public static NaturalMeshArtwork Tree(TreeShape shape, bool foliage, bool overview = false)
     {
         if (!Enum.IsDefined(shape)) throw new ArgumentOutOfRangeException(nameof(shape));
-        return Trees.Value[(int)shape + (foliage ? 6 : 0) + (overview ? 12 : 0)];
+        return Trees.Value[(int)shape + (foliage ? TreeShapeCount : 0) + (overview ? TreeShapeCount * 2 : 0)];
     }
 
     public static NaturalMeshArtwork Rock(int variant, bool overview = false)
@@ -34,6 +35,8 @@ public sealed class NaturalMeshArtwork
     {
         var builder = new Builder();
         int sides = overview ? 8 : 16;
+        bool clusteredConifer = shape is TreeShape.Spruce or TreeShape.Fir or TreeShape.OpenPine;
+        int foliageSides = clusteredConifer ? overview ? 6 : 12 : sides;
         // Retain the established crown placements and bounds, not their cuboid surfaces.
         var crowns = new TreeAppearance(shape, 1, 1, 0).Parts(overview: true).Skip(1).ToArray();
         if (foliage)
@@ -41,16 +44,16 @@ public sealed class NaturalMeshArtwork
             for (int i = 0; i < crowns.Length; i++)
             {
                 var crown = crowns[i];
-                if (shape is TreeShape.Pine or TreeShape.TallPine)
-                    builder.Pine(crown.Center, crown.Size, sides, i + (int)shape);
+                if (shape is TreeShape.Pine or TreeShape.TallPine or TreeShape.Spruce or TreeShape.Fir)
+                    builder.Pine(crown.Center, crown.Size, foliageSides, i + (int)shape);
                 else
-                    builder.Shell(crown.Center, crown.Size, sides, overview ? 4 : 10,
+                    builder.Shell(crown.Center, crown.Size, foliageSides, overview ? 4 : clusteredConifer ? 6 : 10,
                         i + (int)shape * 7, foliage: true);
             }
         }
         else
         {
-            bool pine = shape is TreeShape.Pine or TreeShape.TallPine;
+            bool pine = new TreeAppearance(shape, 1, 1, 0).IsPine;
             float radius = shape == TreeShape.Spreading ? .225f : .165f;
             float top = pine ? crowns[^1].Center.Y + crowns[^1].Size.Y * .35f : crowns[^1].Center.Y;
             builder.Tube([new(0, 0, 0), new(.025f, .32f, -.02f), new(-.035f, 1.5f, .025f),
@@ -67,13 +70,16 @@ public sealed class NaturalMeshArtwork
             for (int i = 0; i < crowns.Length; i++)
             {
                 var crown = crowns[i];
+                // The centered conifer leader is already threaded by the trunk.
+                if (clusteredConifer && crown.Center.X == 0 && crown.Center.Z == 0) continue;
                 float angle = i * 2.4f + (int)shape;
-                var end = crown.Center + new Vector3(MathF.Cos(angle) * crown.Size.X * .22f,
+                var end = clusteredConifer ? crown.Center : crown.Center + new Vector3(MathF.Cos(angle) * crown.Size.X * .22f,
                     -.04f, MathF.Sin(angle) * crown.Size.Z * .22f);
-                var start = new Vector3(0, Math.Min(end.Y - .3f, 1.55f + i * .38f), 0);
-                var elbow = Vector3.Lerp(start, end, .58f) - new Vector3(0, .16f, 0);
+                var start = new Vector3(0, clusteredConifer ? end.Y + (shape == TreeShape.Spruce ? .18f : -.32f) :
+                    Math.Min(end.Y - .3f, 1.55f + i * .38f), 0);
+                var elbow = Vector3.Lerp(start, end, .58f) - new Vector3(0, clusteredConifer ? .04f : .16f, 0);
                 builder.Tube([start, elbow, end], [radius * .65f, .07f, .025f], overview ? 6 : 10);
-                if (!overview)
+                if (!overview && !clusteredConifer)
                 {
                     var fork = end + new Vector3(-MathF.Sin(angle) * .23f, .26f, MathF.Cos(angle) * .23f);
                     builder.Tube([elbow, end, fork], [.065f, .035f, .012f], 8);

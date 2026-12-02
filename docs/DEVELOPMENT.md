@@ -11,6 +11,32 @@ tree trunks and foliage, weathered rocks, and continuous hill silhouettes.
 Other buildings and the terminal interface are outside this art revision.
 Original procedural material artwork is identified as such; it must not be
 represented as imported pack artwork.
+Ambient woodland retains its existing hashed positions, broad-leaf appearances
+and conifer frequency. An independent deterministic hash balances original narrow
+spruce, broad fir and open-crowned pine silhouettes within the existing conifer
+sites. Spruce and fir have staggered clustered boughs on connected branches;
+pine has a higher, open crown. Garden/building trees retain their previous
+appearances; no placeable-tree gameplay is added. Detailed and overview foliage
+share crown placements and heights, with cached mesh resources across palettes.
+Rendering, native picking and captured collision use the same emitted triangles;
+scout sight selects the corresponding ambient part descriptors.
+The Unity conifer listing is silhouette inspiration only: no pack meshes or
+textures are imported or reproduced. Focused `TreeAppearanceTests` and
+`OverviewTreeTests` cover distribution, silhouette differences, bounded geometry,
+closed surfaces and LODs. Native verification uses the perspective smoke's natural
+environment fixture across four rotations and two zooms, plus the existing
+large-random/populated perspective performance checks. The fixture also covers
+maximum zoom-out, centers each conifer for actual foliage-triangle picking,
+and runs before the bank fixtures so unrelated bank failures do not mask it.
+The 13 focused tests and Debug build pass. Native variation/picking passed all
+12 heading/zoom combinations; close and rotated captures were inspected.
+Shared native meshes retain exact render-array vertices, finite normals,
+mipmapped materials and zero-upload resource-identity remounts. Validate against
+the indexed render arrays, not `GetFaces()`'s snapped intermediate TriangleMesh.
+The broader smoke still fails the unchanged natural incline bank gap near
+`18.957018,136.68005`, heading 1, pixel `341,45`. Native opt-in overview-LOD
+transitions and large-random/populated performance remain for the final
+integrated run; these results are not an overall renderer-smoke pass.
 Ground and cave turf share the same low-contrast meadow variation at every zoom,
 including 0.75x and closer: deterministic, domain-warped world-space noise, with
 differently oriented broad/medium fields and subtle hue variation. There is no
@@ -33,8 +59,12 @@ bounded noise arithmetic supplies the visible variation.
 Grass-to-earth, sand and cave-clearing transitions use broad, world-anchored
 irregular feathering, preserving completely grass-covered and completely bare
 areas. A restrained slope/height tint warms and dries upland turf without
-changing flat lowland meadow. These shader refinements add no geometry/textures
-and preserve native resolution and antialiasing.
+changing flat lowland meadow. Grass-only refinements add no geometry/textures.
+Shorelines use shared original granular-mud albedo/roughness and normal maps,
+not the cracked/clod earth map. Soil coverage has restrained fine irregularity;
+wetness changes color, roughness and normal strength together. Closed bank
+faces borrow the same mud map, and sandy coasts use its uncracked grain with
+their own palette. Geometry, native resolution and antialiasing are preserved.
 The mouth's upper ceiling edge descends toward the entrance, rather than
 reshaping the hillside roof; deeper passage geometry and six-lane clearance remain intact.
 The entrance rock band has broad irregular relief framed by asymmetrical
@@ -77,6 +107,11 @@ the existing cell-local snap grid. Rounded fragments can overlap or acquire
 same-direction duplicate edges; reverse-edge set cancellation is not a valid
 union and can leave an open boundary. Retain hole partitioning, disjoint
 triangulation and the shared render/picking/support facets.
+Natural-facet clipping can move shoulder nodes a few float-coordinate ULPs off
+an otherwise shared edge. Facet stitching uses the same four-ULP bound as support
+queries and retains the shared vertex, including its height; exact collinearity
+can leave visible height-discontinuous T-junctions. Native terrain expectations
+sample emitted surfaces rather than obsolete flat logical hill elevations.
 
 ## Selected building inspection
 
@@ -2444,6 +2479,42 @@ The explicit peacetime performance mode profiles a saved location without
 requiring live enemies. The original `--hero-performance-test` still requires an
 active siege; both modes enforce the same latency/frame thresholds and identify
 their population, attacker count and rendering dimensions.
+Hero performance output samples `bars-peak` while hero control is active,
+before leaving control resets the live draw counter. A zero peak means no enemy
+health bars passed projection/visibility checks in that fixture and camera;
+use the focused hero smoke for the visible-bar assertion. Worker diagnostics
+also report navigation time and route-cache hits/misses, which should be
+interpreted in light of whether the fixture actually issues navigation work.
+
+The combined scouting diagnostic starts a 24-enemy Debug wave in a deterministic
+non-cave-adjacent settlement, waits until a cave scout is emerged and actively
+exploring, and requires a visible enemy health bar. It clears a 28x16 exterior
+lane and stages one living siege attacker there; the other siege actors and
+scout continue their real simulation. The staged attacker holds its lane
+waypoint; the scout is not moved. The enemy bar must still pass the normal
+camera, collision and occlusion checks:
+
+```bash
+godot --verbose --audio-driver Dummy --path godot -- --hero-scouting-performance-test --hero-ranged-loadouts --seed 42
+```
+
+Two initial graphical seed-42 runs reached the full 10-second measurement with
+one visible health bar, one active scout and peak cave-navigation work of 256
+units, but exceeded several budgets. The harness retained pending and collected
+input samples from pre-measurement preparation/aiming, allowing a delayed setup
+acknowledgement to inflate the measured worst case. It now resets those samples
+at the timed-window boundary.
+
+Two subsequent graphical runs passed every budget. Acknowledgement p95/worst
+were 30.06/129.25 ms and 28.37/118.57 ms (100/250 ms budgets); frame p95 was
+29.09/28.45 ms (33.3 ms); rendered-response p95 was 48.47/47.44 ms (100 ms);
+and look p95 was 28.63/28.16 ms (33.3 ms). Both runs drew one enemy health bar,
+observed one active scout and recorded 256 units of cave-navigation work. Peak
+backlog was 0.107 s (<1 s). End-of-run population was 96; the fixture passed its
+100-person precondition before setup. Frame worsts were 128.31/118.44 ms; the
+defined frame threshold is p95. The cleanup performance item is complete. The
+run also prints the simulation-worker timing associated with the worst
+acknowledgement to help diagnose any future outlier.
 
 ### Hero ranged loadouts
 
@@ -7054,6 +7125,12 @@ with at least a 0.35-unit drop between banks is bridged when its span is no more
 than eight world cells, rather than following a steep descent and ascent.
 Bridge shape is derived from the same centerline edges and grade query;
 logical roads, construction cost rules and saved road layers remain unchanged.
+New road plans are limited to a 20% centerline grade, sampled from the proposed
+`RoadMeshLayout` at 0.25-world-unit intervals. `CityGame.PlanRoad` is shared by
+quotes, previews, commits and road-template validation, so an over-grade stroke
+is rejected atomically before spending; existing saved roads are not rewritten.
+Bridge deck grades remain pinned during smoothing, and new approaches must also
+meet the same limit.
 Deck edges have solid 0.12-unit vertical fascia following the exact top mesh,
 not an infinitely thin sheet. Railings use thicker 0.13-by-0.18-unit members and
 posts spaced two world cells along each continuous span, with restrained
@@ -7107,9 +7184,10 @@ with eight updates per second and one active cell per roughly eight distance ste
 Deterministic per-wave offsets vary arrival intervals while preserving continuous tracks across
 cells and chunks; cluster sizes and brightness also vary. The float flow atlas retains full outlet
 distance so wave identities do not repeat at every eight-cell boundary.
-The coarse base-water texture stays stationary; most pixels do not animate. The existing
-muted water palette remains unchanged. All cached chunks use the same rendered
-flow clock, including chunks first revealed by panning.
+The coarse base-water texture stays stationary; most pixels do not animate. Sparse
+ripples use restrained teal highlights over the unchanged base-water texture.
+All cached chunks use the same rendered flow clock, including chunks first
+revealed by panning.
 Decorative river motion continues while gameplay is paused, without advancing the simulation.
 `RiverActivityLayout` schedules sparse, staggered splashes and fish jumps independently of
 simulation time. A bounded set of at most 24 open-water sites, one per eight-cell region,
@@ -7159,9 +7237,14 @@ Ground mesh surface markers keep water blue and land green independently of rast
 Perspective atlases disable baked shoreline sand/blending: mesh surface markers
 define the land/water boundary. The padded shoreline atlas stores continuous
 water density, coastal distance, beach strength and hill grass eligibility.
-Linear sampling and irregular feathering soften the earthy bank into meadow
-without introducing a square outer tint band. Hill eligibility and supported
-height gates preserve grass above the bank.
+Linear sampling and narrow, irregular material feathering join grassy soil to
+granular mud without a square outer tint band or detached muddy spots.
+The wet margin has a darker, smoother response than inland mud; this changes
+roughness and detail normals as well as color, not just a tint over cracked earth.
+Hill eligibility and supported height gates preserve grass above the bank.
+Opaque shoreline closing faces carry an alpha-zero material marker and borrow
+the ground's mud map; their shader does not output transparency. Road/cut
+materials, picking faces and all vertex positions remain unchanged.
 Only classified sea/ocean coasts have sandy beaches: selected 12-cell coastal
 regions extend sand up to 3.5 cells inland, with a 0.25-cell inland transition.
 The narrow water-edge slope is separate from the level sandy area. Rivers and

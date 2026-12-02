@@ -279,6 +279,7 @@ public partial class PerspectiveCity
             _naturalFoundationInfrastructure.Add(source, cached);
         }
         else if (cached.Shader.Code != code) cached.Shader.Code = code;
+        var mud = source == _cliffMaterial ? EnvironmentTextures(EnvironmentSurfaceArtwork.Surface.Mud) : null;
         foreach (var material in new[] { cached.Committed, cached.Proposed })
         {
             material.SetShaderParameter("infrastructure_albedo", source.AlbedoColor);
@@ -287,6 +288,8 @@ public partial class PerspectiveCity
             material.SetShaderParameter("infrastructure_has_texture", source.AlbedoTexture is not null);
             material.SetShaderParameter("infrastructure_texture",
                 source.AlbedoTexture is { } texture ? Variant.From(texture) : default);
+            material.SetShaderParameter("infrastructure_shore_mud", mud is not null);
+            if (mud is not null) material.SetShaderParameter("infrastructure_mud", mud.AlbedoRoughness);
         }
         SetNaturalFoundationMask(cached.Committed, _naturalFoundationMask is not null);
         cached.Proposed.SetShaderParameter("natural_foundation_mask_enabled", false);
@@ -360,9 +363,13 @@ public partial class PerspectiveCity
         uniform float infrastructure_roughness = 1.0;
         uniform float infrastructure_specular = 0.0;
         uniform bool infrastructure_has_texture = false;
+        uniform bool infrastructure_shore_mud = false;
+        uniform sampler2D infrastructure_mud : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
         varying vec4 infrastructure_tint;
+        varying vec3 infrastructure_world;
         void vertex() {
             infrastructure_tint = COLOR;
+            infrastructure_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
         }
         void fragment() {
             if (natural_foundation_mask_enabled) {
@@ -377,6 +384,17 @@ public partial class PerspectiveCity
             ALBEDO = color;
             ROUGHNESS = infrastructure_roughness;
             SPECULAR = infrastructure_specular;
+            // Shore markers change material only; the closing faces stay opaque and pickable.
+            if (infrastructure_shore_mud && infrastructure_tint.a < 0.5) {
+                vec3 world_normal = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+                vec2 uv = abs(world_normal.x) > abs(world_normal.z)
+                    ? infrastructure_world.zy : infrastructure_world.xy;
+                vec4 mud = texture(infrastructure_mud, uv / 2.5);
+                float wet = 1.0 - smoothstep(0.0, 0.25, infrastructure_world.y);
+                ALBEDO = mud.rgb * mix(vec3(1.0), vec3(0.62, 0.65, 0.68), wet);
+                ROUGHNESS = mix(mud.a, 0.63, wet);
+                SPECULAR = mix(0.16, 0.28, wet);
+            }
         }
         """;
 }

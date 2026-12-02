@@ -217,7 +217,7 @@ public sealed partial class SettlementState
                     if (feature.Name == "Tree")
                     {
                         if (!_scoutTreeShapes.TryGetValue(cell, out var parts))
-                            _scoutTreeShapes[cell] = parts = TreeAppearance.At((int)((x + .5f) * 5), (int)((y + .5f) * 5)).Parts();
+                            _scoutTreeShapes[cell] = parts = TreeAppearance.AmbientAt((int)((x + .5f) * 5), (int)((y + .5f) * 5)).Parts();
                         if (parts.Any(part => Hit(start, end, origin + part.Center, part.Size))) return $"tree={x},{y}";
                     }
                     else

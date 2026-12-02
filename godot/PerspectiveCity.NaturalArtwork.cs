@@ -16,7 +16,8 @@ public partial class PerspectiveCity
 
     private void NaturalTree(Vector3 at, Pos? anchor = null)
     {
-        var appearance = TreeAppearance.At((int)(at.X * 5), (int)(at.Z * 5));
+        var appearance = anchor is null ? TreeAppearance.AmbientAt((int)(at.X * 5), (int)(at.Z * 5)) :
+            TreeAppearance.At((int)(at.X * 5), (int)(at.Z * 5));
         TreeShapesDrawn.Add(appearance.Shape);
         _capturingBuilding?.TreeShapes.Add(appearance.Shape);
         _objectCapture?.Trees.Add(appearance.Shape);
@@ -161,17 +162,20 @@ public partial class PerspectiveCity
         {
             if (!_buildingMeshes.TryGetValue(id, out var mesh) || mesh.GetSurfaceCount() != 1)
                 throw new InvalidOperationException("Natural artwork must retain one actual shared mesh surface per model.");
-            var faces = mesh.GetFaces();
-            if (faces.Length != entry.Value.Geometry.Vertices.Count)
-                throw new InvalidOperationException("Native natural face counts differ from the render/collision descriptor.");
-            for (int i = 0; i < faces.Length; i++)
-            {
-                var point = entry.Value.Geometry.Vertices[i].Position;
-                if (!faces[i].IsFinite() || faces[i].DistanceSquaredTo(new(point.X, point.Y, point.Z)) > 1e-10f)
-                    throw new InvalidOperationException("Native natural faces differ from their shared picking/collision geometry.");
-            }
+            // GetFaces uses Godot's snapped TriangleMesh, not the exact render vertices.
             using var arrays = mesh.SurfaceGetArrays(0);
             var points = arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array();
+            var indices = arrays[(int)Mesh.ArrayType.Index].AsInt32Array();
+            if (indices.Length != entry.Value.Geometry.Vertices.Count)
+                throw new InvalidOperationException("Native natural face counts differ from the render/collision descriptor.");
+            for (int i = 0; i < indices.Length; i++)
+            {
+                var point = entry.Value.Geometry.Vertices[i].Position;
+                var native = points[indices[i]];
+                if (!native.IsFinite() || native.DistanceSquaredTo(new(point.X, point.Y, point.Z)) > 1e-10f)
+                    throw new InvalidOperationException($"Native natural faces differ from their shared picking/collision geometry: " +
+                        $"{entry.Key}, vertex={i}, native={native}, descriptor={point}.");
+            }
             var normals = arrays[(int)Mesh.ArrayType.Normal].AsVector3Array();
             if (normals.Length != points.Length || normals.Any(normal =>
                 !normal.IsFinite() || normal.LengthSquared() < .99f || normal.LengthSquared() > 1.01f))

@@ -25,4 +25,19 @@ public class OverviewTreeTests
             Assert.Equal(detailed, appearance.Parts());
         }
     }
+
+    [Theory]
+    [InlineData(TreeShape.Spruce)]
+    [InlineData(TreeShape.Fir)]
+    [InlineData(TreeShape.OpenPine)]
+    public void AmbientConiferLodRetainsCrownHeightAndSpread(TreeShape shape)
+    {
+        var detailed = NaturalMeshArtwork.Tree(shape, foliage: true).Vertices;
+        var overview = NaturalMeshArtwork.Tree(shape, foliage: true, overview: true).Vertices;
+        Assert.Equal(detailed.Max(vertex => vertex.Position.Y), overview.Max(vertex => vertex.Position.Y), 5);
+        Assert.Equal(detailed.Min(vertex => vertex.Position.Y), overview.Min(vertex => vertex.Position.Y), 5);
+        float detailedWidth = detailed.Max(vertex => vertex.Position.X) - detailed.Min(vertex => vertex.Position.X);
+        float overviewWidth = overview.Max(vertex => vertex.Position.X) - overview.Min(vertex => vertex.Position.X);
+        Assert.InRange(overviewWidth / detailedWidth, .85f, 1.15f);
+    }
 }

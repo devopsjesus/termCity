@@ -9,13 +9,15 @@ public static partial class SettlementDebugSetup
 {
     public static (CityGame Game, Pos Target, int RegeneratedMaps) Create(GameConfig config, bool siege = false,
         BaileyGateSide gateSide = BaileyGateSide.Right, int? wallWidth = null, int? wallHeight = null,
-        GameContent? content = null, DateTime? startingDate = null, CancellationToken cancellationToken = default) =>
+        GameContent? content = null, DateTime? startingDate = null, CancellationToken cancellationToken = default,
+        bool caveAdjacent = false) =>
         Create(config, settings => CityGame.New(settings, content, startingDate), siege, gateSide,
-            wallWidth, wallHeight, cancellationToken);
+            wallWidth, wallHeight, cancellationToken, caveAdjacent);
 
     internal static (CityGame Game, Pos Target, int RegeneratedMaps) Create(GameConfig config,
         Func<GameConfig, CityGame> generate, bool siege = false, BaileyGateSide gateSide = BaileyGateSide.Right,
-        int? wallWidth = null, int? wallHeight = null, CancellationToken cancellationToken = default)
+        int? wallWidth = null, int? wallHeight = null, CancellationToken cancellationToken = default,
+        bool caveAdjacent = false)
     {
         if (!CityGame.DebugToolsAvailable) throw new InvalidOperationException("Settlement presets require a Debug build.");
         if (config.Scenario != CityScenario.Random)
@@ -43,7 +45,7 @@ public static partial class SettlementDebugSetup
                 throw new InvalidOperationException($"The debug enclosure needs at least {minimum:N0} gold for its walls and starter buildings.");
             try
             {
-                var target = Apply(game, siege, gateSide, wallWidth, wallHeight);
+                var target = Apply(game, siege, gateSide, wallWidth, wallHeight, caveAdjacent);
                 cancellationToken.ThrowIfCancellationRequested();
                 return (game, target, regenerated);
             }
