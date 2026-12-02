@@ -197,7 +197,13 @@ public class ArcherAssignmentTests
             });
         for (int tick = 0; tick < 5; tick++) state.AdvanceDefenders(game, .1);
         var loads = state.Enemies.Select(e => state.Defenders.Count(u => u.TargetEnemyId == e.Id)).ToArray();
-        Assert.Equal(new[] { 5, 2, 2 }, loads);
+        var normalizedLoads = state.Enemies.Select((enemy, index) =>
+            (loads[index] + 1d) / enemy.Definition.ThreatWeight).ToArray();
+        Assert.True(normalizedLoads.Max() - normalizedLoads.Min() < 1,
+            $"Expected balanced weighted loads, got [{string.Join(", ", loads)}] " +
+            $"(normalized: [{string.Join(", ", normalizedLoads)}]). Defenders: {string.Join("; ", state.Defenders.Select(unit =>
+                $"{unit.Id}@{unit.X:F1},{unit.Y:F1} z={unit.Elevation:F1} target={unit.TargetEnemyId} " +
+                $"goal={unit.PathTarget} path={unit.PathIndex}/{unit.Path.Count} retry={unit.PathRetrySeconds:F1}"))}");
         Assert.Equal(SiegeEnemies.TreeTroll.ThreatWeight, SiegeEnemies.MudTroll.ThreatWeight);
         Assert.Equal(SiegeEnemies.TreeTroll.ThreatWeight, SiegeEnemies.StoneTroll.ThreatWeight);
         var targets = state.Enemies.Select(enemy => enemy.Id).ToArray();

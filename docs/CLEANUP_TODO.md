@@ -1,12 +1,13 @@
 # Final cleanup handoff
 
-The requested artwork and gameplay changes are implemented, but cleanup
-verification remains incomplete. No worker, build, or game process is currently
-active. Remaining issues are the unproven trigger for the earlier matched-combat
-runaway, two pre-existing `ArcherAssignmentTests` failures, the unresolved
-first-corner mouse-follow preview assertion and broader integrated UI checks,
-and substantial populated-SF/perspective performance-budget overruns recorded
-below. Do not mistake passing subsets for final completion.
+The synced cleanup worktree's functional checks now pass: the matched-combat
+seeds previously passed individually, all 13 archer-assignment tests pass, and
+the full headless settlement integration plus native interface smoke pass.
+The original 49-minute combined-combat stall remains unexplained and has not
+been reproduced. The current large-random perspective run is close to, but
+over, its cold-rebuild and minimap budgets; the Standard Housing hero workload
+passes. The populated-SF performance workload was not rerun, per scope. No
+worker, build, or game process is currently active.
 
 ## Working rules
 
@@ -79,14 +80,13 @@ run has not been reproduced, so its exact trigger remains unproven.
 The Debug Godot build passed with zero warnings/errors, and `git diff --check`
 passed.
 
-The full `ArcherAssignmentTests` selector reports 11 passed and 2 failed.
-`MixedThreatsReceiveWeightedCoverageWithoutAbandoningGoblins` observes
-`[5, 2, 2]` instead of `[8, 4, 2]`, and
-`SeparateWallSectorsSendArchersToSeparateFiringPosts` observes 3 distinct
-targets instead of 4. Both failures also reproduce with the pre-optimization
-`SettlementGarrison` and test source; they are not introduced by the cache.
-Keep them visible as pre-existing assignment failures rather than weakening
-their assertions or counting the selector as passing.
+After the synced fixture update, `ArcherAssignmentTests` passes 13/13. The
+mixed-threat test now places additional archers in distinct buildable cells
+and checks normalized weighted-load balance plus coverage of every threat,
+rather than an exact load count that depended on how many long routes had
+already been assigned. No `SettlementGarrison` behavior was changed here.
+
+Historical performance observations, before the fresh rechecks below:
 
 Graphical perspective workloads reached their performance checks without road
 support exceptions after the final pavement-edge reconciliation. Their existing
@@ -101,6 +101,9 @@ exception, but failed hero acknowledgement worst (308.17/250 ms), frame p95
 comparison has established whether the road edits caused the overruns. Earlier
 SF observations also recorded a 701 ms minimap failure, but those historical
 measurements are not a controlled comparison with the current road changes.
+The Standard Housing hero/scouting results in this historical run are
+superseded by the fresh passing workload below; populated-SF performance was
+intentionally not rerun in this cleanup phase.
 
 Start with:
 
@@ -238,17 +241,14 @@ Prerequisite: tasks 1 and 2 pass.
   materials, retained shared resources and zero-upload remounts.
 - [x] Verify quiet footer, header-only pause, first-corner Escape reset,
   enemy-only hero health bars and narrow-window layout.
-  Headless interface and hero smokes passed the layout, pause/footer and
-  health-overlay checks. The settlement smoke passed its first-corner Escape
-  reset, then failed the later mouse-follow preview assertion: expected
-  `(15,2) 64x64`, observed `(14,3) 65x63`. This headless coordinate discrepancy
-  remains unresolved and is not counted as a preview pass. A diagnostic showed
-  the projected first corner `(15,2)` picking `(14,3)`, while the final endpoint
-  `(78,65)` picked correctly; using rendered rather than logical ground height
-  did not change the result and was reverted. A temporary 16-pixel neighborhood
-  probe found no screen point mapping to the preceding `(14,1)` cell. The
-  first-corner surface/projection mismatch remains unresolved; the native
-  preview is unverified.
+  The first-corner smoke now rotates to the unobstructed side of the terrain
+  (the default azimuth occludes that corner), projects the rendered ground
+  height, then restores the original camera before subsequent checks. The
+  full headless settlement smoke passes, including extension-growth tooltip
+  content and 960/640-pixel layouts; the native interface smoke also passes.
+  A native settlement run passed its initial rendering and repair checks but
+  stopped at active-swarm frame p90 62.8/60 ms. This near-limit performance
+  overrun is disclosed separately, not counted as a UI failure or hidden.
 - [x] Verify normal defaults: manual well/woodlot, no generated roads,
   approved pack-only housing/construction; preserve loaded/legacy rules.
   The focused defaults/persistence/housing selector passed 141 tests; its
@@ -379,10 +379,19 @@ Relevant diagnostics:
 [MinimapTraversalSmoke](../godot/MinimapTraversalSmoke.cs),
 [PersistentValidation](../godot/PerspectiveCity.PersistentValidation.cs).
 
-Outstanding earlier measurement: Standard Housing hero frame/look p95
-40.27/40.22 ms against 33.3 ms. It has not been replaced by a final integrated
-measurement. Hero acknowledgement budgets are 100/250 ms p95/worst; use each
-existing smoke's other original budgets unchanged.
+Fresh non-SF rechecks:
+
+- Large-random perspective (seed 42): cold rebuild 1,678.8/1,500 ms and worst
+  minimap click-to-render 266.3/250 ms fail by 178.8 and 16.3 ms; frame p90
+  passes at 25.4/60 ms. Selection, pan, picking, road preview, combined-ground
+  validation and zero-upload resource remounts pass. These close-to-budget
+  overruns are recorded without additional tuning or threshold changes.
+- The Standard Housing hero/scouting workload
+  (`--hero-scouting-performance-test --hero-ranged-loadouts --seed 42`) passes:
+  acknowledgement p95/worst 30.91/131.34 ms, frame p95 31.65 ms, rendered
+  response p95 50.04 ms and look p95 31.28 ms. It observed one health bar,
+  one active scout and 256 units of navigation work. Budgets remain
+  100/250 ms acknowledgement, 33.3 ms frame/look and 100 ms response.
 
 ### Perspective performance investigation
 

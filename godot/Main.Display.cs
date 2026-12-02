@@ -595,7 +595,8 @@ public partial class Main
         _status.Text = Session.InputDebug
             ? $"{_lastInput} | loop {Session.LoopGapMs} ms, worst {Session.LoopWorstGapMs} ms"
             : cellInfo;
-        _status.TooltipText = _status.Text;
+        _status.TooltipText = Session.InputDebug || !Session.HasCursor ? _status.Text :
+            CellInspector.Summary(game, Session.Cursor, Map.Perspective?.SelectedSurfacePoint(Session.Cursor));
         _status.Modulate = Colors.White;
         string? placementError = Session.FixedPlacementError;
         _placementStatus.Text = placementError ?? Session.FixedPlacementWarning ?? "";

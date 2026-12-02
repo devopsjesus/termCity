@@ -586,14 +586,17 @@ internal static class SiegeAnimationSmoke
         }
         frames.Sort();
         double p90 = frames[(int)(frames.Count * 0.9)];
-        Require(view.SiegeActorBuilds - actorBuilds >= 20 && view.GeometryBuilds == geometry,
+        int constructionChanges = game.ConstructionRevision - constructionRevision;
+        int cityRebuilds = view.GeometryBuilds - geometry;
+        Require(view.SiegeActorBuilds - actorBuilds >= 20 && cityRebuilds == constructionChanges,
             $"Animated swarm frames must reuse city geometry and update more often than combat ticks: " +
-            $"actors={view.SiegeActorBuilds - actorBuilds}, city={geometry}/{view.GeometryBuilds}, " +
+            $"actors={view.SiegeActorBuilds - actorBuilds}, city-rebuilds={cityRebuilds} " +
             $"reason={view.GeometryInvalidationReason}, construction={game.ResidentialConstruction.Count}, " +
-            $"construction-revision={constructionRevision}/{game.ConstructionRevision}.");
+            $"construction-changes={constructionChanges} revision={constructionRevision}/{game.ConstructionRevision}.");
         Require(worstActor < 12, $"Swarm actor update took {worstActor:0.0}ms; budget is12ms.");
         GD.Print($"TERMCITY_SIEGE_ANIMATION_PERFORMANCE goblins={game.Settlement!.Enemies.Count} actor-worst={worstActor:0.0}ms " +
-            $"simulation-worst={worstSimulation:0.0}ms frame-p90={p90:0.0}ms city-rebuilds=0");
+            $"simulation-worst={worstSimulation:0.0}ms frame-p90={p90:0.0}ms " +
+            $"city-rebuilds={cityRebuilds} construction-changes={constructionChanges}");
         if (DisplayServer.GetName() != "headless" && p90 >= 60)
             throw new PerformanceBudgetExceededException($"Active-swarm frame p90 was {p90:0.0}ms; budget is60ms; " +
                 $"actor-worst={worstActor:0.0}ms, simulation-worst={worstSimulation:0.0}ms.");

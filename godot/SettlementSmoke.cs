@@ -34,6 +34,8 @@ internal static class SettlementSmoke
         session.CenterOn(new(proposed.X + proposed.Width / 2, proposed.Y + proposed.Height / 2));
         await Frames(host);
         var previewView = host.Map.Perspective!;
+        // The default azimuth occludes this corner behind foreground terrain.
+        previewView.Rotate(180);
         session.BeginSettlementPlacement();
         await Frames(host);
         session.CenterOn(firstCorner);
@@ -69,6 +71,8 @@ internal static class SettlementSmoke
         session.SelectPrompt(0);
         game = session.Game;
         Require(game.Settlement is null, "Paused undo must remove the entire enclosure and starter buildings.");
+        previewView.Rotate(-180);
+        await Frames(host);
         SettlementDebugSetup.Apply(game, siege: true);
         session.ClosePrompt();
         game.Paused = true;
@@ -405,9 +409,12 @@ internal static class SettlementSmoke
 
     private static void ClickWorld(Main host, Pos cell)
     {
-        host.Map.Perspective!.Sync(host.Session, host.Map.Size);
-        var point = host.Map.Perspective.ScreenPoint(new(cell.X + 0.5f,
-            TerrainSprite.Elevation(host.Session.Game.Map, cell.X, cell.Y), cell.Y + 0.5f));
+        var view = host.Map.Perspective!;
+        view.Sync(host.Session, host.Map.Size);
+        float height = view.RenderedGroundHeight(host.Session.Game.Map, cell.X + 0.5f, cell.Y + 0.5f);
+        var world = new Vector3(cell.X + 0.5f,
+            height, cell.Y + 0.5f);
+        var point = view.ScreenPoint(world);
         Require(new Rect2(Vector2.Zero, host.Map.Size).HasPoint(point),
             $"Enclosure corner {cell} must be on screen: point={point}, panel={host.Map.Size}, camera={host.Session.CameraX},{host.Session.CameraY}.");
         host.Map.EmitSignal(Control.SignalName.GuiInput,
