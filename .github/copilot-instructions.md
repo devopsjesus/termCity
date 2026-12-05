@@ -16,7 +16,7 @@
   even padding, square corners and clean double-white border joins. Preserve
   existing single-line table/icon exceptions; do not add bulky gutters, rounded
   cards, ornamental medieval frames, gradients or default Godot button chrome.
-- Medieval, voxel and reference-game styling cues apply to terrain and buildings,
+- Medieval and reference-game styling cues apply to the world,
   not the surrounding UI. New rendering modes and controls must integrate with
   the existing terminal themes and `TerminalFrame`, not replace the interface's
   black background, white borders or established typography.
@@ -42,8 +42,11 @@ commands.
   artwork or area overlays. Vacant areas use a small, regular checkerboard of
   broad translucent color blocks, with clear zone colors and visible terrain
   between the stronger checks.
-- Keep the medieval setting with an original, restrained, block-built pixel-art
-  style. Classic city builders and medieval strategy games are inspiration for
+- Keep the medieval setting with original, restrained artwork compatible with
+  the approved textured building packs. Natural terrain, trees and rocks should
+  use detailed organic geometry and textured materials, not voxel cubes or
+  pixel-block substitutes. This direction does not restyle other buildings or
+  the terminal interface. Classic city builders and medieval strategy games are inspiration for
   perspective, palette and atmosphere only: never import, trace or reproduce
   their sprites, textures, models, screenshots or distinctive artwork.
 - The default map is genuinely tilted and rotatable, not merely top-down sprites
@@ -60,18 +63,19 @@ commands.
   native panel resolution with edge antialiasing; do not restore half-resolution
   upscaling that causes small-detail artifacts. Map zoom and time-speed labels
   are distinct; time uses 1x/2x/3x for Slow/Medium/Fast.
-- Use visible coarse, low-contrast pixel/voxel patches for grass and water, not
-  smooth featureless gradients, dense bright flecks or thin squiggly wave lines.
-  Tree foliage should have clustered pixel textures matching the buildings,
-  not plain untextured cubes or noisy single-pixel highlights.
-  Render water's edges as whole-cell blocky steps matching the hill terraces,
-  with closed earthy bank faces. Keep logical water, buildability, bridge rules,
+- Use coherent textured grass, earth and water with readable surface relief,
+  not featureless gradients, dense bright flecks or thin squiggly wave lines.
+  Trees need connected trunks/branches and textured clustered foliage; rocks
+  need rounded, weathered detail rather than stacked boxes or bare low-poly forms.
+  Keep closed bank faces aligned with logical water. Preserve buildability, bridge rules,
   road curves, widths and grades intact.
-- Hills should rise through prominent blocky terraces, with the same grass
-  surface on top as the base terrain and brown, layered cliff faces. Ground
-  building plots on level foundations when they span different terrace heights.
-  Keep upper terrace tops and edges level, including beside rivers; do not taper
-  upper blocks down to the next terrace. Preserve the blocky shoreline style.
+- Hills should have natural continuous silhouettes and detailed grass/earth/rock
+  surfaces. Rendering, support/collision, picking, feature/actor grounding and
+  road surroundings must share the authoritative surface; never smooth only the
+  picture while retaining invisible stairs. Preserve intended relief and water
+  datums, and ground building plots on level foundations across slopes.
+  Do not add regular horizontal color bands, recessed strata or plank-like
+  striping to natural cliff, riverbank or road-cut faces.
 - Roads in perspective use dedicated centerline meshes, with shoulders,
   terrain cutouts and cut/fill walls derived from the same offset edges.
   Preserve disjoint junction surfaces, shared grades, actual-triangle picking,
@@ -82,10 +86,18 @@ commands.
   highway on-ramps. Poorly angled minor-road approaches may delay travel.
   Keep traffic-circle placement atomic, previewed and undoable as ordinary roads.
 - Knock down thin terrace/cut-wall remnants into supported road grade; keep
-  substantial blocky hilltops. Water must not inherit hill levels. Rivers need
+  substantial hilltops. Water must not inherit hill levels. Rivers need
   consistent downstream flow and gentle gradients; waterfalls are exceptional,
   not a default repeated terrain effect. Render bridges over water and short
   steep valleys with decks, parapets and supports, retaining terrain underneath.
+- Generate water as a drainage system, not independent wet tiles: a channel
+  must remain connected to its receiving basin or map-edge outlet, and a
+  confluence must join upstream branches into one downstream course. Lakes and
+  seas are level basins; only the connected channel should carry a downstream
+  grade. For example, shoreline smoothing may round a narrow river bend but
+  must not leave two pools joined only at a point or add a dry sill across it.
+  Verify narrow bends, mouths and lake shallows in both the logical map and the
+  rendered surface across multiple seeds.
 - Road inspection and selection must match the actual mesh, with no "drawn
   nearby" status fallback. Retired painted-road, ASCII-map and glyph-animation
   tests should remain explicitly skipped; keep current geometry/gameplay tests.
@@ -97,6 +109,9 @@ commands.
 - Slow perspective drags must move continuously in screen space, not zigzag from
   cell snapping or terrain-height changes. Use planar drag anchors and retain
   fractional camera movement; keep terrain-aware picking separate.
+
+For imported house work, also follow the focused
+[building asset learnings](instructions/building-assets.instructions.md).
 
 ## Enemy artwork and animation
 
@@ -111,6 +126,11 @@ commands.
 
 ## Simulation decisions to preserve
 
+- Fresh normal settlements enable the founder and approved full-size Stone Home
+  housing by default; only the Stone Home tier is integrated so far. Apply new
+  interactive defaults at fresh-game/New City boundaries, not serialized config
+  field initializers. Loads, restarts, geographic scenarios and diagnostic
+  fixtures retain their established rules.
 - Roads are optional travel-speed boosts, not settlement/connectivity gates.
   Sims walk over land; repeated journeys gradually form persistent paths toward
   reachable roads and between nearby buildings, including roadless settlements.
@@ -131,6 +151,10 @@ commands.
 
 ## Verification and completion
 
+- Coordinate shared source edits, builds and native windows with fresh explicit
+  handoffs; a delayed old grant must not override the active owner's slot.
+  Yield at coherent, compilable checkpoints for bounded UI review turns and
+  release the slot while waiting for image feedback.
 - **Night mode**: when the user says "night mode" or asks for quiet overnight
   work, disable all spoken/audio notifications and automatic interactive game
   launches/relaunches until the user explicitly turns night mode off. Continue

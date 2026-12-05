@@ -32,7 +32,7 @@ public partial class Main
         };
         var theme = CreateDialogButtonTheme();
         theme.DefaultFont = Theme.DefaultFont;
-        theme.DefaultFontSize = 20;
+        theme.DefaultFontSize = 16;
         _debugSiegeControls = new TerminalFrame
         {
             Name = "DebugSiegeControls", JoinAdjacent = false, Theme = theme,
@@ -83,7 +83,7 @@ public partial class Main
             "Free repair of all damage-bearing structures: walls, gates, towers and mounted defenses. Town buildings have no siege hit points.",
             () => RunDebugSiegeAction(() => Session.DebugRepairBuildings()));
         _debugSiegeRestart = Action("DebugRestartGame", "RESTART GAME",
-            "Restart this seed using the selected wall width/height, 100 residents and the first wave. Offers save/continue/cancel.",
+            "Restart this seed using the selected wall width and height. Offers save/continue/cancel.",
             RestartDebugSiegeWithSize);
         _debugSiegeStatus = new Label { Name = "DebugSiegeStatus", VerticalAlignment = VerticalAlignment.Center,
             ClipText = true, TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis };

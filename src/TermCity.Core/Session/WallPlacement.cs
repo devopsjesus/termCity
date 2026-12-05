@@ -14,6 +14,7 @@ public sealed partial class GameSession
     private CityGame? _pickedWallGame;
     private CityGame? _wallPreviewGame;
     private int _wallPreviewRevision, _wallPreviewMapVersion, _wallPreviewMoney;
+    private Materials _wallPreviewStockpile;
     public double LastWallPreviewMilliseconds { get; private set; }
     public WallComponent? WallPlacementStartTower => Preview?.Kind == PlacementKind.WallRun && _wallAnchor is { } anchor
         ? Game.Settlement?.Walls.FirstOrDefault(wall => wall.IsTower &&
@@ -31,12 +32,13 @@ public sealed partial class GameSession
     }
     public string WallPlacementHint => _wallKind switch
     {
-        PlacementKind.Gate => $"Gate: {Preview?.WallPlan?.Cost:N0}g; [ / ] or R rotates; click or Enter builds; Esc finishes.",
+        PlacementKind.Gate => $"Gate: {WallPreviewPrice}; [ / ] or R rotates; click or Enter builds; Esc finishes.",
         PlacementKind.RemoveWall => "Choose a wall section, then click or Enter to review its removal.",
         _ when _wallAnchor is null => "Wall: click a start or existing wall; choose an endpoint; Esc finishes.",
-        _ => $"Wall: {Preview?.WallPlan?.Length:0.0} cells, {Preview?.WallPlan?.Cost:N0}g; snaps 0/30/45/60/90; click or Enter builds; Esc finishes." +
-            (Preview?.WallEnclosures?.Count > 0 ? " Gold: newly enclosed land; gate access is also required." : ""),
+        _ => $"Wall: {Preview?.WallPlan?.Length:0.0} cells, {WallPreviewPrice}; snaps 0/30/45/60/90; click or Enter builds; Esc finishes." +
+            (Preview?.WallEnclosures?.Count > 0 ? " Newly enclosed land also needs gate access." : ""),
     };
+    private string WallPreviewPrice => Preview is { } preview ? Game.PlacementPrice(preview.Quote) : "—";
 
     public void BeginWallPlacement(PlacementKind kind = PlacementKind.WallRun)
     {
@@ -71,7 +73,7 @@ public sealed partial class GameSession
         var cursor = Clamp(position);
         bool changed = Cursor != cursor || !ReferenceEquals(_wallPreviewGame, Game) ||
             _wallPreviewRevision != Game.Settlement!.Revision || _wallPreviewMapVersion != Game.MapVersion ||
-            _wallPreviewMoney != Game.Money;
+            _wallPreviewMoney != Game.Money || _wallPreviewStockpile != Game.Stockpile;
         Cursor = cursor;
         if (changed) RefreshWallPlacement();
         FollowCursor();
@@ -94,7 +96,8 @@ public sealed partial class GameSession
             CityGame.WallCells(plan.Start, plan.End).ToHashSet();
         var area = cells.Aggregate(CellRect.Single(Cursor), (bounds, p) => bounds.Union(CellRect.Single(p)));
         bool valid = plan?.Valid ?? Game.Settlement!.Walls.Any(w => w.Cell == Cursor);
-        Preview = new(_wallKind, area, new(valid ? cells.Count : 0, plan?.Cost ?? 0, valid ? 0 : cells.Count),
+        Preview = new(_wallKind, area, new Quote(valid ? cells.Count : 0, plan?.Cost ?? 0, valid ? 0 : cells.Count)
+            { MaterialCost = plan?.MaterialCost ?? default },
             _wallKind == PlacementKind.Gate ? "Gate" : _wallKind == PlacementKind.RemoveWall ? "Remove wall" : "Wall run",
             Cells: cells, ValidCells: valid ? cells : [], WallPlan: plan,
             WallEnclosures: plan is { Valid: true } ? Game.PreviewWallEnclosures(plan) : []);
@@ -102,6 +105,7 @@ public sealed partial class GameSession
         _wallPreviewRevision = Game.Settlement!.Revision;
         _wallPreviewMapVersion = Game.MapVersion;
         _wallPreviewMoney = Game.Money;
+        _wallPreviewStockpile = Game.Stockpile;
         Changed?.Invoke();
         LastWallPreviewMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }

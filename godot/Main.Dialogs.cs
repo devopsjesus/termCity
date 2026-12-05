@@ -22,7 +22,7 @@ public partial class Main
 
     private Label _lineSummary = null!;
 
-    private Label _modalError = null!;
+    private Label? _modalError;
 
     private ScrollContainer? _modalScroll;
 
@@ -92,6 +92,7 @@ public partial class Main
         }
         int selectedIndex = state is SessionPrompt next ? next.SelectedIndex : 0;
         _shownModal = state;
+        _modalError = null;
         _fontSizeLabel = null;
         _sidebarSizeLabel = null;
         _modalScroll = null;
@@ -119,6 +120,22 @@ public partial class Main
         if (ConstructionMenuVisible)
         {
             BuildConstructionMenu(modalBody);
+            return;
+        }
+        if (state is SessionPrompt { IsActionOnly: true } actionPrompt)
+        {
+            var action = new Button { Text = actionPrompt.Choices[0].Label, Flat = true };
+            foreach (string style in new[] { "normal", "hover", "pressed", "focus" })
+                action.AddThemeStyleboxOverride(style, new StyleBoxEmpty());
+            action.AddThemeColorOverride("font_focus_color", Colors.White);
+            action.AddThemeColorOverride("font_hover_color", new Color("#70d7ff"));
+            action.Pressed += () => SelectPromptChoice(0);
+            modalBody.AddChild(action);
+            _promptButtons.Add(action);
+            _dialogControls.Add(action);
+            _modal.Size = _modal.GetCombinedMinimumSize();
+            action.GrabFocus();
+            CenterModal();
             return;
         }
         var content = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
@@ -311,8 +328,9 @@ public partial class Main
         else if (Session.Prompt?.Title != GameDialogTitle &&
             Session.Prompt?.IsSaveDialog != true) content.AddChild(textLabel);
         else textLabel.QueueFree();
-        _modalError = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart, Modulate = new Color("#ff7777") };
-        content.AddChild(_modalError);
+        var errorLabel = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart, Modulate = new Color("#ff7777") };
+        _modalError = errorLabel;
+        content.AddChild(errorLabel);
         BoxContainer buttons = tableDialog
             ? new HBoxContainer { Alignment = BoxContainer.AlignmentMode.End } : new VBoxContainer();
         content.AddThemeConstantOverride("separation", 8);

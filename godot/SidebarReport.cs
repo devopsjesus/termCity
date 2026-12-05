@@ -2,6 +2,8 @@ using TermCity.Core.Simulation;
 using TermCity.Core.Buildings;
 using TermCity.Core.Rendering;
 using TermCity.Core.Util;
+using TermCity.Core.Session;
+using TermCity.Core.World;
 
 namespace TermCity.GodotApp;
 
@@ -9,17 +11,71 @@ public readonly record struct SidebarCell(string Text, Rgb Color);
 
 public static class SidebarReport
 {
+    public static string? SelectedBuilding(GameSession session)
+    {
+        var map = session.Game.Map;
+        var cell = session.Cursor;
+        if (!session.HasCursor || session.HeroSelected || session.HeroControlled ||
+            session.SelectedDefenderIds.Count > 0 || !map.InBounds(cell) ||
+            map.BuildingAt(cell.X, cell.Y) is not { } building)
+            return null;
+        return building.Name;
+    }
+
+    public static IReadOnlyList<SidebarCell[]> SelectedBuildingRows(GameSession session)
+    {
+        if (SelectedBuilding(session) is null) return [];
+        return BuildingReport.Build(session.Game, session.Cursor).Groups.SelectMany(group => group.Rows)
+            .Where(row => row[0].Text is "Type" or "Status" or "Location" or "Footprint" or
+                "Upkeep" or "Staffing" or "Workload" or "Capacity" or "Roster")
+            .Select(row => new SidebarCell[]
+            {
+                new(row[0].Text == "Roster" ? "Capacity" : row[0].Text, LabelColor),
+                new(row[1].Text, row[1].Color),
+            }).ToArray();
+    }
+
     public static SidebarCell NextWaveStatus(CityGame game)
     {
         if (game.Settlement is not { } siege) return new("No settlement", NoneColor);
-        if (siege.WaveNumber == 0) return new("Attacks at 100 souls", NoneColor);
-        if (siege.TrollApproachExpected) return new("First trolls approaching", BadColor);
+        if (siege.CaveExitBlocked)
+            return new(game.Config.CaveScouting ? "Cave exit blocked" : "Cave exit blocked: assault deferred", BadColor);
+        if (siege.QueuedEnemyCount > 0)
+            return new(game.Config.CaveScouting ? $"Raid: {siege.QueuedEnemyCount} emerging"
+                : $"Cave assault: {siege.QueuedEnemyCount} still emerging", BadColor);
+        if (siege.CaveRaidRallying) return new("Raid: rallying", BadColor);
+        if (game.Config.CaveScouting && siege.WaveNumber == 0)
+        {
+            var scouts = siege.CaveScouts;
+            if (scouts.Count == 0) return new("No scouts active", NoneColor);
+            double preparation = double.PositiveInfinity;
+            bool returning = false, searching = false;
+            foreach (var scout in scouts)
+            {
+                bool active = scout.ScoutId is { } id && siege.Enemies.Any(enemy => enemy.Id == id && enemy.Health > 0);
+                returning |= active && scout.Returning;
+                searching |= active && !scout.Returning;
+                if (scout.Reported) preparation = Math.Min(preparation, scout.PreparationSeconds);
+            }
+            if (double.IsPositiveInfinity(preparation))
+                return new(returning ? "Scout returning" : searching ? "Scouts searching" : "Scouts pending", NoneColor);
+            if (!game.MeetsSiegeGate(100)) return new(game.Config.HallMaterialEconomy ? "Report: needs hall tier 2" : "Report: needs 100", WarningColor);
+            if (preparation <= 0) return new("Raid route pending", WarningColor);
+            int remaining = (int)Math.Ceiling(preparation);
+            return new($"Raid prep {remaining / 60}:{remaining % 60:00}", BadColor);
+        }
+        if (siege.WaveNumber == 0) return new(game.Config.HallMaterialEconomy ? "Attacks at hall tier 2" : "Attacks at 100 souls", NoneColor);
+        if (siege.TrollApproachExpected)
+            return new(game.Config.CaveScouting ? "Trolls incoming" : "First trolls approaching", BadColor);
         if (siege.FirstOrcApproach is { } side)
-            return new($"First Orcs: {side.ToString().ToUpperInvariant()} WALL", BadColor);
-        if (siege.NextWaveSeconds <= 0 && siege.Enemies.Count > 0)
-            return new("Waiting for battle's end", BadColor);
+            return new(game.Config.CaveScouting ? "Orcs incoming"
+                : $"First Orcs: {side.ToString().ToUpperInvariant()} WALL", BadColor);
+        if (siege.NextWaveSeconds <= 0 && siege.AssaultUnfinished)
+            return new(game.Config.CaveScouting ? "Battle underway" : "Waiting for battle's end", BadColor);
+        if (game.Config.CaveScouting && siege.NextWaveSeconds <= 0)
+            return new("Raid pending", WarningColor);
         int seconds = (int)Math.Ceiling(siege.NextWaveSeconds);
-        return new($"Wave {siege.WaveNumber + 1} in {seconds / 60}:{seconds % 60:00}",
+        return new($"{(game.Config.CaveScouting ? "Raid" : "Wave")} {siege.WaveNumber + 1} in {seconds / 60}:{seconds % 60:00}",
             siege.NextWaveFraction <= 0.2 ? BadColor : WarningColor);
     }
 

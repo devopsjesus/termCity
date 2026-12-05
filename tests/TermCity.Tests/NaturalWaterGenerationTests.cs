@@ -7,6 +7,47 @@ namespace TermCity.Tests;
 public class NaturalWaterGenerationTests
 {
     [Fact]
+    public void GeneratedChannelsStayOpenAndReceivingBasinsStayLevel()
+    {
+        int checkedChannels = 0;
+        var content = new GameContent();
+        for (int seed = 1; seed <= 30; seed++)
+        {
+            var map = new GameMap(160, 96, content);
+            var plan = WaterGenerator.Build(map, content.Terrains.Get("Water"), seed);
+            var flow = TerrainSprite.Flow(map);
+            var basins = plan.Bodies.Where(body => body.Fed || body.Kind == WaterKind.InlandLake)
+                .Select(body => body.Id).ToHashSet();
+            for (int y = 0; y < map.Height; y++)
+                for (int x = 0; x < map.Width; x++)
+                    if (basins.Contains(plan.IdAt(x, y)))
+                        Assert.Equal(-0.16f, flow.At(x, y).Level);
+            foreach (var river in plan.Rivers)
+            {
+                checkedChannels++;
+                for (int y = 0; y < map.Height; y++)
+                    for (int x = 0; x < map.Width; x++)
+                    {
+                        if (plan.IdAt(x, y) != river.Id) continue;
+                        var current = flow.At(x, y);
+                        var next = (X: x + current.Direction.X, Y: y + current.Direction.Y);
+                        Assert.True(current.Distance > 0);
+                        Assert.Contains(plan.IdAt(next.X, next.Y), new[] { river.Id, river.TargetBodyId });
+                        Assert.Equal(current.Distance - 1, flow.At(next.X, next.Y).Distance);
+                        Assert.InRange(current.Level - flow.At(next.X, next.Y).Level, 0, 0.00101f);
+                        double middleX = (x + next.X + 1) * 0.5;
+                        double middleY = (y + next.Y + 1) * 0.5;
+                        for (int offset = -1; offset <= 1; offset++)
+                            Assert.True(TerrainSprite.WaterSurface(map, middleX + offset * 0.1 * current.Direction.Y,
+                                middleY + offset * 0.1 * current.Direction.X) >= ShorelineLayout.WaterThreshold,
+                                $"Seed {seed}: the rendered river pinches between ({x}, {y}) and {next}.");
+                    }
+            }
+        }
+        Assert.True(checkedChannels >= 20);
+    }
+
+    [Fact]
     public void MostInlandInletsApproachAcrossTheShortAxisOfTheirLake()
     {
         int preferred = 0, total = 0;

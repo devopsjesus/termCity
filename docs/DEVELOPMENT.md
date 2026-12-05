@@ -3,6 +3,2774 @@
 TermCity is a **Godot .NET** desktop game with a UI-independent C# gameplay core.
 The [README](../README.md) covers installation, controls, rules and player-facing behavior.
 
+## Natural environment artwork
+
+Natural map artwork follows the textured, detailed style of the approved building
+packs rather than voxel cubes: grass/earth/water surface materials, connected
+tree trunks and foliage, weathered rocks, and continuous hill silhouettes.
+Other buildings and the terminal interface are outside this art revision.
+Original procedural material artwork is identified as such; it must not be
+represented as imported pack artwork.
+Ambient woodland retains its existing hashed positions, broad-leaf appearances
+and conifer frequency. An independent deterministic hash balances original narrow
+spruce, broad fir and open-crowned pine silhouettes within the existing conifer
+sites. Spruce and fir have staggered clustered boughs on connected branches;
+pine has a higher, open crown. Garden/building trees retain their previous
+appearances; no placeable-tree gameplay is added. Detailed and overview foliage
+share crown placements and heights, with cached mesh resources across palettes.
+Rendering, native picking and captured collision use the same emitted triangles;
+scout sight selects the corresponding ambient part descriptors.
+The Unity conifer listing is silhouette inspiration only: no pack meshes or
+textures are imported or reproduced. Focused `TreeAppearanceTests` and
+`OverviewTreeTests` cover distribution, silhouette differences, bounded geometry,
+closed surfaces and LODs. Native verification uses the perspective smoke's natural
+environment fixture across four rotations and two zooms, plus the existing
+large-random/populated perspective performance checks. The fixture also covers
+maximum zoom-out, centers each conifer for actual foliage-triangle picking,
+and runs before the bank fixtures so unrelated bank failures do not mask it.
+The 13 focused tests and Debug build pass. Native variation/picking passed all
+12 heading/zoom combinations; close and rotated captures were inspected.
+Shared native meshes retain exact render-array vertices, finite normals,
+mipmapped materials and zero-upload resource-identity remounts. Validate against
+the indexed render arrays, not `GetFaces()`'s snapped intermediate TriangleMesh.
+The broader smoke still fails the unchanged natural incline bank gap near
+`18.957018,136.68005`, heading 1, pixel `341,45`. Native opt-in overview-LOD
+transitions and large-random/populated performance remain for the final
+integrated run; these results are not an overall renderer-smoke pass.
+Ground and cave turf share the same low-contrast meadow variation at every zoom,
+including 0.75x and closer: deterministic, domain-warped world-space noise, with
+differently oriented broad/medium fields and subtle hue variation. There is no
+zoom-dependent return to the former blade-color/normal stamps or grass-band overlay.
+It must not turn into a uniform green sheet or repeat sinusoidal bands, texture
+stamps or a visible patch grid. Terrain lighting, shadows and shore materials
+remain intact. Nearby grass adds smaller irregular clumps and fine variation,
+with shallow surface relief from their analytic height gradients, not embossed
+blade marks. Fine noise uses wider, continuous edge transitions and restrained
+color/relief contrast, blending definition with the softer meadow underneath.
+Nearby clumps are gently elongated and domain-warped into connected irregular
+shapes, not separate dots or thin strokes. Their analytic normals include the
+warp's Jacobian, and restrained roughness variation follows the same clump field,
+keeping lighting coherent and matte without adding glitter or embossed marks.
+Only this small-scale detail fades as its projected footprint
+becomes too small, compensating for internal supersampling; the approved broad
+meadow variation stays visible at every zoom.
+The grass map supplies its average palette/roughness with one color-map read;
+bounded noise arithmetic supplies the visible variation.
+Grass-to-earth, sand and cave-clearing transitions use broad, world-anchored
+irregular feathering, preserving completely grass-covered and completely bare
+areas. A restrained slope/height tint warms and dries upland turf without
+changing flat lowland meadow. Grass-only refinements add no geometry/textures.
+Shorelines use shared original granular-mud albedo/roughness and normal maps,
+not the cracked/clod earth map. Soil coverage has restrained fine irregularity;
+wetness changes color, roughness and normal strength together. Closed bank
+faces borrow the same mud map, and sandy coasts use its uncracked grain with
+their own palette. Geometry, native resolution and antialiasing are preserved.
+The mouth's upper ceiling edge descends toward the entrance, rather than
+reshaping the hillside roof; deeper passage geometry and six-lane clearance remain intact.
+The entrance rock band has broad irregular relief framed by asymmetrical
+projecting shoulders, softened into the side walls, with a continuous mouth
+ceiling rather than abrupt downward notches. Shared edge vertices blend the
+rock face into gently weathered shoulder surfaces. An uneven high vault and a few
+integrated stalactites vary the opening while preserving largest-body clearance.
+Its ceiling and floor meet the same physical entrance boundary used by
+rendering, picking and collision. The feathered cave clearing uses its own
+dark, gently textured damp-mud maps rather than the dry cracked-earth surface.
+Cliff, riverbank and road-cut faces remain closed at their supported heights,
+but do not emit regular horizontal color bands, recessed strata or artificial turf stripes.
+
+Global hill surfaces and cave-local hills have separate source ownership.
+Their seams, reservations and support datums must agree. Visible geometry,
+hero support/collision, frontmost picking, feature/actor grounding and road
+surroundings must use the same surface. Logical water, buildability, bridge
+rules, road centerlines/grades and saved footprints remain authoritative.
+Shared cached meshes/materials, chunk residency, configured rendering quality
+and existing input/frame budgets are retained. Native rotation/zoom, picking,
+movement and real minimap click-to-render checks are required before claiming
+the new artwork is verified.
+
+Natural chunks reuse a temporary half-cell height grid, including the normal
+halo, rather than evaluating each overlapping height five times. Flat regions
+skip hill interpolation only after checking the full kernel/normal footprint;
+beach, foundation and cave datums still apply. Road-support cache byte totals
+are reference-counted on insertion/eviction and published without taking the
+geometry-construction lock, including cells shared by raw and conformed caches.
+Camera and object-support terrain misses use up to two worker-local road caches
+over an immutable natural surface and simulation snapshot. Initialize shared
+lazy map data before starting these workers; keep native uploads/publication on
+the main thread and yield object streaming while its supporting ground is pending.
+Original environment maps use up to four workers for independent pixel rows;
+overlapping leaf/grass stamps remain ordered. These are preparation changes,
+not reduced terrain detail, texture resolution, antialiasing or readiness checks.
+
+Road-support remnant contours use Clipper2's non-zero integer polygon union on
+the existing cell-local snap grid. Rounded fragments can overlap or acquire
+same-direction duplicate edges; reverse-edge set cancellation is not a valid
+union and can leave an open boundary. Retain hole partitioning, disjoint
+triangulation and the shared render/picking/support facets.
+Natural-facet clipping can move shoulder nodes a few float-coordinate ULPs off
+an otherwise shared edge. Facet stitching uses the same four-ULP bound as support
+queries and retains the shared vertex, including its height; exact collinearity
+can leave visible height-discontinuous T-junctions. Native terrain expectations
+sample emitted surfaces rather than obsolete flat logical hill elevations.
+
+## Selected building inspection
+
+The right sidebar shows the building name as a terminal-framed heading beneath
+CITY when the inspected cell belongs to a building, including non-anchor cells
+of multi-cell plots. Its label/value table begins with Type, using the existing
+zone/service display names, and reuses CITY's single-white grid and alternating
+black rows. `BuildingReport` supplies the concise colored status, actual
+location/footprint, funded upkeep and applicable staffing, workload and capacity.
+Building key cells use CITY's measured column boundary, including after resizing;
+building values wrap within the remaining column.
+Descriptions remain in the full Building Status report, not this compact table.
+Garrisons show their defender roster as capacity; unfinished homes retain pending
+capacity rather than active output. Building Status tables use short conditions
+such as `No fuel`, `Fuel pending` and `Unfunded`, retaining severity colors,
+arrival/slow-response distinctions and capacity percentages. Staffing is the
+maximum residents served at full funding, not an employee count; workload is a
+percentage without explanatory prose. Other inspector text retains detailed
+conditions and journey information through `CellInspector.Status`'s default mode.
+Values wrap rather than truncate, with the existing sidebar scroll exposing
+longer details without reducing the minimap's unselected size.
+Let the ScrollContainer size its content within the scrollbar gutter; forcing
+the outer panel width mismeasures wrapped rows and can hide the final row.
+Selecting empty ground or an actor clears this section; the
+bottom-left footer remains coordinates and terrain only. The interface smoke
+checks shared grid styling, wrapping, color, placement and scroll accessibility
+at 960/640 widths and all font scales.
+
+## Scout-driven normal-play settlements
+
+Fresh normal/New City defaults seed world caves, disable automatic road
+generation and require the player to place utilities. `GenerateRoads` keeps its
+legacy true default in serialized configurations; `ManualStarterUtilities`
+and `CaveScouting` keep false defaults. Interactive defaults change only the
+fresh-normal boundary, not loaded cities, restarts or geographic/diagnostic
+fixtures. Manually built roads retain their optional speed bonuses.
+
+On scouting-enabled maps, scouts plan upcoming survey routes while moving.
+After a scout reports and a cave raid is due, attackers emerge in batches
+and immediately rush the walls at their own speeds. Near the walls, raiders
+look for open frontage before joining a lane claimed by a closer attacker.
+Raid routes and movement check body clearance against visible trees and rocks,
+including between waypoints, so raiders plan around them before contact.
+Raiders blocked at a shared waypoint can detour around each other. A blocked
+cave exit still delays emergence. In-progress raids saved under the old rules
+can finish their existing rally; new raids never create one.
+
+World caves are seeded independently of enclosure placement. The initial
+small/medium/large density guides are one, two-to-three and four-or-more caves,
+subject to suitable sites and measured reachability. Founding respects cave
+exclusion/reservation rather than creating an entrance beside the new wall.
+Scout missions persist cave/actor identity, exploration/return progress,
+discovery/report state, preparation and replacement timing. Only a physical
+return reports a discovery; killing the scout delays reporting. Knowledge is
+permanent once reported. A global raid allocation prevents cave count from
+multiplying enemy budgets. New scouting cities may introduce Orcs and armored
+goblins at the first reported 100-person raid; legacy Orc progression stays250.
+Only scouts receive the 1.5x goblin movement multiplier. Structure sight is
+40 map cells with physical occlusion, not a change to combat ranges or global
+knowledge. Exploration uses bounded settlement-unaware coverage frontiers
+rather than a straight-biased DFS that repeatedly fills local holes.
+The sidebar's Cave Activity section distinguishes pending launch/replacement
+from searching and physical return using live scout actors, not unreported
+missions alone. Reported-but-below-100, preparation and initial pending-route
+states retain their priority. After the first raid, an expired countdown with
+no unfinished assault shows `Raid pending`, not `Raid N in 0:00`; it does not
+guess which launch gate is waiting. The legacy non-scouting wave labels are
+unchanged. The countdown bar stays hidden until the first raid rather than
+implying exploration progress. Validate these labels and shared terminal
+tooltips at both 960- and 640-pixel window widths with the scouting smoke.
+The native fixture also captures wall collision before the renderer's first
+map sync, waits for resize layout before recentering, and dismisses the actual
+milestone announcement before advancing preparation. Its existing posed
+armor review uses clear ground outside cave reservations, centers elevated
+climbing poses through perspective panning, and checks that every posed part
+is inside the rendered panel. Goblin picking uses the exact emitted part
+transforms, preserving local-axis scale order rather than rebuilding boxes.
+
+Fresh cave descriptors use `GeometryVersion=2`: immutable cached world triangles
+form an original hollow rock entrance and its reserved hillside. Versions0/1
+retain their former reservations and legacy box/rock-shell geometry. Current
+stone maps are original material artwork shared with ordinary rocks, not
+RockTrim maps or an imported cave model. Core body and segment queries, renderer
+triangles, frontmost natural picking and hero collision share the geometry;
+the mouth is not a painted opening. Shoulder-side rock blends into the hillside
+without sharp folds along the join; curved shared jambs and a gently eased rear
+slope remain part of the same collision mesh. The open vault has asymmetric
+physical stalactites. The verified building archive contains no
+authored cave/rock mesh modules.
+
+Only approved `StandardHousePilot` residences participate in normal automatic
+infill, zoned growth and redevelopment. Construction and placement previews use
+the shared pack meshes/materials in every comparison mode; no procedural house
+is used as a fallback for an approved home. Existing saved homes are retained.
+The normal founding transaction purchases the hall and fortifications only;
+the well and woodlot remain ordinary player purchases. Actual starter/door/
+repair/step access and the complete future-home fit proof remain authoritative.
+
+New founding layouts use persisted `SpacedFoundingTowers` and the shared
+corner/gate-aware tower candidates. Legacy missing flags reconstruct their
+original layout. Cave threats feed distinct archer firing-post assignments;
+active attacks take precedence over known cave staging. Directer raid movement
+still preserves physical separation and species-specific attack stand-off.
+Scout presentation follows mission waypoints without inventing combat poses.
+
+The normal footer uses `CellInspector.Location`: coordinates plus terrain,
+without growth advice, selection dimensions, petitions or appended notices.
+Critical placement/errors remain in the existing framed map notice, including
+before a founder exists. Pause is indicated in the header only. First-corner
+Escape resets enclosure anchoring; a second Escape or explicit Cancel exits.
+Hero mode draws enemy-only health bars at visible interpolated head positions,
+rejecting behind-camera and occluded anchors while retaining the hero's own HUD.
+
+## Human-scale well
+
+Town Wells retain their original public-space footprints, water capacity and
+costs. Their structure uses a fitted world-space scale of one rather than the
+five-times architectural scale: the rim is 0.8 units high and the roof is about
+2.6 units high, compared with the founder's 1.35-unit height. Low grass and
+small flower beds occupy the sides of full-size plots; the front approach and
+trough remain clear. Legacy small plots still fit the structure to their bounds
+and omit the flower beds. Entrance metadata, picking and worker collision use
+the same fitted placement. The civic artwork smoke checks the roof height and
+body-clear service approach in the actual emitted model.
+
+## Founder hall steps and shoreline movement
+
+`HallEntranceLayout` shares the actual hall dimensions, fitted scale, rotation
+and terrain datum between founding, stone-step rendering, rally positions and
+placement clearance. The preferred front is the authored +X doorway, not the
+hall's solid +Z side wall. Two 0.72-world-unit treads descend from the floor;
+the courtyard paving leaves their approach open instead of burying the steps.
+Manual placement and organic development retain the same cached reservation.
+
+Hero walking/sprinting are 3.2/5.2 units per second; roll, climb and combat
+timings are unchanged. Bank-adjacent water cells permit hero-only wading at 55%
+walking speed without sprint/roll. Interior water starts a persisted, nonlethal
+rescue to a supported, body-clear last safe bank, with explicit warnings while
+waiting. This does not introduce physical water depth or resident swimming.
+Walking presentation remains authoritative during wading/rescue and does not
+predict across a water contact. Collision preparation follows the pending safe
+bank; incapacitated recovery retains priority.
+
+Hero artwork prism faces use clockwise front-face winding with outward normals
+for front/back caps and edges;
+back-face culling and depth tests remain enabled. Command selection outlines,
+tints and weapon-range guides are suppressed in first person, including
+camera-only transitions, without rebuilding the city or siege geometry.
+
+Initial validation: 80 focused controller/recovery/presentation/access tests,
+warning-free Debug build, full native hero smoke and the 38-building civic
+gallery pass. Native hero acknowledgement p95/worst is 21.48/106.87ms against
+100/250ms budgets. Four hall rotations, three zooms, actual step/roof support,
+worker-driven entry/exit, saves, selection suppression and narrow-window hero
+checks pass. Shield look samples show intact surfaces through repeated yaw
+changes; this is not a guarantee against every possible lighting artifact.
+The well access smoke seats feet on actual collision ground, not an arbitrary
+height beneath the relief surface.
+
+Ground/road/bank collision now retains its own immutable indexed packet rather
+than rebuilding with wall/bridge/feature updates. The key compares actual road
+paths and widths, not replacement Network object identity; map, terrain,
+bounds, rendering treatment and building occupancy remain dependencies.
+Occupancy is necessary for supported thin-remnant road cut grading. Completed
+house collision contexts do not inherit unrelated ground-resource identity.
+Native retained-versus-rebuilt support/movement/geometry checks and old-packet
+independence pass, preserving the original box-first query ordering.
+
+The unchanged populated Standard Housing smoke passes after this retention
+fix: acknowledgement p95/worst 70.79/228.65ms versus 100/250ms, rendered response
+p95 92.71ms versus 100ms, frame/look p95 29.85/28.08ms versus 33.3ms.
+Response and worst acknowledgement are near limit; no budgets were weakened
+and no further incremental tuning was pursued. Capture-thread allocation fell
+from 1.553GB to 535MB in the measured workload, with 17 captures, 15 static
+updates, two ground rebuilds and zero completed-house rebuilds. Wall-only
+capture ground preparation fell from roughly 70ms to 1ms. The 27 focused
+collision/bridge/presentation tests and warning-free Debug build pass.
+
+The normal footer is terrain-only; rich cell inspection and petitions remain
+available to reports rather than being appended to the footer. Important
+action/placement warnings use the existing framed notice surface. Explicit
+input-debug mode and save dialogs retain their diagnostic/path displays.
+
+```bash
+dotnet test tests/TermCity.Tests/TermCity.Tests.csproj --no-restore --filter 'FullyQualifiedName~HeroRecoveryTests|FullyQualifiedName~HeroMovementTests|FullyQualifiedName~HeroLadderTests|FullyQualifiedName~HeroPrototypeTests|FullyQualifiedName~HeroBridgeRouteTests|FullyQualifiedName~HeroPresentationTests|FullyQualifiedName~HeroWaterTests|FullyQualifiedName~BuildingEntranceTests'
+dotnet build godot/TermCity.Godot.csproj -c Debug --no-restore
+godot --resolution 1440x900 --audio-driver Dummy --path godot -- --hero-smoke-test --capture /tmp/termcity-hero.png
+godot --resolution 1440x900 --audio-driver Dummy --path godot -- --civic-art-smoke-test --seed 42 --capture /tmp/termcity-civic.png
+```
+
+## Compact founding and housing pressure
+
+Full-size founding uses a cached joint proof of two complete 10x10 Stone Home
+plots with actual entrance, gate, hall-step and repair access. The proof does
+not mutate zoning, construction, population, treasury or RNG state. Starter
+selection uses the same entrance test; a well doorway may not point into the
+hall merely because another side of its footprint has access. The 64-cell
+enclosure and 68-cell map-side admission thresholds are removed. Suitable
+40x40/48x48 layouts pass all four gate orientations; a 24x80 case confirms
+there is no replacement 40-cell hard minimum. A cramped layout fails atomically.
+
+The focused founding/access/cache suite passes 51 tests without warnings.
+Six 84-day pressure traces distinguish completed capacity from construction:
+
+| Enclosure | Seed | Residents | Completed homes | Total spare | Usable spare | Pending homes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 40x40 | 1 | 34 | 4 | 2 | 0 | 0 |
+| 40x40 | 42 | 33 | 4 | 4 | 0 | 0 |
+| 48x48 | 1 | 48 | 6 | 8 | 0 | 0 |
+| 48x48 | 42 | 58 | 7 | 6 | 0 | 0 |
+| 64x64 | 1 | 104 | 12 | 5 | 0 | 3 |
+| 64x64 | 42 | 100 | 13 | 18 | 0 | 4 |
+
+Usable spare requires room for a family in an eligible operating home; fragmented
+one/two-person gaps are not family vacancies. Pending sites are unblocked in
+these samples. Transient construction alongside spare rooms is not evidence
+of sustained overcommissioning: the traces refill completed vacancies before
+later commissioning. Capacities, family admissions and automatic quotas remain
+unchanged; no population is added for larger plots or unfinished sites.
+
+## Contextual entrances
+
+First-person E targets actual hall doors, approved Stone Home doors and gates
+using aim, reach and occlusion, with a compact `TerminalFrame` prompt. Sparse
+per-owner/per-entrance overrides and gate state survive saves and independent
+worker snapshots. Missing fields preserve the existing open hall leaves,
+closed imported home leaf and unmanaged legacy civilian gate passage.
+Explicitly managed gates use matching leaf geometry and physical navigation
+without removing their structural enclosure.
+
+Leaf poses commit immediately, not through a temporal swing animation. Body
+obstruction and resident-access checks explain refused changes. Changed doors
+invalidate their own building/house collision entries; gate leaves update
+separately from retained static terrain instead of calling whole-cache `Touch`.
+The actual siege route passes through opened managed gates without attacking
+their leaves; snapshot and saved-route formats remain consistent.
+
+Broader hills exposed a seed-42 stalemate: terrain screened a goblin's torso
+from the nearby tower while continuous repairs prevented a breach. Tower
+targeting keeps the original torso aim first, then tries an actual upper-body
+point only when needed. Both paths retain terrain, wall and allied-body
+occlusion; fully screened targets remain blocked. No counts, damage or firing
+intervals change. The original starter completion tests pass at 51.4/25.7/8.6
+seconds for Slow/Medium/Fast; seed-1 Medium remains 30.4 seconds.
+
+The restrained world lighting uses ambient energy 0.34/0.62 and directional
+energy 1.0/0.8 for lit/unlit treatments. Hero sky and cloud haze share the
+muted gray-blue color; imported materials and terminal UI are untouched.
+
+## Imported hero bow
+
+The approved default is the CC0 Quaternius `Bow_Wooden2` with CURRENT
+first-person framing. Original OBJ/MTL/license bytes and source-derived
+grip/string anchors are retained in the bow-trial asset directory; provenance
+records their hashes. The body bow rotates both basis and translation around
+the chest pivot, preserving fixed arm lengths at full draw and extreme pitch.
+Cached authored string halves move through transforms rather than per-frame
+mesh reconstruction. Projectile timing, damage and flight geometry are unchanged.
+
+Mesh compression is disabled for this small bow because quantization moved
+the authored midpoint across its string-split plane. The MTL importer reports
+three ambient-material/PBR warnings; the original material palette is retained.
+This does not change house texture compression, scene resolution or antialiasing.
+The isolated trial retains separate saves and rejects incompatible `--load`.
+Roomier framing remains a native diagnostic comparison, not the default.
+
+Native full draw at -1.45/0/+1.45 pitch, bones, string/hand endpoints, forward
+arrow tip, shared resources, four picking rotations, three zooms, narrow HUD
+and flagless default ranged/save/load checks pass.
+
+## Original natural cave artwork
+
+Version-one world caves use an original asymmetric faceted outcrop with unequal
+shoulders and a broken, offset ridge. Two shared-vertex subdivision passes round
+the exterior into a denser weathered surface, with smooth exterior normals.
+Passage and ground vertices stay fixed so refinement cannot narrow the mouth.
+The detailed physical mesh retains per-cell triangle columns for body queries.
+The material is independent of the building
+asset pack: three shared 256x256 original albedo, normal and roughness maps use
+broad low-contrast gray patches, full mip chains and standard PBR lighting.
+There are no masonry bands, atlas crops, fine flecks or imported cave materials.
+Meshes and textures are shared; scene nodes still reset with their owning world.
+Rendering, picking, projectile impacts and body queries retain the same actual
+open-mouth triangle shell. Version-zero saved box geometry is unchanged.
+
+The revised artwork has not yet passed native review. `--cave-smoke-test`
+checks original material maps, all rendered triangle coordinates, twelve camera
+views, six largest-troll lanes, founder traversal and world-replacement cleanup.
+Run it with a graphical capture before claiming clearance or visual approval.
+
+## Legacy cave assaults and baseline validation
+
+Non-scouting cave configurations plan and validate a known cave before committing costs
+or feature clearing. Shared original block-built outcrop geometry supplies
+rendering, frontmost picking, missile occlusion and physical collision, with a
+real open mouth and a reserved approach. The cave appears on the minimap and
+hero chart before the permanent 100-person attack milestone. Temporary
+`SettlementState` validation layouts never create caves. Serialized defaults
+remain legacy-compatible; only the normal fresh-game boundary enables caves.
+
+The exact roster retains existing species, tiers, warnings, IDs and stats.
+Queued plus active attackers respect the 120 cap. Finite groups release from
+the same physical cave; blocked exits defer explicitly without relocating or
+discarding members. The queue is unfinished combat for next-assault and repair
+staging purposes. Save/load, snapshots, undo, pause and speed preserve release
+progress. Requested-count debug waves remain instant and atomic.
+
+The final focused core run passes 24 cases, including 20 cave cases and four
+unchanged legacy starter-duration checks. Fresh-normal founder and joint
+two-full-home founding proofs pass for seeds 42/1/7. The related regression
+run passes 372/374. The two Chicago scenario population/rank failures reproduce
+identically on untouched HEAD `839adfdf93adfd69816ed0b03fd8dbe9afdf93fc`:
+seed 5 starts with 9,984 souls rather than the tests' expected City population.
+They are pre-existing, out of scope and not claimed fixed; their assertions
+and the scenario population formulas are unchanged.
+
+Matched-count measurements at 24/40/56/72/120 across seeds 42/1/7 release in
+16.0-19.7 simulation seconds. First assaults take 54.2-56.0 seconds from caves
+versus 25.7-40.4 seconds from legacy origins, with no breaches and full recovery.
+Higher-tier damage changes materially: seed 1/count 40 incoming damage rises
+3,718 to 7,941 and the 20-second recovery deficit rises 76 to 1,613; seed
+42/count 120 damage falls 7,661 to 2,762 and recovery deficit falls 6,071 to zero.
+Higher-tier fixtures have one breach in both modes and no defender losses.
+These measurements do not certify equal difficulty; no hidden stat rebalance
+or weaker benchmark was used to force equivalence.
+The user chose to retain original counts and stats for this version and flag
+the terrain-dependent damage/recovery variation for playtesting.
+
+`--cave-smoke-test` uses an isolated Debug fixture. Native validation must cover
+four rotations, three zooms, whole-model picking, the open mouth and solid
+pillars, visible emergence, early markers and existing performance budgets.
+
+Final clean cave validation passes all 12 actual on-screen views, six lanes
+with the largest 11-foot stone-troll body, worker-driven founder entry/exit and
+pillar blocking, both early markers, reservation preview/commit rejection,
+normal immigration to 102 residents, exact 24-goblin roster and a measured
+16.0-second release. Detached disk-save replay preserves releases and actor
+positions. HUD captures wait for normal deferred wrapping/layout; restoring
+the founder also restores a collision packet at the original position, avoiding
+a stale diagnostic-only blocked-geometry notice.
+
+Large random seed 42 passes at 861.6ms cold, 135.8ms minimap click-to-render,
+21.2ms frame p90 and 479 final nodes. The unchanged Standard Housing control
+passes at acknowledgement p95/worst 71.29/224.06ms, frame p95 32.88/33.3ms
+and response p95 99.92/100ms. These last two metrics are near limit.
+Loaded ranged-city bounds refreshes are validated separately from these
+small/standard fixtures.
+
+Completed-house packets now contain the full roof, overhang, current door,
+foundation and entrance geometry under stable local bounds, independent of
+the current hero capture window. Local ground samples cover the entire
+foundation. Bounded composition shares their indexes while preserving the
+caller's prepared bounds, existing public query behavior, box-first ordering
+and old-packet independence. Window shifts retain unchanged overlapping houses;
+door/rotation/type/yard/terrain/road changes still invalidate the relevant data.
+The native shift checks retain five Standard Housing and ten loaded-city
+houses with zero overlap rebuilds, matching cold rebuilt geometry.
+The focused collision/bridge/presentation suite passes 28 cases.
+Ground/road/bank packets are also retained per prepared chunk across overlapping
+windows. Native checks preserve 57 overlapping chunk-index identities while
+matching the original clipped monolithic geometry, cold rebuilds and public
+outside-window query behavior. Bounds remain a query/preparation constraint,
+not a reason to discard unchanged interior chunk geometry.
+Wall packets reuse existing geometry snapshots/comparisons; wall-only changes
+retain ground and unchanged procedural/yard indexes. Static composition falls
+from roughly 49-56ms to 1-3ms without changing collider geometry or query order.
+
+The retained-cache matched runs pass: loaded cave acknowledgement p95/worst
+26.34/226.90ms, frame 22.94ms and rendered response 48.44ms; matched no-cave
+27.05/228.90ms, frame 22.56ms and response 47.82ms. The original large-map
+legacy ranged fixture passes at 55.80/170.11ms acknowledgement, 31.24ms frame
+and 81.59ms response. A final Standard Housing reference run passes at
+44.16/183.10ms acknowledgement, 30.69ms frame and 78.82ms response, including
+independent cold ground/wall rebuild comparisons. The loaded worst
+acknowledgements remain near the unchanged 250ms limit.
+
+Rig reuse classifies camera-plane/behind-camera points before screen projection;
+native plane, behind and finite forward probes pass without Godot projection
+errors. The separate default-size 320x320 ranged fixture exposed service route
+fields being discarded on every incomplete-footbridge progress day, even
+though traversal changes only at completion. Moving travel invalidation into
+the completion branch retains progress rendering and physical plank collision;
+completion still opens the crossing and refreshes routes/topology/path costs.
+
+The 93 focused collision/service/bridge tests pass, including retained
+incomplete-stage route identity, forced-fresh completed-stage service results,
+continued rejection of unfinished crossings and prior-snapshot independence.
+Measured nested service analysis falls from 89-94ms to roughly 0.1ms with zero
+route misses in the affected worker samples. The final unchanged default-size ranged run passes acknowledgement p95/worst
+at 34.57/164.63ms and rendered response at 57.48ms. Frame p95 is 33.55ms against
+33.3ms, a 0.25ms near-limit overrun; look p95 passes at 32.69ms. This is not a
+fully green frame budget. No benchmark was weakened and no additional
+incremental tuning was pursued for this small overrun.
+
+Final integration validation: 150 focused regressions pass with zero failures
+or skips; the latest Debug build has zero warnings/errors. Hero, clean cave,
+Standard Housing and large-map interaction smokes pass without Godot engine
+warnings/errors. The zero-argument `GameMap.InvalidateTravel` API is preserved
+for existing native reflection helpers; profiling uses a separately named
+private helper instead of changing that API.
+
+| Final workload | Ack p95 / worst (ms) | Frame p95 (ms) | Response p95 (ms) |
+| --- | --- | --- | --- |
+| Standard Housing | 36.45 / 143.19 | 28.00 | 60.02 |
+| Loaded cave | 27.15 / 223.01 | 22.53 | 48.17 |
+| Matched no-cave | 27.20 / 227.16 | 22.61 | 53.93 |
+| Large legacy ranged | 58.63 / 173.29 | 31.85 | 82.75 |
+| Default-size legacy ranged | 34.57 / 164.63 | 33.55 | 57.48 |
+
+Budgets remain 100/250ms acknowledgement, 33.3ms frame/look p95 and 100ms
+rendered response. Loaded worst acknowledgement remains near limit. Final
+large random-map validation passes at 870.0ms cold, 130.1ms actual minimap
+click-to-render and 23.8ms frame p90; selection/preview actions do not rebuild
+the existing city. The only final performance failure is the default-size
+0.25ms frame-p95 overrun reported above.
+
+## Sustained hero walking: camera hitch correction
+
+The reported whole-camera hitch was reproduced on clear, flat ground with
+both the existing Cottage and the Quaternius house. It was not surface
+z-fighting or an imported mesh moving. The previous asset sample exercised
+mouse look, not sustained walking, so its frame p95 did not establish smooth
+translation.
+
+Two shared-path costs were measured:
+
+- A construction update rebuilt the entire bounded collision neighborhood on
+  the main thread: about 33ms terrain preparation, 12ms parts and 34ms indexing,
+  including over 5000 mostly unchanged boxes.
+- The camera read worker-published positions directly. Delayed/batched updates
+  held the camera still, then jumped it forward; acceptable frame p95 did not
+  prevent this.
+
+`HeroCollisionWorld` can now share immutable static geometry and its spatial
+index leaves with a new dynamic packet. Query ordering within each cell,
+oriented boxes, support/ground queries, penetration resolution, projectile
+impacts and occlusion remain equivalent to a fully rebuilt packet. New packets
+never mutate previously published packets. The renderer retains terrain,
+natural features, walls, bridges and road layout under an exact static key;
+terrain/roads/features/wall damage/bridge geometry/bounds still invalidate it.
+Registered buildings/yards are emitted and indexed separately, so construction
+does not rebuild unrelated static geometry. Walking-time collision preparation
+fell to roughly 8-13ms in the matched fixtures.
+
+`GameSession.HeroPresentationPosition` replays queued walking input through the
+same immutable collision packet for the first-person view only. It includes
+the fixed-step remainder and bounded current-frame time, with a 200ms horizon.
+It does not advance game state, move the authoritative hero or predict combat.
+Pause, climbing, airborne/action states and nearby actor contact use the
+authoritative pose. Camera and held view arms/weapons share the presented
+walking origin; committed weapon endpoints, damage, ranged trajectories and
+collision authority remain unchanged. Mouse-look yaw remains immediate.
+
+The native `--hero-walking-smoke-test` now holds real A/D input for 600 frames,
+sampling 405 steady walking frames across repeated reversals and the first
+construction update. `--quaternius-house-mode Current` provides the same clear
+playground route without importing the new house; default Merged uses it.
+The test asserts actual travel, at most one held camera sample, maximum
+camera step <0.15 world units, frame p95 <33.3ms and exact held-weapon/shoulder
+alignment. These checks fail on the original camera path.
+
+| Native sustained walking metric | Before | Final Current | Final Merged |
+| --- | ---: | ---: | ---: |
+| Held camera frames / 405 | 10-20 | 0 / 0 | 0 / 0 |
+| Largest camera step | 0.333-0.500 | 0.0762-0.0766 | 0.1199-0.1235 |
+| Frame p95 | 19.6-19.8ms | 19.93-20.53ms | 19.34-21.06ms |
+| Worst sampled frame | 105.7-109.6ms | 40.61-42.32ms | 46.59-52.41ms |
+| Walking-time collision rebuild worst | 71.7-77.7ms | 9.89-10.06ms | 12.08-13.24ms |
+
+Worker pose batches still occur; they are not erased from simulation or hidden
+by changing its clock. The bounded view replay bridges normal delivery delays.
+Required construction geometry changes still produce one static rebuild in
+this workload, and occasional 40-52ms frames remain; no claim of zero stalls in
+every scenario is made. The diagnostic's over-nominal-step counter is a
+frame-phase/submission statistic, not the held-frame or maximum-step assertion.
+No building artwork, textures, native resolution, supersampling, MSAA, simulation
+speed, combat timings or performance budgets were reduced.
+
+Validation: clean Debug build; 83 focused collision, presentation, combat,
+bridge, ranged, Chart and option tests; four paired native walking runs; full
+native hero/paused-look/committed-sword loop; ranged/save-load; ladder/top
+descent/roof traversal; civic/hall/Chart/gallery; imported-house picking,
+projectile/door/roof/rotation/zoom/minimap checks all pass. Final large-map RTS
+passes at 1023.4ms cold, 24.1ms frame p90 and 176.0ms minimap. Populated
+100-resident/24-attacker hero frame/look p95 is 30.65/30.62ms versus 33.3ms
+(near limit), acknowledgement p95/worst 37.23/151.58ms versus 100/250ms and
+rendered response 62.66ms versus 100ms. Passing captured runs are clean.
+The previously documented regional cold-start and forced-shutdown findings
+are not claimed fixed.
+
+```bash
+dotnet test tests/TermCity.Tests/TermCity.Tests.csproj --no-restore --filter 'FullyQualifiedName~HeroPresentationTests|FullyQualifiedName~HeroCollisionTests|FullyQualifiedName~HeroBridgeRouteTests|FullyQualifiedName~HeroCombatTests|FullyQualifiedName~HeroRangedTests|FullyQualifiedName~HeroChartTests|FullyQualifiedName~QuaterniusHouseTrialTests'
+dotnet build godot/TermCity.Godot.csproj -c Debug --no-restore
+godot --resolution 1440x900 --audio-driver Dummy --path godot -- --hero-walking-smoke-test --quaternius-house-mode Current --seed 42
+godot --resolution 1440x900 --audio-driver Dummy --path godot -- --hero-walking-smoke-test --quaternius-house-mode Merged --seed 42
+```
+
+Logs use `/tmp/termcity-walk-before-*`, `termcity-walk-final-*` and
+`termcity-walk-*-regression.log`. Verbose runs include
+`TERMCITY_HERO_COLLISION_BUILD` phase timings.
+
+## Reference house trial (opt-in, Debug only)
+
+The user-approved asset trial now assembles three household-scale houses using
+the free CC0 Standard edition of Quaternius's Medieval Village MegaKit, its
+authored roofs/gables/dormer and original PBR maps. Small architectural
+penetration/closure/support meshes retain the pack's materials. It is not a normal-building
+replacement or a production performance rollout. No Pro/Source-tier assets or
+custom wear shaders are included. The selected original glTF files, buffers,
+textures, license and download/archive provenance are in
+`godot/Assets/quaternius/medieval-village-trial`.
+
+```bash
+dotnet build godot/TermCity.Godot.csproj -c Debug --no-restore
+# Required on a fresh checkout before running imported assets:
+godot --headless --editor --path godot --import --quit
+godot --resolution 1440x900 --path godot -- --quaternius-house-trial --seed 42
+```
+
+The trial opens directly in first person facing the timber hall-house. Mouse looks,
+WASD moves, Space jumps and F4 returns to command view. The isolated playground
+retains the normal playground's terrain, accessible hall, practice platforms,
+founder and Scout's Field Chart. Only this disposable fixture replaces the
+practice Cottage with three logical Cottage owners: `(32,32)` on 15x15,
+`(27,50)` on 11x11 and `(38,48)` on 11x11. Larger, separated plots preserve
+human-scale doorways and roof overhangs without covering roads, water or practice
+obstacles. Normal cities, the ordinary playground and existing saves are not
+migrated or changed. The initial enemy is removed and the normal valid
+wave countdown is refreshed near expiry only in this trial, keeping inspection
+quiet without changing ordinary combat. Saves use
+`user://quaternius-house-trial/quicksave.json`, not normal/hero playground saves.
+CLI `--load` is intentionally rejected for this first trial.
+
+The normal source/build/native slot must be coordinated first. Never rebuild
+under a live inspection preview without the user's permission. The trial does
+not force a maximized window; the 1440x900 test size preserves the validated
+native 1030x813 panel, 2060x1626 scene and 8x MSAA. Existing user typography and
+other display preferences remain in effect.
+
+### Rendering and gameplay integration
+
+The current hall-house, stone/thatch house and deep merchant house total
+232 component placements / 36,949 triangles and twenty-seven shared material
+instances. Existing licensed modules form their walls, windows, doors and
+floors; authored pack geometry provides the roofs, gables, dormer and wooden
+awnings. Runtime edits preserve attributes while cutting architectural flue
+and vent openings; small closure/support and shop-counter meshes use pack PBR maps.
+Both renderer comparison modes use identical actual geometry:
+
+- `Merged` (default): prepare material-grouped meshes once and publish them
+  through the existing spatial MultiMesh pools.
+- `Modules`: retain the imported modular node hierarchy with shared material
+  overrides, for comparison using `--quaternius-house-mode Modules`.
+
+Imported source geometry, UVs, tangents, materials and interior faces are retained.
+Only the selected assets/dependencies are included; there is no hidden
+alternate building. Per-asset import metadata enables real mipmaps and disables
+generated LODs in both modes so their source-detail level matches. Project
+texture imports use BC1 for color/mask maps, BC5 for normals and BC3 for the
+vine's alpha map, preserving source dimensions and full mip chains. Imported
+PBR materials use anisotropic linear/mipmapped sampling; existing TermCity
+palette filters remain nearest/mipmapped and are not modified.
+
+The renderer's custom-material pool binding preserves imported material and
+mesh identity on a no-upload scene-node remount. Full imported triangles feed
+frontmost picking/highlights, roof support, projectile/occlusion queries and
+the independent immutable Numerics worker collision packet. The enclosing
+AABB is inspector/broad-phase metadata only, never a solid-box collider or
+nearby-picking fallback. The actual closed door blocks movement. The hall and
+ordinary construction/preview paths remain unchanged; this is one preplaced
+trial house, not a new construction-catalog building or a legacy-save migration.
+
+### Initial validation and measured tradeoffs (before texture compression)
+
+Clean Debug build; 70 focused trial/options, Chart, access, hall, collision and
+Timber artwork tests pass. Four fresh-process native Merged/Modules/Modules/
+Merged samples at identical 1440x900 quality pass door movement, actual-triangle
+projectile/occlusion impacts, usable roof contact, four building/camera
+rotations, three zooms, full-model picking, material/resource remount identity,
+actual authoritative hero input/look and real minimap out/back interaction.
+Returning preserves the prepared imported-asset identity.
+
+| Metric | Merged | Modules |
+| --- | ---: | ---: |
+| Total retained render nodes | 180 | 197 |
+| Captured RTS destination draw calls | 256 | 330 |
+| Hero frame p95 | 18.06-18.16ms | 18.76-19.70ms |
+| Hero look p95 | 18.13-18.36ms | 18.74-19.69ms |
+| Input acknowledgement p95 | 18.37-26.18ms | 18.15-18.35ms |
+| Worst input acknowledgement | 99.72-117.11ms | 93.70-97.35ms |
+| Worst picking | 9.63-9.84ms | 9.40-9.80ms |
+| Real minimap outbound | 54.8-59.2ms | 53.6-57.1ms |
+| Real minimap return | 50.3-51.1ms | 50.3-51.5ms |
+| Estimated mesh storage | 0.421MB | 0.294MB |
+| Driver-reported video memory, entire scene | 429.79MB | 429.66MB |
+
+These are small, single-house samples, not proof of an FPS improvement,
+whole-village scalability or cold-game-entry performance. Earlier exploratory
+samples varied more. Primitive-submission counters differ between retained
+MultiMesh slots and imported nodes; they are not a canonical-geometry reduction.
+
+The initial limitation was texture cost: sixteen source textures (mostly
+2048x2048) have a conservative uncompressed/mipmapped estimate of 321.3MiB.
+This was visible in cache accounting: the trial's pinned
+estimate exceeded the normal 128MiB GPU-cache target by about 195MiB. The
+estimate is not a measured per-house driver allocation. No budget or quality
+setting was weakened to hide it. Instrumented asset loading/preparation alone
+took 1443.7-1544.4ms; that is not total cold-game startup, and this trial does
+not certify the normal 1500ms cold-scene budget. Do not adopt it widely without
+a separate texture/residency and matched populated-map assessment.
+
+The normal, no-trial native civic/hall/Chart/gallery regression also passes
+with no errors, warnings or shutdown leak diagnostics. Final captured asset
+runs are clean. The final no-trial large-map regression also passes: cold
+1046.4ms, frame p90 20.3ms and minimap 161.0ms. The normal populated
+100-resident/24-attacker hero regression passes with frame/look p95
+29.94/29.90ms against 33.3ms and acknowledgement p95/worst 40.11/196.84ms
+against 100/250ms. Automatic first-person entry also reached its READY marker
+headlessly. A forced-quit headless normal-playground control reported one
+ObjectDB leak; the final equivalent trial run was clean. Neither this nor the
+clean captured runs establish a fix for the previously documented shutdown
+leaks or the unrelated settlement construction-sample assertion.
+
+```bash
+dotnet test tests/TermCity.Tests/TermCity.Tests.csproj --no-restore --filter 'FullyQualifiedName~QuaterniusHouseTrialTests|FullyQualifiedName~HeroChartTests|FullyQualifiedName~HeroCollisionTests|FullyQualifiedName~BuildingEntranceTests|FullyQualifiedName~HallArtworkTests|FullyQualifiedName~BuildingMeshOptionsTests|FullyQualifiedName~TimberHomeArtworkTests'
+godot --resolution 1440x900 --audio-driver Dummy --path godot -- --quaternius-house-smoke-test --seed 42 --capture /tmp/quaternius.png
+# Same geometry/quality using imported module nodes:
+godot --resolution 1440x900 --audio-driver Dummy --path godot -- --quaternius-house-smoke-test --quaternius-house-mode Modules --seed 42 --capture /tmp/quaternius-modules.png
+```
+
+Logs use `/tmp/termcity-quaternius-final-{Merged1,Modules1,Modules2,Merged2}.log`.
+Captures have `.hero.png` and `.rts.png` suffixes. Initial focus-dependent native
+repeats were blocked by macOS focus, then completed after the user explicitly
+made foreground testing available; the focus check was not bypassed or relaxed.
+
+### Initial texture-memory pass (original 16-texture subset)
+
+The one-house trial now uses GPU block compression rather than uncompressed
+imports. All sixteen original PNGs, twelve glTF modules and buffers remain
+unmodified. Fifteen maps remain 2048x2048 and the vine remains 512x512;
+full mip chains, anisotropic sampling, native resolution, supersampling and
+8x MSAA are unchanged. Compression is lossy, not pixel-identical.
+
+Unique imported-texture accounting now uses `Image.GetDataSize()`, including
+mips and actual formats, rather than the historical 321.3MiB RGBA upper bound.
+This measures image payload, not total process or universal driver allocation.
+The matched Merged native scene independently reports the same byte reduction:
+
+| Metric | Uncompressed | Compressed |
+| --- | ---: | ---: |
+| Unique texture payload | 264,241,135 bytes (252.00MiB) | 56,273,872 bytes (53.67MiB) |
+| Entire-scene driver texture memory | 421,160,592 bytes | 213,193,329 bytes |
+| Entire-scene driver video memory | 429,791,338 bytes | 221,824,075 bytes |
+
+The reduction is 207,967,263 bytes, about 78.7% of imported texture payload.
+There were already sixteen shared unique textures; this is compression, not
+deduplication. The unchanged 128MiB destination GPU-cache target now has zero
+overage. Asset loading/preparation measured 64-101ms in compressed samples
+versus 1496.9ms in the instrumented uncompressed baseline. These are preparation
+samples, not whole-game cold-start measurements or a guaranteed startup ratio.
+No FPS improvement or whole-village scalability is claimed.
+
+The native asset smoke checks both Merged and Modules modes, including
+rotation, zoom, full-model picking, collision/roof/projectile behavior,
+resource reuse and real minimap return. It also checks actual GPU formats,
+dimensions and mipmaps, and compares decompressed samples against original PNG
+bytes in the Debug checkout. Coprime stride-17 sampling measured RGB RMSE at
+most 4.28/255 (limit 6), normal angular error p95 at most 3 degrees (limit 5),
+and zero sampled vine alpha-silhouette changes (limit 0.1%). Hero and RTS
+captures were inspected; wood grain, roof tiles, masonry and silhouettes remain
+readable. Both final asset runs are clean, with 180/197 nodes and identical
+5262-triangle geometry.
+
+The Debug build and 83 focused camera/collision/combat/Chart/trial tests pass.
+Three sustained-walking runs (Current, Merged, Merged) retain zero held camera
+frames; imported max camera step is 0.102-0.103 against the unchanged 0.15 limit,
+with frame p95 20.67-20.80ms. Occasional 47ms construction frames remain; this
+does not claim every frame is below 33.3ms. Normal civic/hall/Chart/material
+checks pass. The no-trial large-map pass records cold 1024.8ms, frame p90
+21.9ms and real minimap 183.8ms. The populated 100-resident/24-attacker pass
+records frame/look p95 29.93/29.89ms against 33.3ms (near the limit), with
+acknowledgement p95/worst 38.76/151.74ms against 100/250ms.
+
+Evidence: `/tmp/termcity-texture-baseline.log`,
+`/tmp/termcity-texture-final-{Merged,Modules}.log`,
+`/tmp/termcity-texture-walk-{Current,Merged1,Merged2}.log` and
+`/tmp/termcity-texture-normal-{civic,large,hero}.log`.
+
+### Initial three-layout trial (superseded layouts)
+
+The first variety iteration included the original cottage at `(41,32)`, a
+longhouse southwest at `(28,44)` and an open-courtyard pair south at `(38,48)`.
+All are reachable on foot from the initial hero position; F4 returns to command
+view for minimap navigation. The new plots reserve 9x9 and 11x11 cells so
+rotations preserve human-scale doors and courtyard clearance instead of
+squeezing buildings into narrow footprints. Each plot remains one logical
+Cottage for simulation and save bookkeeping; the original footprint is unchanged.
+These are preplaced opt-in fixtures, not a construction/catalog or save migration.
+
+There is one cached merged template per layout, with shared material/texture
+resources across all three. No additional assets, source edits, reduced quality,
+new shaders or lowered budgets were needed. Texture payload remains
+56,273,872 bytes (53.67MiB), not three times that amount. Merged geometry uses
+1,940,616 estimated bytes; module-node mode shares 293,856 estimated mesh bytes.
+Courtyard space is genuinely open and walkable, not a solid broad-phase box.
+
+The smoke now permits `Current` for a matched stock-building baseline, verifies
+visible-panel picking at four rotations / three zooms for each layout, and
+checks door/projectile/occlusion/roof support plus courtyard passage. Rotated
+exterior collision checks isolate actual rendered triangles from nearby
+practice obstacles; initial-placement checks additionally use the unchanged
+authoritative worker packet for every house. Return visits reuse all three
+prepared templates. Final hero and layout captures were inspected.
+
+```bash
+# Peaceful hero inspection; add residents only when wanted:
+godot --path godot -- --quaternius-house-trial --seed 42
+godot --path godot -- --quaternius-house-trial --quaternius-house-populated --seed 42
+# Matched empty/populated diagnostics; use Current, Merged or Modules:
+godot --resolution 1440x900 --audio-driver Dummy --path godot -- --quaternius-house-smoke-test --quaternius-house-mode Current --seed 42 --capture /tmp/houses-current.png
+godot --resolution 1440x900 --audio-driver Dummy --path godot -- --quaternius-house-smoke-test --quaternius-house-populated --quaternius-house-mode Merged --seed 42 --capture /tmp/houses-populated.png
+```
+
+Fresh-process samples at identical native panel / 2x scene / 8x MSAA:
+
+| Workload / metric | Current | Merged | Modules |
+| --- | ---: | ---: | ---: |
+| Empty: retained render nodes | 178 | 196 | 288 |
+| Empty: RTS destination draw calls | 267 | 308 | 586 |
+| Empty: hero frame p95 | 17.58ms | 19.67-24.66ms | 17.81ms |
+| Empty: real minimap out / return | 60.9 / 56.4ms | 61.7 / 55.6ms | 53.2 / 52.1ms |
+| Empty: entire-scene driver video | 165.72MB | 223.34MB | 222.08MB |
+| 100 residents: retained render nodes | 191 | 214 | not sampled |
+| 100 residents: RTS destination draw calls | 288 | 344 | not sampled |
+| 100 residents: real minimap out / return | 54.3 / 51.8ms | 61.6 / 62.6ms | not sampled |
+| 100 residents: sustained hero frame / look p95 | 21.53 / 20.72ms | 20.30 / 20.27ms | not sampled |
+| 100 residents: entire-scene driver video | 166.10MB | 223.69MB | not sampled |
+
+These are small, matched three-layout samples, not proof of an FPS improvement
+or a town-wide conversion benefit. Imported asset preparation was 117-123ms,
+not total cold-game entry. All samples have zero GPU-cache overage. Populated
+comparison is peaceful (100 residents / zero attackers), distinct from the
+normal 100-resident / 24-attacker regression. Populated worst acknowledgements
+196.66/225.06ms pass the 250ms limit; occasional 116-123ms frames remain.
+
+Debug and 83 focused tests pass. Sustained imported walking retains zero held
+camera frames, max step 0.12350 against 0.15 and frame p95 21.21ms against 33.3;
+occasional 53ms frames remain. Normal civic/hall/Chart checks and the no-trial
+large-map pass remain clean (cold 1024.5ms, minimap 170.2ms). The normal siege
+regression passes frame/look p95 30.22/30.18ms against 33.3ms, near the limit.
+Evidence: `/tmp/termcity-variety-{empty,populated}-{Current,Merged}.log`,
+`/tmp/termcity-variety-empty-Modules.log`, and
+`/tmp/termcity-variety-{walk,civic,large,normal-hero}.log`.
+
+### Earlier architectural variety, roof colors and artwork review
+
+The initial three assemblies were too similar. The opt-in trial now keeps
+the original timber/plaster cottage and replaces the other two appearances:
+
+- Southwest `(28,44)`: a narrow, single-bay stone cottage with a lower 2x4
+  roof, rounded masonry doorway, arched thin windows and a different chimney.
+- South `(38,48)`: a two-story merchant house with a stone ground floor,
+  timber/plaster upper story, a genuine projecting jetty, arched upper windows
+  and a single 4x6 roof. The upper story is assembled from separate modules,
+  not a vertically stretched one-story building.
+
+The existing logical owners and 5x5 / 9x9 / 11x11 reserved footprints remain.
+All three use the original cottage's uniform world scale (at most 5/6), so
+extra reserved space does not enlarge doors or shrink overhang headroom when
+rotating. The worker packet, actual-triangle picking, closed doors, roof support
+and projectile/occlusion geometry remain authoritative. Native checks verify
+walkable headroom beneath the merchant's jetty at every rotation, including
+the full initial-placement worker packet.
+
+Roof colors are ordinary, roof-surface-only PBR albedo multipliers:
+terracotta, weathered brown and deep red. Wood trim, windows, walls, normal maps
+and roughness maps are not recolored. The three roof material instances share
+one original tile albedo texture; no custom wear shader, paid-tier shader or
+duplicate texture set is used. Multiplicative tinting preserves source texture
+detail but is not arbitrary hue replacement. The three new stone maps increase
+total imported payload from 53.67 to 64.33MiB (67,458,736 bytes), still with zero
+overage against the unchanged 128MiB destination-cache target. All 19 maps retain
+source dimensions, full mip chains and BC1/BC3/BC5 imports.
+
+The additional 17 modules and dependencies came from the same verified free
+Standard archive. All 77 original glTF/bin/PNG files and the license remain
+byte-identical to the archive. No Pro/Source-tier assets were used.
+
+For iterative artwork review, the existing capture command now also writes
+`.eye-0.png`, `.eye-1.png` and `.eye-2.png`: paused native eye-level study-camera
+views, independent of hero possession. Combined with `.layout-0.png` through
+`.layout-2.png`, these support side-by-side contact sheets without repeatedly
+opening hero mode for the user. Hero mode remains the physical scale/traversal
+validation step; the capture command still performs its full gameplay smoke.
+The three roof palettes, different bounds, shared texture identity and source
+texture fidelity are checked automatically in both imported modes.
+
+Final Debug build and 83 focused tests pass. Empty Current/Merged/Modules and
+populated Current/Merged native checks pass at unchanged quality. Empty Merged
+retains 195 nodes, Modules 254; imported preparation sampled 140-164ms, not
+whole-game cold entry. At 100 residents / zero attackers, Current/Merged record
+191/213 nodes, 288/341 destination draw calls, 19.04/23.98ms sustained frame p95
+and 55.5/50.3ms real minimap return. Entire-scene driver video is
+166.10/234.50MB. These results do not establish an FPS improvement; the imported
+artwork adds detail and memory. Occasional 116-126ms frames remain.
+
+Sustained imported walking passes with zero held camera frames and max step
+0.10661 against 0.15. Normal civic/hall/Chart and large-map regressions pass
+(cold 1046.7ms, real minimap 155.3ms). Normal 100-resident/24-attacker frame/look
+p95 is 28.46/28.38ms against 33.3ms, with acknowledgement p95/worst
+41.73/175.38ms against 100/250ms. No renderer quality or budget was lowered.
+Evidence: `/tmp/termcity-architecture-{gallery,empty-Modules,empty-Current}.log`,
+`/tmp/termcity-architecture-populated-{Current,Merged}.log`, and
+`/tmp/termcity-architecture-{walk,civic,large,normal-hero}.log`.
+
+### Initial approved historical-reference implementation
+
+The user reviewed actual buildings before approving this iteration:
+
+- [Bayleaf hall-house](https://www.wealddown.co.uk/buildings/bayleaf-farmstead-chiddingstone/):
+  broad timber/plaster body, recessed central hall, projecting end chambers and
+  a long hipped tiled roof. The trial's central hall has no intermediate floor;
+  end chambers do. It does not get a generic tall chimney.
+- [Priest's House, Muchelney](https://www.nationaltrust.org.uk/visit/somerset/priests-house-muchelney):
+  a broad, lower stone body, asymmetrically placed openings and a substantial
+  thatch roof with thick, rolled eaves.
+- [Southampton Medieval Merchant's House](https://www.english-heritage.org.uk/visit/places/medieval-merchants-house/):
+  narrow street frontage with real depth, a modest front jetty, mixed
+  timber/stone walls and a shop window/counter beneath one long gabled roof.
+
+These are original interpretations of construction types and proportions,
+not traced facades, photo textures or exact reconstructions of the starting year.
+The reference photos stay outside the repository. No new pack assets were
+needed. `PerspectiveCity.ReferenceHouses.cs` authors the assemblies and cached
+roof/closure triangles; original shared pixel palettes provide clay, thatch and
+slate-like roof colors instead of forcing the same curved-tile kit roof onto
+every house. Native resolution, supersampling, MSAA and source-map dimensions,
+mips and compression remain unchanged.
+
+The original trial's 5x5 plot could not accommodate the hall-house faithfully.
+The replacement fixture moves/enlarges that owner rather than shrinking doors,
+overlapping the river/road or altering ordinary saved footprints. Its remaining
+plots are separated from the enclosure towers. Tests verify dry, road-free
+reserved areas, consistent logical ownership and exact 100-resident save/load
+accounting. This is still a preplaced trial, not a catalog rollout.
+
+All geometry, including the original roof skins, is in the actual picking and
+immutable worker collision packets. Checks exercise every model at four
+rotations and three zooms, plus closed doors, projectile/occlusion impacts,
+walkable pitched-roof support and headroom beneath the merchant's small jetty.
+Vertical roof-skin probes are deliberately away from ridge caps and wall tops:
+they detect a missing roof that a bounds or ridge-only check would miss.
+Procedural surfaces emit boxes and roof faces in one unindexed format; mixing
+an indexed cube append with unindexed roof vertices hid the early roof skin
+during development. The final captures and skin probes pass.
+
+Merged mode releases temporary original source meshes after baking while
+retaining the cached final meshes/materials. Module mode retains its individual
+source meshes for comparison. Generated original palette textures are
+deduplicated and included in GPU-cache accounting, while source-PNG fidelity
+checks remain specific to imported maps. The 15 loaded source maps and six tiny
+original palettes total 55,952,984 bytes (53.36MiB), including 28,664 bytes of
+original palette data. The unchanged 128MiB destination-cache target has zero
+overage. The previous pack files remain unmodified; fewer are needed at runtime.
+
+Final Debug build and 83 focused tests pass. Empty Merged/Modules/Current and
+populated Current/Merged native runs pass. At identical 1030x813 native panel,
+2060x1626 scene and 8x MSAA:
+
+| Metric | Current | Reference Merged | Reference Modules |
+| --- | ---: | ---: | ---: |
+| Empty retained render nodes | 175 | 193 | 357 |
+| Empty hero frame p95 | 17.89ms | 18.29ms | 20.99ms |
+| Empty real minimap return | 51.4ms | 53.3ms | 53.3ms |
+| 100 residents / zero attackers: nodes | 186 | 209 | not sampled |
+| Populated destination draw calls | 287 | 344 | not sampled |
+| Populated sustained frame / look p95 | 19.17 / 18.94ms | 20.59 / 20.18ms | not sampled |
+| Populated real minimap return | 50.3ms | 49.2ms | not sampled |
+| Populated entire-scene driver video | 166.39MB | 223.35MB | not sampled |
+
+Original/imported preparation sampled 123-131ms; this is not total cold-game
+startup and no FPS improvement or town-wide scalability is claimed. Populated
+worst frames remain about 117-122ms. Sustained imported walking retains zero held
+camera frames, max step 0.09847 against 0.15 and frame p95 19.62ms against 33.3ms.
+Normal civic/hall/Chart checks and the no-trial large-map pass remain clean
+(cold 1114.7ms, real minimap 177.0ms). Normal 100-resident/24-attacker frame/look
+p95 is 30.35/30.32ms against 33.3ms, near the limit; acknowledgements are
+37.69/148.58ms against 100/250ms. No budgets were weakened.
+
+Review uses a reference/model contact sheet and the existing `.layout-N.png`
+and `.eye-N.png` captures first, rather than automatically leaving another
+interactive hero window open. Imported modes frame the study camera from each
+actual model's bounds; `Current` skips imported-only eye-camera metadata.
+Evidence: `/tmp/termcity-reference-{final-Merged,empty-Modules,empty-Current}.log`,
+`/tmp/termcity-reference-populated-{Current,Merged}.log`,
+`/tmp/termcity-reference-{tests,walk,civic,large,normal-hero}.log`.
+
+### Earlier household scale, fireplace alignment and muted roofs
+
+The user requested a minimum family of four in the stone house and twelve or
+more in larger designs, plus credible chimney/fireplace/window relationships,
+support and muted roofs. These are architectural design targets, not new
+simulation population formulas or a catalog rollout.
+
+The stone house's local ground footprint increases from 8x4 to 10x6, an 87.5%
+increase, and its reserved plot grows to 11x11 at `(27,50)` to retain clearance.
+The merchant house widens from 4x10 to 6x10 across two stories. The hall retains
+its broad plan and end-chamber lofts. Door and window widths/heights are not
+stretched to make houses appear larger. Stone panels alone gain wall-normal
+depth, giving about 0.45m masonry at the established world scale.
+
+`ReferenceUsableSquareMeters` converts actual local dimensions through the
+5/6 placement scale and `WorldScale.UnitsPerFoot` (0.225) to metres. It deducts
+wall and hearth/stair/shop allowances rather than using the roof bounding box:
+
+| Design | Household design target | Approximate usable-area budget |
+| --- | ---: | ---: |
+| Timber hall-house | 12 | 113.4m2 |
+| Stone family house | 4 | 55.9m2 |
+| Merchant house | 12 | 104.5m2 |
+
+These are conservative design-envelope estimates, not detailed enterable-room
+layouts, legal occupancy limits or engineering certification. Existing logical
+building capacities and population/save behavior remain unchanged.
+
+The earlier decorative chimney props are removed. Original masonry fireplaces
+now start on grounded hearth foundations and continue as hollow flues. The
+stone house's fireplace is in its solid service/gable bay; the merchant's is
+in the blank rear service bay, with no window directly beneath the flue.
+Both upper and lower window placements are checked against the fireplace bay.
+The hall instead uses an open hearth and an actual covered ridge vent.
+
+Flue channels remain genuinely open through floors and roof skins. The shared
+convex-polygon subtraction helper in `ZoneSurfaceLayout.Subtract` is reused for
+roof penetrations; its algorithm is unchanged and now callable by the renderer.
+Replacement floor strips leave openings rather than putting wood through the
+flue. Flashing follows each roof-profile segment, including ridge transitions,
+and overlaps the cutout without becoming a flat plate through the pitched roof.
+Doorways, fireplaces, roof vents and flue bores all remain actual geometry in
+the immutable worker collision/picking/projectile packet.
+
+The roof/gable profiles now meet their wall bearing plates instead of leaving
+air gaps. Tie beams, rafters and cantilever brackets have explicit load paths;
+hip-end rafters follow the hip height rather than poking through the roof.
+Generated structural vertices are checked against the actual roof profile.
+These checks establish basic geometric coherence, not simulated structural
+stress, fire safety or computational airflow certification.
+
+Clay, thatch and slate-like roofs have darker, less saturated original palette
+multipliers. No exposure, lighting, texture resolution, filtering, mipmap,
+supersampling or MSAA setting was lowered to obtain the muted appearance.
+The imported source files remain unchanged and total loaded texture/palette
+payload stays 55,952,984 bytes (53.36MiB), with zero unchanged-cache-budget
+overage. Cached merging, resource reuse and no-upload remount behavior remain.
+
+Debug and 104 focused tests pass, including the shared clipping tests. Native
+checks cover all houses at four rotations / three zooms, floor-area budgets,
+window/flue clearance, a clear room-facing firebox, continuous masonry, open
+vertical draft paths through floor/roof penetrations, the hall vent, roof
+support, headroom and full-model picking. Graphical capture initially could not
+receive macOS focus; checks passed after the user made the desktop available,
+without bypassing the focus gate.
+
+Empty Current/Merged/Modules and 100-resident Current/Merged comparisons pass
+at unchanged quality. Empty Merged/Modules retain 205/393 render nodes.
+Populated Current/Merged record 186/221 nodes, 289/376 destination draw calls,
+19.03/20.34ms sustained frame p95 and 50.5/52.1ms real minimap return.
+Merged acknowledgement worst is 241.40ms against 250ms: passing but near-limit.
+Its occasional worst frame is 116.77ms; no all-frames-under-budget or FPS-gain
+claim is made. Original/imported preparation sampled 121-166ms, not total
+cold-game entry.
+
+Sustained imported walking retains zero held camera frames, max step 0.12601
+against 0.15 and frame p95 19.95ms against 33.3ms. Normal civic/hall/Chart checks
+and no-trial large-map checks pass (cold 1023.8ms, minimap 188.5ms).
+Normal 100-resident/24-attacker frame/look p95 is 30.26/30.22ms against 33.3ms,
+also near-limit; acknowledgement p95/worst is 41.63/156.62ms against 100/250ms.
+No budgets were weakened and no further tuning was pursued after passing.
+
+Review captures include `.service-1.png` and `.service-2.png` so the masonry
+service bays and chimney/window separation can be inspected without entering
+hero mode. Evidence: `/tmp/termcity-household-{tests,final-Merged}.log`,
+`/tmp/termcity-household-empty-{Current,Modules}.log`,
+`/tmp/termcity-household-populated-{Current,Merged}.log`,
+`/tmp/termcity-household-{walk,civic,large,normal-hero}.log`.
+
+### Standard housing and founder defaults
+
+```bash
+godot --path godot -- --seed 42
+godot --resolution 1440x900 --audio-driver Dummy --path godot -- \
+  --standard-housing-smoke-test --seed 42 --capture /tmp/housing-pilot.png
+```
+
+This is normal fresh random-settlement gameplay, not the artwork playground:
+found a bailey whose actual layout fits the starters and two complete future
+home plots, then let ordinary immigration commission homes. A 64x64 enclosure
+remains comfortable guidance, not an admission threshold.
+The approved Stone Home retains its 5/6 source scale on a complete 10x10 plot.
+Only the Stone Home tier is integrated. It replaces Cottage/Timber Home
+candidates in normal settlement growth; courtyard/dense grades, trades and
+civic buildings retain current artwork. Capacity remains eight; economics,
+family generation, service rules, roads, founder scale and fortifications are
+unchanged. Full-size housing and the founder are now standard for fresh normal
+settlements; no scenario conversion or legacy-save migration is introduced.
+The configuration is retained in worker/undo snapshots so they
+reconstruct the same registered plot dimensions.
+
+`GameConfig.WithSettlementDefaults` is called at normal interactive startup
+and New City boundaries, not in serialized record field initializers.
+Loads/restarts retain stored rules, scenarios and diagnostic fixtures keep
+their established configurations, and isolated trials remain explicit.
+The old `--standard-housing-pilot`/`--hero-prototype` flags remain aliases;
+`--legacy-housing`/`--no-hero` opt out independently for a fresh normal game.
+Full-size housing rejects custom maps smaller than 68 cells on either side
+with an actionable message, rather than starting an unfoundable city; a failed
+New City request preserves the existing session.
+
+Default-promotion validation passed 191 focused tests with six existing skipped
+legacy glyph/animation checks; Debug built with zero warnings/errors. Native
+normal-rule founding, seven construction phases, rotated roof picking, founder
+control, terrace foundations and occupied first expansion pass at 102 residents
+in week 12. The latest 115-resident/23-enemy live sample passed at frame p95
+31.79ms versus 33.3ms (near the limit), acknowledgement p95/worst
+35.96/145.63ms versus 100/250ms, and minimap draw 166.6/97.9ms versus 250ms.
+Geometry, quality and budgets were not changed during promotion.
+
+The renderer loads only the stone-house assembly, then reuses seven
+material-grouped construction templates through the existing MultiMesh pools.
+Grounded wall runs rise progressively, followed by gables/roof framing, tile
+covering and doors/windows. Source PBR maps, UVs and quality settings remain.
+Terrain foundations use pack stone and cover the protruding quoin bases,
+not just the wall planes. Their collision matches the actual support boxes
+below the floor. Service dispatch, door approaches and worn paths share the
+real rotated imported entrance through `StandardHouseLayout`.
+
+Completed houses retain independent immutable collision packets keyed by
+footprint, rotation, type and yard, within the map/terrain/geometry/roads/bounds
+context. A balanced `HeroCollisionWorld.Combine` composes their retained
+indices with static terrain; only changing construction is rebuilt. Composition
+does not alter movement, sweep, roof support, projectile or penetration rules.
+Focused equivalence tests compare rebuilt versus composed geometry and retain
+old published packets across removal, including concurrent reads.
+
+Native seed 42 validates seven construction phases, ordinary arrivals into a
+completed full-size Stone Home, four rotations/three zooms with actual roof
+picking, door impacts/entrance alignment, a temporary one-cell terrace-edit
+probe with supported stone corners and exact terrain restoration, a connected
+first wall extension and an occupied Stone Home there. The settlement reaches
+102 people in week 12 without stamping houses or households. Combat is cleared
+only during the accelerated growth diagnostic; the subsequent live performance
+sample naturally reaches 115 people and 23 enemies.
+
+Pre-promotion pilot measurements are retained below for comparison.
+That sample retained 479 nodes against 512 and zero GPU destination
+overage. Real minimap click-to-visible-city-render measured 165.7/80.5ms
+out/return against 250ms. Timing waits for actual destination geometry/path
+publication and draw, not a modal-blocked click or complete background halo
+drain. A preliminary all-halo wait measured 1.1-1.2 seconds; it included
+non-visible preparation and is not reported as the visible interaction metric.
+The last pre-promotion 115-person/23-enemy live performance check **failed narrowly**:
+frame/look p95 34.02/33.83ms exceed 33.3ms by 0.72/0.53ms.
+Acknowledgement p95/worst 36.88/139.15ms pass 100/250ms; entry readiness
+was 414.50ms. Earlier samples passed at frame p95 30.50 and 32.32ms.
+The near-limit result is disclosed, not hidden by changing the benchmark or
+retrying for a green run. Occasional 134.15ms worst frames remain.
+All gameplay assertions passed, as did 162 focused core/options/persistence
+tests and the warning-free Debug build. Default large-map preparation/minimap
+passed at 1108.9/165.2ms against 1500/250ms; default 100-resident/24-enemy
+hero performance passed at 28.28ms against 33.3ms. The original three-house
+trial and sustained walking also pass; walking retains zero held frames
+and maximum camera step 0.12369 against 0.15.
+
+An earlier combined-house index invalidated all finished meshes when one house
+completed: refresh reached 136.93ms and acknowledgement worst 308.75ms failed.
+Independent index reuse resolved that failure without changing authority,
+visual quality or budgets; that sample's worst collision refresh was 87.31ms
+(an earlier passing sample measured 77.01ms).
+No general FPS or large-city scalability gain is claimed.
+
+### Pack-native roof/material retry (isolated artwork trial)
+
+The user explicitly wanted the asset pack's look, not a mixture with original
+flat roof skins or TermCity pixel materials. The current trial therefore uses:
+
+| House | Standard roof and gable pieces |
+| --- | --- |
+| Timber hall-house | `Roof_RoundTiles_6x14`, rotated across the broad body; `Roof_Front_Brick6` ends |
+| Stone family house | `Roof_RoundTiles_6x10`, rotated across the enlarged body; `Roof_Front_Brick6` ends |
+| Merchant house | `Roof_RoundTiles_6x12`, `Roof_Front_Brick6`, plus `Roof_Dormer_RoundTile` |
+| Merchant awning | `Roof_Wooden_2x1` |
+
+These are nominal pack dimensions, not game-footprint or metre labels.
+There is no authored Standard thatch roof in the inspected archive; the
+homegrown thatch/hip/gable skins are removed rather than substituted again.
+Roof trim, curved tiles, gable timberwork, albedo/normal/roughness maps and
+original UV mapping remain the pack's artwork. Restrained brown material
+multipliers keep its texture detail. The smaller closure, bracket, hearth,
+flue and flashing meshes now also use loaded pack PBR maps, not pixel palettes.
+An automated guard requires zero generated-texture bytes and shared original
+tile maps with normal/roughness mapping and anisotropic mip sampling.
+
+The current subset contains 40 Standard modules and 19 source PNGs; all 99
+retained glTF/bin/PNG files and the license remain byte-identical to the
+existing local `Downloads/Medieval Village MegaKit[Standard].zip`. Retain and
+reuse that verified archive rather than downloading it again.
+No Pro/Source-tier shaders, extra texture images, lower quality or new shader
+pipeline were introduced. The current 18 source maps total 67,109,184 bytes
+(64.00MiB), zero generated palette bytes and zero overage against the unchanged
+128MiB destination-cache target. These payload figures describe the earlier
+roof retry; the wall/corner revision's native diagnostics report its actual
+loaded subset separately.
+
+`PerspectiveCity.PackRoofs.cs` prepares the authored roofs once, preserving
+source UV/UV2, normals and tangents while cutting the masonry houses'
+flue openings. The hall retains its complete authored roof: the rooftop
+vent/hood and its now-unvented open hearth were removed at the user's request,
+and its central ground-floor panel is restored.
+Three-dimensional clipping handles vertical authored trim
+as well as slopes; interpolation retains the source material coordinates.
+Both renderer modes consume identical cut geometry. Untouched triangles bypass
+clipping, roof peaks are cached, and source roof-height queries fit flashing,
+and chimney clearance to the actual authored mesh.
+Temporary source meshes are released after a merged bake; final meshes,
+materials and original source-height data are retained and accounted for.
+
+Edited roof surfaces are indexed before mixing with indexed imported parts.
+A merged-triangle-count guard detects a dropped roof even if a separate
+collision packet still contains it. This caught an indexed/unindexed assembly
+issue during development. Final merged/module captures show complete roofs.
+
+The roughly 56m2 / four-person stone house and 113m2 / twelve-person hall
+remain; the merchant's supported front/back upper-storey jetty expands its
+twelve-person design budget to roughly 118m2. Continuous
+grounded hollow masonry flues, open floor/roof passages, window-free fireplace
+bays and actual triangle picking/support remain. Normal
+cities, population formulas, camera presentation and the accessible civic hall
+are unchanged. Native resolution, 2x scene, 8x MSAA, full source dimensions,
+compression and mipmaps are unchanged.
+
+Wall runs meet at their actual corner planes. Hall timber/plaster panels have
+no masonry patches; the merchant has a coherent stone lower shell and timber
+upper storey, supported by perimeter beams, projecting joists and brackets.
+Authored wood/stone corner modules close the joins. Stone corner modules use
+95% height (about 2.858 local units), below the authored timber header's
+2.877-unit underside, so quoins no longer interrupt its continuous beam.
+Source module bytes, horizontal dimensions and pack PBR maps remain unchanged;
+merged and module-node modes share the same transformed collision triangles.
+Native regressions check corner closure, wall tails, stone-cap clearance,
+the closed hall ridge and absence of its unvented hearth.
+
+Complete opt-in trial houses now join the existing immutable static collision
+packet, using their full rendered triangles, not proxy boxes. The cache key
+includes completion, exact footprint and rotation; terrain, bounds and geometry
+epoch remain part of the static key. Unrelated construction still rebuilds its
+dynamic packet without re-emitting/re-indexing the complete imported houses.
+Normal cities and in-progress trial houses retain the existing dynamic path.
+Native rotation checks require invalidation and unchanged captures require reuse.
+
+Current wall/roof/sill revision: Debug has zero warnings/errors and all 104
+focused tests pass. Merged (100 residents), Modules, four rotations/three
+zooms, picking, roof support, flues, closed corners, texture fidelity and resource
+reuse pass. Merged retained 210 nodes, frame/look p95 21.41/19.67ms,
+real minimap outbound/return 54.7/50.3ms, and 55,924,320 texture bytes
+(53.33MiB), with zero destination-cache overage. Modules retained 417 nodes.
+
+Before the collision-cache correction, imported walking twice failed the
+unchanged 0.15 maximum camera-step limit (0.15665/0.16053; stock comparison
+0.08232 passed). After retaining the static house index, imported walking
+passes at 0.10220, zero held camera frames, frame p95 20.79ms and worst collision
+refresh 10.95ms versus the earlier roughly 43ms. No camera/simulation authority,
+visual quality or test budget was changed. Normal civic/hall checks pass;
+large random-map cold preparation is 1171.7ms versus 1500ms, with real minimap
+click-to-render 199.7ms versus 250ms. Normal 100-resident/24-enemy hero performance
+passes at frame p95 29.73ms versus 33.3ms, still near the limit. Occasional
+114-153ms worst frames remain in the populated samples; no general FPS gain
+or town-wide scalability improvement is claimed.
+
+Earlier pack-native roof retry evidence (before the wall/corner revision):
+Debug and 104 focused tests passed. Native checks passed for every house at four
+rotations / three zooms, including architecture/draft paths, source texture
+fidelity, real rendered roof completeness and no-upload resource reuse.
+Empty Current/Merged/Modules and 100-resident Current/Merged runs pass:
+
+| Metric | Current | Pack-native Merged | Pack-native Modules |
+| --- | ---: | ---: | ---: |
+| Empty retained render nodes | 175 | 205 | 401 |
+| Empty frame p95 | 25.30ms | 20.24ms | 24.66ms |
+| Empty real minimap return | 50.3ms | 49.9ms | 51.4ms |
+| Populated render nodes | 186 | 221 | not sampled |
+| Populated destination draw calls | 289 | 375 | not sampled |
+| Populated sustained frame / look p95 | 18.64 / 21.83ms | 20.69 / 20.41ms | not sampled |
+| Populated real minimap return | 52.3ms | 63.5ms | not sampled |
+| Populated entire-scene driver video | 166.47MB | 235.66MB | not sampled |
+
+These are small scene samples, not an FPS improvement or town-wide scalability
+claim. Preparation sampled 333-371ms, not total cold-game startup. Occasional
+115-116ms populated frames remain.
+
+Sustained imported walking retains zero held camera frames, max step 0.13131
+against 0.15 and frame p95 20.96ms against 33.3ms. Normal civic/hall/Chart and
+large-map checks pass (cold 1048.5ms, real minimap 171.7ms). Normal
+100-resident/24-attacker frame/look p95 is 29.93/29.90ms against 33.3ms,
+near-limit, and acknowledgement p95/worst is 40.06/152.43ms against 100/250ms.
+One graphical run was blocked by macOS focus; the user explicitly made the
+desktop available and all remaining checks passed without relaxing the gate.
+No persistent game window is left open; review is via contact sheet/gallery.
+
+Evidence: `/tmp/termcity-pack-roofs-{tests,final-Merged}.log`,
+`/tmp/termcity-pack-roofs-empty-{Current,Modules}.log`,
+`/tmp/termcity-pack-roofs-populated-{Current,Merged}.log`,
+`/tmp/termcity-pack-roofs-{walk,civic,large,normal-hero}.log`.
+
+## Civic artwork and accessible bailey hall
+
+The settlement center is the registered **Motte and Bailey** starter building,
+not the settlement's outer wall network. Its existing plot and inner timber
+enclosure are retained. The center now contains a hollow, roofed timber hall
+with a supported floor, open door leaves, lintels and roof ties. Two opposite
+gable-end doorways line up with real openings in the inner palisade and shared
+entrance approaches. They face the clear sides of the founded plot: the starter
+well and woodlot occupy its other two sides. No existing save's buildings are
+relocated, no founding rules or building statistics change, and no new interior
+furnishing/gameplay system is introduced.
+
+`HallArtwork` supplies the floor/wall/door parts. Normal `Box`/`Roof` emission
+feeds rendering, frontmost full-model picking, highlights, previews, cached
+geometry and immutable worker collision packets. There is no enclosing solid
+collision box or render-only doorway exception. Legacy-scale halls retain their
+saved footprint but gain minimum human-clear door height/width, interior depth
+and eaves; the small palisade's side openings retain matching clearance.
+
+The rest of the pass targets generic civic/utility details: stone tower bands
+and arrow slits, church buttresses, shared civic roof fascias/ridge caps,
+service signboards, herb planters, fire buckets, granary vents, the well's
+windlass/trough, a terraced charcoal kiln/log stack and green benches/maypole.
+The approved residences, founder/equipment/sky, authored workplace kit, natural
+tree/rock materials, terrain/roads, terminal UI and cache lifecycles are unchanged.
+Charcoal trees are separated from the kiln rather than embedded in its center.
+
+```bash
+dotnet test tests/TermCity.Tests/TermCity.Tests.csproj --no-restore --filter 'FullyQualifiedName~HallArtworkTests|FullyQualifiedName~BuildingEntranceTests|FullyQualifiedName~PalisadeArtworkTests|FullyQualifiedName~CompactBuildingArtworkTests|FullyQualifiedName~DepthStudyTests'
+dotnet build godot/TermCity.Godot.csproj -c Debug --no-restore
+godot --verbose --audio-driver Dummy --path godot -- --civic-art-smoke-test --seed 42 --capture /absolute/civic.png
+```
+
+The civic smoke starts with real settlement founding and validates approach
+steps, gateway/door entry, supported interior walking, blocked walls/roof,
+roof support, exit, interior save/load, four camera rotations, three zooms and
+ridge picking. Founder entry/interior/exit also runs through the authoritative
+simulation worker. Its 38-building non-residential gallery checks cached
+selection and canonical rendered thumbnails, with exterior/interior captures.
+Core hall checks cover current/legacy scale and rotated physical geometry.
+
+### Detailed Timber Home pilot (normal rendering)
+
+Timber Homes now select one of three deterministic original flower/placement
+variants. Reusable window-planter and coursed, open-topped chimney kits are
+baked lazily into material-grouped meshes; only the selected kit is instanced.
+The existing house body/roof batching and coordinate-derived architectural
+variety remain intact. There is no imported scene per house, hidden upside-down
+alternative, third-party artwork or new texture/filter treatment.
+
+`TimberHomeArtwork` owns the shared immutable parts and attachments. Planters
+use actual facade bays, keep the central entrance clear and leave the upper
+window readable. Chimneys intersect the actual supporting roof course.
+Attachments preserve existing plot scale/rotation, wings and legacy layouts.
+The same parts feed full-model picking/highlights, previews and independent
+immutable worker collision. Decorations appear at construction step 9, not
+during foundation/framing work. Non-Timber residences and the accessible hall
+are unchanged. Native resolution, 2x supersampling, 8x MSAA, per-palette nearest
+sampling/mipmaps and geometric hall-floor nonoverlap are preserved.
+
+`TimberDetailMode.Mesh` is the normal default. Debug renderer diagnostics
+accept `--timber-detail-mode Off|Procedural|Mesh`: Off retains the previous
+undecorated treatment, Procedural emits the identical new kit as individual
+boxes, and Mesh uses the selected shared kit meshes. This is separate from
+the older, still-disabled `--baked-building-meshes` whole-house experiment.
+
+To keep richer cached destinations within the existing node budget, inactive
+object-pool scene nodes can now be released independently of their retained
+MultiMesh/model resources and instance buffers. Requested pages recreate only
+the scene instance; native checks verify resource identity and zero uploads.
+Empty pool resources/free ranges remain reusable within CPU/GPU byte budgets,
+but their nodes are not remounted or drawn. Memory pressure still reclaims
+those resources. The persistent terrain assertion now checks retained GPU
+resources rather than incorrectly requiring an offscreen scene node to remain.
+The subsequent repeated-edit check exposed empty pools being discarded between
+alternating house types; retaining their reusable ranges fixes that allocation
+churn without relaxing the check.
+
+Comparisons were serialized under explicit source/build/native handoffs.
+Two seed-42 samples per mode used the same 1515-home fixture and
+960x800 window, 550x719 native / 1100x1438 scene / 8x MSAA:
+
+| Metric | Old details Off | New Procedural | New shared Mesh |
+| --- | ---: | ---: | ---: |
+| Cold scene | 1301.4-1314.3ms | 1293.6-1306.2ms | 1308.4-1310.9ms |
+| Frame p90 | 37.7-39.3ms | 36.0-36.4ms | 37.4-37.5ms |
+| Worst real minimap click-to-render | 175.2-176.9ms | 170.8-172.7ms | 178.1-185.2ms |
+| Final retained render nodes | 479 | 479 | 479 |
+| Captured-destination draw calls | 240 | 240 | 315 |
+| Cumulative instance-buffer uploads | 46.80MB | 71.73MB | 50.80MB |
+| Resident instance buffers | 2.65MB | 3.39MB | 3.30MB |
+| Additional cached kit geometry | 0 | 0 | 0.110MB |
+
+All six fixture runs pass unchanged <1500ms cold, <60ms frame, <250ms
+minimap and <512 retained-node limits. Mesh saves about 29% instance-upload
+traffic versus the same new detail emitted as boxes, but increases draw calls;
+no FPS, cold-start or minimap improvement is claimed. Resource-preserving
+returns take 28.2-28.6ms in Mesh mode with zero object/terrain uploads.
+Primitive submission counters differ slightly between the two detailed paths;
+they are not evidence of fewer canonical parts or pixel-identical visibility.
+
+Two populated 100-resident/24-attacker samples per mode also pass. Mesh
+frame/look p95 is 27.47-28.36/27.45-28.33ms against 33.3ms; acknowledgement
+p95/worst is 36.84-41.55/199.02-203.55ms against 100/250ms, and rendered
+response is 57.01-65.11ms against 100ms. Off frame p95 is 28.32-29.81ms and
+Procedural is 28.42-29.69ms: these samples do not establish an FPS gain.
+Mesh adds 15 active nodes and raises the end-of-run draw count from 290 to
+335 in that workload, while remaining within the existing budgets.
+
+Final default large-map validation passes (cold 1012.1ms, frame p90 19.9ms,
+minimap 173.5ms). CHI/SF still fail their pre-existing cold-start budget:
+1714.2/2041.7ms versus 1500ms. Their frame p90 40.6/36.2ms, minimap
+236.4/175.0ms and retained nodes 478/479 pass. These cold failures are not
+claimed fixed, nor attributed to house details without a controlled comparison.
+
+Validation: clean Debug build; 85 focused core/options/artwork/access/collision
+tests; final-default native detail gallery, actual planter/chimney picking,
+canonical mesh vertices/payloads, roof support/projectile impacts, three
+zooms/four rotations, legacy/rectangular plots, bounded local edits,
+construction-stage detail regression, all ten native residence stages, full
+perspective smoke, civic/hall entry/interior/exit and persistent residency
+lifecycle checks pass. Native captures were inspected; final passing runs have
+no errors, warnings or shutdown leak diagnostics. The unrelated settlement
+combat-only fixture conflict and historical no-capture leak are not fixed.
+
+```bash
+dotnet test tests/TermCity.Tests/TermCity.Tests.csproj --no-restore --filter 'FullyQualifiedName~TimberHomeArtworkTests|FullyQualifiedName~BuildingMeshOptionsTests|FullyQualifiedName~CompactBuildingArtworkTests|FullyQualifiedName~HeroCollisionTests|FullyQualifiedName~BuildingEntranceTests|FullyQualifiedName~HallArtworkTests|FullyQualifiedName~RenderQualityOptionsTests'
+dotnet build godot/TermCity.Godot.csproj -c Debug --no-restore
+godot --resolution 960x800 --audio-driver Dummy --path godot -- --building-mesh-smoke-test --size large --seed 42 --capture /tmp/timber.png
+# Repeat with --timber-detail-mode Procedural or Off for matched controls.
+godot --resolution 1440x900 --audio-driver Dummy --path godot -- --hero-performance-test --seed 42 --capture /tmp/timber-hero.png
+godot --resolution 960x800 --audio-driver Dummy --path godot -- --persistent-residency-test --seed 42
+```
+
+Logs/captures use `/tmp/termcity-timber-pilot-*`; the fixture also captures
+`.detail-0.png`, `.detail-1.png` and `.detail-2.png`. Regional logs use
+`termcity-timber-pilot-map-{large,CHI,SF}.log`.
+
+### Earlier opt-in whole-house bake experiment (historical)
+
+The measurements below precede the detailed-kit default and object scene-node/
+resource lifecycle separation above. Keep them as historical evidence, not
+current node-count predictions. Add `--timber-detail-mode Off` to the comparison
+commands to isolate the former artwork; current resource retention differs.
+
+`--baked-building-meshes` is a Debug renderer-diagnostic option, **off by
+default**. It bakes the existing original Timber Home cuboids into shared,
+indexed local-space meshes, one per material group/appearance/plot shape.
+Completed homes instance those meshes through the existing spatial material
+pools. Other buildings, the accessible hall, construction stages, previews,
+terrain-dependent foundations and entrance approaches keep their original
+paths. Physical/picking/highlight payloads remain detailed; authoritative
+worker collision still uses independent full-detail canonical emission.
+No imported assets, face removal, material/filter changes or quality reduction
+are involved. This tests reuse/merging, not exterior-only mesh simplification.
+
+The bake cache includes appearance, authored dimensions, level and depth
+treatment; placement retains exact saved footprint scale and rotation.
+Templates survive local invalidation, while changed ownership packets are
+rebuilt normally. Templates and native mesh resources are released with the
+object streaming cache. Template memory is included in cache estimates.
+The experimental template cache has no independent LRU, so this is not a
+production-wide asset-cache policy.
+
+Coordinate the shared source/build/native slot before any comparisons; do not
+rebuild under a user's running preview. These commands create disposable
+in-memory fixtures, not player saves:
+
+```bash
+dotnet build godot/TermCity.Godot.csproj -c Debug --no-restore
+dotnet test tests/TermCity.Tests/TermCity.Tests.csproj --no-restore --filter 'FullyQualifiedName~BuildingMeshOptionsTests|FullyQualifiedName~CompactBuildingArtworkTests|FullyQualifiedName~HeroCollisionTests|FullyQualifiedName~BuildingEntranceTests|FullyQualifiedName~HallArtworkTests|FullyQualifiedName~RenderQualityOptionsTests'
+# A: baseline. Repeat with --baked-building-meshes for B; alternate A/B/B/A.
+godot --resolution 960x800 --audio-driver Dummy --path godot -- --building-mesh-smoke-test --size large --seed 42 --capture /tmp/mesh-a.png
+# Empty-map negative control: replace --building-mesh-smoke-test with --perspective-performance-test.
+# Populated comparison: use the following, again with/without the opt-in flag.
+godot --resolution 1440x900 --audio-driver Dummy --path godot -- --hero-performance-test --seed 42 --capture /tmp/mesh-hero-a.png
+```
+
+Use native graphical runs: the reused performance harness includes native
+bulk-color validation that is not supported by the headless renderer.
+The repeated-home fixture selects one naturally generated appearance at
+coordinate-matched anchors, places 1515 homes on the seed-42 large map, and
+preserves four building rotations. It runs the unchanged performance budgets,
+then still performs correctness checks if a performance budget failed,
+finally propagating that failure as a nonzero exit.
+
+November 12 paired A/B/B/A samples (two runs per mode), at 960x800,
+550x719 native / 1100x1438 scene / 8x MSAA:
+
+| Repeated-home route metric | Baseline A | Baked B |
+| --- | ---: | ---: |
+| Cold scene, range | 1334.7-1525.3ms | 1328.3-1463.7ms |
+| Frame p90, range | 38.7-41.3ms | 36.9-37.3ms |
+| Worst minimap click-to-render, range | 169.1-180.7ms | 171.6-204.3ms |
+| Retained return click-to-render, range | 25.4-34.4ms | 34.6-36.1ms |
+| Final retained render nodes | **621, fail** | **639, fail** |
+| Visible draw calls at matched captured destination | 240 | 245 |
+| Visible primitives at that destination | 109070 | 109070 |
+| Cumulative instance-buffer uploads | 46.80MB | 17.94MB |
+| Resident instance buffers | 2.65MB | 1.92MB |
+| Encoded object packets, median | 2.47MB | 1.41MB |
+| Additional shared baked meshes | 0 | 0.108MB |
+| Estimated CPU cache, median | 73.26MB | 71.76MB |
+| Driver-reported video memory at route snapshot | 105.32MB | 104.67MB |
+
+MB values above are decimal. Instance-upload counters exclude the new mesh
+upload; the latter is accounted separately. Roof uploads remain approximately
+1.19MB. Both return runs preserve destination resource identities and perform
+zero object/terrain uploads. The one repeated template takes 8.6/10.0ms to bake,
+included in cold preparation: cold building emission medians are 24.3/31.45ms
+(A/B), while object encoding medians are 4.75/2.25ms. Route allocations remain
+about 1.74/1.73GB; process working-set samples vary substantially and are not
+evidence of a reliable process-memory reduction.
+
+**Failures are retained:** every repeated-home run exceeds the unchanged
+<512 final-node budget; A's 1525.3ms sample also exceeds 1500ms cold. The node
+failure already occurs in A, but B adds another 18 nodes. B is not recommended
+as the normal renderer. No cold-start or minimap improvement is established
+by these overlapping samples.
+
+All four empty-map controls pass: zero templates, identical 479 retained
+nodes / 186 visible draw calls, cold 1029.2-1048.2ms. All four populated
+100-resident/24-attacker hero runs pass: frame p95 A 28.64-30.16ms,
+B 29.57-30.76ms; look p95 A 28.60-30.12ms, B 29.54-30.47ms, against
+33.3ms. One B entry takes 770.96ms versus its other 495.15ms sample and
+A's 469.10-484.55ms; it must not be hidden as a cold-entry win.
+Seven live-home templates cost 0.757MB; end-of-run draw counts are A 290 /
+B 444. Those live endpoints also differ slightly in construction geometry,
+so they are not frozen-scene triangle-equivalence measurements.
+
+Native fixture checks pass canonical exterior bounds, uploaded vertices,
+picking/highlights, three zooms/four camera rotations, roof support, projectile
+impacts, resource-preserving returns, legacy/rectangular footprints and bounded
+local edits. Matched captures were inspected. The focused 78-test set and final
+Debug build pass with zero warnings/errors. Final native perspective, all ten
+residence construction stages, and civic/hall entry/interior/exit diagnostics
+also pass with the opt-in flag; their logs use
+`/tmp/termcity-building-mesh-{perspective,residence,civic}.log`.
+No shutdown leak diagnostics appear in these captured comparisons. This does
+not resolve the historical no-capture leak or the unrelated construction-smoke
+fixture conflict.
+
+Logs/captures: `/tmp/termcity-building-mesh-final-{a1,b1,b2,a2}.*`,
+`/tmp/termcity-building-mesh-empty-{a1,b1,b2,a2}.*` and
+`/tmp/termcity-building-mesh-hero-{a1,b1,b2,a2}.*`.
+The result supports reducing transform/upload overhead, not a model-format
+speedup. Material/variant batching needs a better design before wider adoption;
+hidden-face removal would be a separate, gameplay-preserving experiment.
+
+### Crisp building detail and stable hall flooring
+
+Authored building wood, masonry, plaster and roof textures now use nearest
+sampling with mipmaps and anisotropic filtering instead of bilinear
+magnification. Terrain/road/dirt/foliage filtering, native resolution, 2x
+supersampling, smooth final compositing and 8x MSAA are unchanged. Material
+validation checks each palette's intended filter rather than assuming every
+texture is bilinear.
+
+The courtyard slab and hall planks previously both ended at model height
+`.065`, creating overlapping visible floor faces and horizontal-pan
+z-fighting. Courtyard paving now surrounds the hall as four nonoverlapping
+pieces; no slab is rendered beneath its plank floor. Floor/threshold heights,
+saved footprints, entrances and supported worker collision are preserved.
+The native smoke asserts a single exposed surface at its interior floor
+sample and captures three horizontal eye-level pans.
+
+Validation: clean Debug build, 47 focused access/palisade/hall/collision tests,
+native entry/interior/exit, three pan captures, four rotations/three zooms,
+cached picking/selection, all 38 gallery thumbnails and full perspective smoke
+passed. Captures show resolved grain/stone/plank edges rather than blurred
+color transitions. Native captured runs have no errors, warnings or shutdown
+leak diagnostics.
+
+The overview texture-pan check retains its >=200-pixel sample and >=25%
+flicker-reduction requirements. Four cottage fixtures provide representative
+minified building surfaces; sampling uses the actual minimum overview zoom.
+Across 402 samples, motion-compensated error fell from 7.070 without mipmaps to
+5.070 with the actual production filters (28.3% lower). The check restores
+each material's own original filter rather than forcing everything back to
+bilinear filtering.
+
+Latest large/CHI/SF frame p90 is 19.1/41.0/40.8ms; minimap click-to-render is
+155.7/212.1/181.3ms (all within 60/250ms). Full-route residency is 480 nodes
+in each run (<512). Large cold start passes at 997.6ms. CHI/SF still fail cold
+start at 1685.2/2027.1ms against 1500ms; these samples are 71.4/177.1ms above
+the preceding relief samples, not evidence that the cold-start problem is
+fixed. No performance gain or controlled causal regression claim is made.
+The 100-resident/24-attacker founder run passes: frame/look p95 29.16/28.45ms
+(33.3ms budgets), acknowledgement p95/worst 42.56/196.60ms (100/250ms), and
+rendered response 69.38ms (100ms).
+
+Logs: `/tmp/termcity-hall-sharp*.log`; captures use `hall-sharp*.png`.
+The older settlement construction/sample conflict and no-capture shutdown
+finding below were not changed or claimed fixed by this work.
+
+### Hall surface-relief follow-up
+
+The hall no longer uses large cream infill faces. Muted, world-textured infill
+sits behind projecting weathered posts, with staggered, independently recessed
+stone courses on both sides of the walls and supported plank flooring. Gate
+posts reuse the fortification log-panel kit. The inner enclosure's bark has
+shallow, uneven vertical relief inside its original envelope, rather than only
+a differently colored flat face. Actual collision sweeps verify over 4cm of
+surface-depth variation at current scale, with multiple distinct depths.
+Existing current/legacy doorway-clearance and interior-traversal tests remain.
+
+The shared palisade material retains its existing palette/clustered artwork but
+has stronger weathering contrast and world-space triplanar grain, avoiding one
+texture stretched over each differently sized box face. This mapping also
+keeps fortification and other shared bark materials consistent; fortification
+geometry, gameplay, cache ownership and terrain uploads are unchanged.
+
+Validation: 47 focused hall/access/palisade/collision tests, clean Debug build,
+native hall entry/interior/exit and palisade picking at four rotations/three
+zooms, all 38 gallery thumbnails and broad perspective assertions passed.
+Close-up exterior/interior captures were inspected. Native panel resolution,
+2x supersampling and 8x MSAA remain unchanged.
+
+Latest seed-42 large/CHI/SF frame p90 is 24.1/42.9/33.0ms; minimap
+click-to-render is 177.7/232.1/178.2ms (all within their 60/250ms budgets).
+All retain 480 nodes after the complete route (<512). Large cold start passes
+at 943.3ms; CHI/SF still fail cold start at 1613.8/1850.0ms against 1500ms.
+The 100-resident/24-attacker founder run passes: frame/look p95
+29.26/29.22ms against 33.3ms, acknowledgement p95/worst 40.46/206.12ms against
+100/250ms, rendered response 65.69ms against 100ms. These are validation
+samples, not a claim that the artwork optimized rendering.
+
+Logs use `/tmp/termcity-hall-relief*.log`. The no-capture broad-smoke run passed
+its assertions but reported two 5460-byte OpenGL texture leaks at shutdown;
+this is not counted as a clean shutdown. The separate civic and performance
+runs had no shutdown leak diagnostics. A matched broad-smoke rerun with
+`--capture` passed with no errors, warnings or leak diagnostics
+(`/tmp/termcity-hall-relief-perspective-captured.log`); this does not establish
+that the no-capture shutdown leak is fixed. The earlier settlement smoke's
+construction/sample conflict below has not been changed or claimed fixed.
+
+### Visual-pass validation
+
+- Debug build: zero warnings/errors; 125 focused artwork, access, collision,
+  movement and world-scale tests passed.
+- Native civic smoke and full perspective smoke passed; captures inspected.
+  Gallery thumbnails use the same canonical model renderer as construction menus.
+  Native runs retain full-resolution rendering, 2x supersampling and 8x MSAA.
+- Matched seed-42 RTS diagnostics at the unchanged 960x800 window:
+
+| Metric | Budget | Large random | CHI | SF |
+| --- | ---: | ---: | ---: | ---: |
+| Complete-route retained nodes | <512 | 479 | 478 | 479 |
+| Cold scene | <1500ms | 868.2ms | **1653.5ms fail** | **1904.4ms fail** |
+| Selection | <50ms | 3.2ms | 5.9ms | 3.0ms |
+| Buffered pan | <50ms | 2.2ms | 2.4ms | 2.6ms |
+| Picking | <50ms | 2.5ms | 2.1ms | 3.2ms |
+| Frame p90 | <60ms | 21.9ms | 42.7ms | 33.9ms |
+| Continuous-scroll frame p90 | <60ms | 17.1ms | 21.1ms | 19.2ms |
+| Minimap click-to-render | <250ms | 175.1ms | **252.4ms fail, near limit** | 169.7ms |
+| Road preview | <100ms | 14.3ms | 38.4ms | 43.4ms |
+
+CHI/SF correctly exit nonzero. Their cold measurements are below the preceding
+1730.8/1923.1ms results, but still over budget; no cold-start fix is claimed.
+CHI minimap is 2.4ms over budget and 2.6ms above the preceding 249.8ms sample,
+within the previously observed near-limit variability. No benchmark or quality
+limit was weakened.
+
+The 100-resident/24-attacker hero diagnostic passed: acknowledgement p95/worst
+39.19/187.91ms (100/250ms budgets), rendered response p95 67.81ms (100ms),
+frame p95 31.06ms and look p95 30.66ms (33.3ms each). Frame/look are close to
+their limits. This starts at 100 residents rather than the earlier 103-resident
+sample, so it is not a controlled FPS-improvement comparison.
+
+An additional full settlement smoke remains failed at the active-swarm
+zero-static-rebuild assertion. Added diagnostics establish 24 actor updates,
+one static rebuild (34 to 35), five construction sites and a construction
+revision change from 15 to 16 during its purported combat-only sample.
+Map/terrain versions, camera scale/window and overlays remain unchanged.
+Staged construction requires new geometry; this fixture is not actually
+isolating combat. The assertion/budgets are retained, not relaxed, and no
+combat or construction behavior was changed to hide it. Later settlement
+checks were not reached. No full-suite pass is claimed.
+
+Logs: `/tmp/termcity-civic-art.log`, `/tmp/termcity-civic-perspective.log`,
+`/tmp/termcity-civic-large.log`, `/tmp/termcity-civic-chi.log`,
+`/tmp/termcity-civic-sf.log`, `/tmp/termcity-civic-hero.log` and
+`/tmp/termcity-civic-settlement-detail.log`. Final passing native runs report
+no errors, warnings or shutdown leak diagnostics; CHI/SF report their budget
+failures and the settlement run reports the construction/sample conflict.
+
+## Residence smoke expectations
+
+The broad perspective smoke now follows the active residence treatment rather
+than assuming the retired tiled-roof decomposition. Relief/Combined expectations
+come from the current modular kit; Baseline/Lighting retain their original
+authored parts. Compact-house checks verify every roof part's exact scaled
+position and dimensions, roof-material counts, complete frame counts and the
+unchanged canonical roof-course picking unions. They do not relax these checks
+to a minimum number of roof pieces.
+
+The house/yard fixture likewise counts ridge caps from the active kit and
+identifies the door by its entrance width and threshold height, since shutters
+may legitimately share its material. Diagnostic output reports actual stone
+base counts instead of an obsolete earth-block count. No artwork, collision,
+gameplay or rendering quality changed in this smoke repair.
+
+Validation: clean Debug build; 54 focused residence/depth tests passed; the full
+native `--perspective-smoke-test --seed 42` passed, including full-cell yards,
+compact houses, roof/door picking, rotations, zooms, banks, bridges and model
+previews. Captures were inspected. The run has no error, warning or shutdown
+leak diagnostics. This resolves the historical half-timber assertion noted
+below, without changing its underlying artwork.
+
+Logs: `/tmp/termcity-house-smoke-fixed.log` and
+`/tmp/termcity-house-smoke-core-tests.log`.
+
+## Render-node profiling and terrain batching
+
+The Chicago follow-up separates scene-node residency from uploaded geometry.
+Diagnostic logs now report node categories, synchronous cold-build time,
+camera/object/path/jump readiness waits and the worst object-readiness frame.
+The benchmark also checks retained nodes after its complete route, not only
+the initial zoom sequence.
+
+### Findings and implementation
+
+Original Chicago zoom-sequence peak: 607 nodes, including 372 terrain nodes,
+233 object nodes and two other nodes. At close zoom only 90 were active.
+Ground, road and bank meshes previously each needed a separate scene node.
+They now share one multi-surface mesh per chunk, retaining the exact vertices,
+indices, surface materials and normals. Uploads are not duplicated; picking
+faces, terrain textures and the separate diagnostic upload path are unchanged.
+Multiple material surfaces can still require multiple draw calls: this is a
+scene-instance/resource consolidation, not a claim that draw calls fell by the
+same percentage as nodes.
+
+Batching alone reduced Chicago's zoom peak to 415, but a complete route still
+retained 604 nodes. Under the existing 480-node pressure threshold, inactive
+terrain scene instances outside the nearby buffer are now released without
+evicting their uploaded meshes, textures, materials or preparation caches.
+Returning recreates only the scene instance. Native validation explicitly
+releases/remounts a chunk and checks resource identity and zero geometry/texture
+uploads. GPU-budget eviction still considers cached materials even when their
+scene instances have been released. Experimental terrain-page modes retain
+their existing lifecycle.
+
+After the final Chicago route, 294 terrain meshes remain resident, with 168
+terrain scene nodes and 478 total render nodes. This preserves useful cached
+destinations instead of shrinking caches simply to satisfy the node counter.
+
+Cold start is a separate unresolved cost. The unbatched instrumented Chicago
+run measured 1697.9ms: 553.3ms synchronous work and 1144.7ms readiness, mostly
+waiting for objects. Seven object-wait frames included a 480.5ms frame with
+only 22.1ms reported renderer work. These are elapsed waits, not additive
+worker CPU costs. Zero reported GPU timing does not establish an idle GPU.
+The measurements do not identify the remaining time as a particular driver,
+shader, JIT or host phase, and no cold-start speedup is claimed.
+
+### Final native measurements
+
+Same Debug workload, seed, 960x800 window, 550x719 native panel,
+1100x1438 scene, 2x supersampling and 8x MSAA. No benchmark limits changed.
+
+| Metric | Budget | CHI | SF | Large random |
+| --- | ---: | ---: | ---: | ---: |
+| Zoom-sequence peak nodes | <512 | 415 | 351 | 386 |
+| Complete-route retained nodes | <512 | 478 | 479 | 480 |
+| Cold scene | <1500ms | **1730.8ms fail** | **1923.1ms fail** | 823.1ms |
+| Selection | <50ms | 5.6ms | 3.0ms | 2.8ms |
+| Buffered pan | <50ms | 2.5ms | 2.2ms | 2.0ms |
+| Picking | <50ms | 2.1ms | 3.1ms | 2.3ms |
+| Frame p90 | <60ms | 43.3ms | 38.9ms | 22.2ms |
+| Continuous-scroll frame p90 | <60ms | 21.3ms | 18.5ms | 17.6ms |
+| Minimap click-to-render | <250ms | 249.8ms, near limit | 169.0ms | 174.1ms |
+| Road preview | <100ms | 36.8ms | 43.8ms | 12.9ms |
+
+CHI/SF correctly exit nonzero for their cold-scene failures. Large passes.
+Chicago minimap samples vary near the limit: an earlier batched run reached
+264.9ms, before the final scene-instance pressure handling. The final passing
+249.8ms is not evidence of substantial minimap headroom. No full-screen or
+mature-hero performance improvement is claimed.
+
+### Verification and historical unrelated failure
+
+- Final Debug build: zero warnings/errors.
+- Focused terrain, roads, picking, footpath, artwork and collision tests:
+  254 passed, one existing retired painted-road test skipped.
+- All three native map runs validate exact uploaded geometry, preserved
+  materials, every surface's normals, zero-upload terrain remounts, cached
+  out-and-back building geometry and bounded local edits. CHI/SF captures
+  were inspected.
+- Native ranged combat, weapon switching, equipment presentation, HUD and
+  save/load smoke passed. Populated 103-resident/24-attacker hero performance
+  passed: input p95/worst 34.21/186.19ms, rendered response p95 59.55ms,
+  frame p95 26.36ms and look p95 26.18ms at unchanged quality/budgets.
+- The broad perspective smoke passed road placement, four-rotation/two-zoom
+  highway edge coverage, bank/bridge checks, smooth panning, terrace foundations
+  and building rotation, then failed the existing half-timber house artwork
+  assertion (`caps=3/4`, `earth=0`). A controlled run restoring the original
+  separate terrain-node path reproduced the exact same assertion. Artwork and
+  that assertion were not changed to hide it; the broad smoke is not a full pass.
+  The subsequent [residence smoke repair](#residence-smoke-expectations) corrects
+  the stale expectations and completes the full native smoke successfully.
+  The original-path comparison also emitted two 5460-byte OpenGL texture-leak
+  messages on that failed exit; final map/hero runs did not.
+- An initial new validator incorrectly assumed every resident native chunk
+  retained its CPU packet. It was corrected to prepare the expected packet
+  outside timing samples; final native geometry/reuse validation passes.
+
+Logs: `/tmp/termcity-chicago-batched-reuse.log`,
+`/tmp/termcity-batched-sf-final.log`, `/tmp/termcity-batched-large-final.log`,
+`/tmp/termcity-batched-hero.log`, `/tmp/termcity-batched-hero-performance.log`,
+`/tmp/termcity-batched-core-tests.log`. Broad-smoke comparison:
+`/tmp/termcity-batched-perspective.log` and
+`/tmp/termcity-unbatched-art-baseline.log`.
+
+## Regional scenario remake
+
+Fresh SF, LA, SD, CHI and STL scenarios now use current architecture scale five
+and current road widths. Their 640x384 dimensions, geographic silhouettes,
+bridge routes, parks, district boundaries and city profiles are preserved.
+TOP and random generation are unchanged. Lower populations were explicitly
+chosen rather than retaining miniature buildings or inflating household capacity.
+
+Street spacing is 25 logical cells, with an avenue every fourth street, so
+ordinary five-cell plots and full civic footprints fit between roads. Initial
+road-service reach is converted from two miniature cells to ten world cells
+once, not multiplied again on restart. Civic lattice spacing follows model
+scale; planned utility demand counts footprint-sized plots rather than charging
+every cell as a separate building. Buildings remain ordinary registered types,
+with complete dry, road-free footprints, normal household sizes and no boosted
+capacity or altered gameplay costs.
+
+`GameConfig.ScenarioLayoutVersion` distinguishes saved regional layouts:
+absent/zero retains the original scale-one registries and roads, while version
+one uses current-scale content. Save/load does not regenerate or enlarge old
+cities. New/restart normalizes regional layouts to version one, including when
+passed an old content registry, without mutating that registry. Unsupported
+versions are rejected. The existing save-format version is unchanged.
+
+### Workloads (seed 42, starting year 1226)
+
+| Scenario | Legacy population / buildings | Remade population / buildings | Legacy / remade road cells |
+| --- | ---: | ---: | ---: |
+| SF | 92,689 / 27,567 | 5,102 / 1,452 | 27,709 / 7,722 |
+| LA | 119,260 / 34,472 | 7,553 / 2,046 | 33,918 / 8,374 |
+| SD | 137,380 / 37,567 | 8,270 / 2,200 | 36,640 / 8,720 |
+| CHI | 175,223 / 47,889 | 10,028 / 2,712 | 46,860 / 11,402 |
+| STL | 172,435 / 46,449 | 10,462 / 2,762 | 44,820 / 11,115 |
+
+Original full scenario saves and workload manifests are retained in the task's
+session artifacts as legacy stress fixtures, separately from remade snapshots.
+Player quicksaves are not replaced. These deliberately lighter maps are not
+evidence that the renderer or mature hero simulation was optimized.
+
+### Matched native measurements
+
+Debug build: zero warnings/errors; 148 focused scenario, geography, bridge,
+world-scale, TOP, persistence, view and simulation-snapshot tests passed.
+All five regional layouts are deterministic across seeds 42/7, load/save and
+restart; seeded utilities, area services and twenty-week treasury checks pass.
+Occupied-district tests now use world-scale neighborhoods and minimum occupied
+footprint area rather than requiring miniature-layout building counts.
+Native SF/CHI captures were inspected.
+
+The perspective benchmark now skips the unrelated integration/gallery setup
+that previously demolished a strip of the scenario before measuring it. It logs
+the actual starting population, footprints and road cells, and can save the
+scenario capture even when a timing budget fails. No quality or budget changed.
+Consequently, use the matched legacy-save run below rather than treating the
+older matrix as a controlled before/after comparison.
+
+All three runs used a 960x800 window, 550x719 native panel, 1100x1438 scene,
+2x supersampling and 8x MSAA. Values below are milliseconds except nodes.
+
+| Metric | Budget | Legacy SF save | Remade SF | Remade CHI |
+| --- | ---: | ---: | ---: | ---: |
+| Retained nodes | <512 | **568 fail** | 505 | **607 fail** |
+| Cold scene | <1500 | **2591.1 fail** | **1912.0 fail** | **1632.4 fail** |
+| Selection | <50 | 8.3 | 2.9 | 5.9 |
+| Buffered pan | <50 | 3.8 | 2.3 | 2.5 |
+| Picking | <50 | 4.0 | 3.2 | 2.1 |
+| Frame p90 | <60 | 49.6 | 39.0 | 42.8 |
+| Continuous-scroll frame p90 | <60 | 33.8 | 18.2 | 21.2 |
+| Minimap click-to-render | <250 | **464.4 fail** | 176.3 | 248.1 (near limit) |
+| Road preview | <100 | **141.9 fail** | 43.0 | 35.8 |
+
+SF minimap latency falls about 62% and road-preview time about 70% with the
+lighter workload, but cold preparation still fails, and CHI retains too many
+render nodes. All three diagnostics therefore correctly exited nonzero.
+These are short paused RTS checks, not fullscreen or active mature-hero
+certification. No new unexpected runtime errors or shutdown leak diagnostics
+were reported. Two initial attempts stopped before measurement because macOS
+did not grant window focus; subsequent runs used user-assisted activation.
+
+```bash
+godot --verbose --audio-driver Dummy --path godot -- --perspective-performance-test --size SF --seed 42 --capture /absolute/sf.png
+godot --verbose --audio-driver Dummy --path godot -- --perspective-performance-test --size CHI --seed 42 --capture /absolute/chi.png
+godot --verbose --audio-driver Dummy --path godot -- --perspective-performance-test --load /absolute/legacy-fixtures/SanFrancisco.json --capture /absolute/legacy-sf.png
+```
+
+Raw logs: `/tmp/termcity-scenario-native-sf-active.log`,
+`/tmp/termcity-scenario-native-chi.log` and
+`/tmp/termcity-scenario-native-sf-legacy.log`.
+
+## Combined performance recheck (November 11, 2026)
+
+Measured the combined residence/construction, hero artwork, HUD, cloud depth,
+ladder and immediate-look equipment changes on the latest Debug build. Build:
+zero warnings/errors. Native runs were serialized with Dummy audio, seed 42,
+reference 2x scene supersampling and 8x MSAA; no budget/quality changes or
+optimization patches were made during these checks.
+
+### Hero latency and frames
+
+All values below are milliseconds. Normal hero diagnostics use a 1440x900 window
+and 2060x1626 scene; maximized diagnostics use the actual 2940x1782 window and
+5060x3368 scene. Hero far distance remains 56. The original hero-enabled mature
+checkpoint starts at 967 residents; these runs finish at 967 with 13 attackers.
+Small populated combat has 103 residents and 24 attackers.
+
+| Case | Entry ready | Input p95 / worst | Rendered response p95 | Frame p95 | Look p95 | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Limits | reported | 100 / 250 | 100 | 33.3 | 33.3 | all required |
+| 103, ranged switching | 400.09 | 35.56 / 193.44 | 54.17 | 27.53 | 27.19 | pass |
+| 103, ranged, maximized | 462.40 | 49.95 / 201.06 | 87.06 | 35.62 | 35.32 | near-limit frame/look failures |
+| 967, sword | 1816.38 | 1757.44 / 2138.03 | 256.50 | 65.49 | 65.45 | five timing failures |
+| 967, ranged switching | 1861.51 | 393.47 / 2149.08 | 280.51 | 69.00 | 68.95 | five timing failures |
+| 967, ranged, maximized | 2663.46 | 240.75 / 456.17 | 282.64 | 76.06 | 76.00 | five timing failures |
+
+These are short diagnostic runs, not controlled causal attribution to individual
+art changes or a guarantee of stable throughput. Existing input statistics retain
+submitted-input history across entry, while frame samples cover the ten-second
+live workload. Entry/setup can therefore affect acknowledgement outliers; do not
+interpret a 2.1-second input sample as a measured 2.1-second live rendered frame.
+The mature cases independently fail live frame/rendered-response thresholds.
+The worst live mature frame in this matrix is 455.80ms in the maximized run.
+
+Mature worker samples peak at 300.78/317.80ms for sword/ranged; ordinary daily
+work contributes approximately 74-103ms in sampled slow updates. Ranged collision
+preparation reaches 198.34ms (201.04ms maximized) and wall synchronization can
+contribute about 38-43ms. Some frame stalls are outside measured host phases;
+these logs do not establish a GPU/driver root cause. Pending-time ceiling checks
+pass (peak at most 0.421s, no retries); ending backlog up to 0.400s and short
+sampling duration are not long-run catch-up certification.
+
+### RTS interaction and residency
+
+The existing perspective diagnostic deliberately uses a 960x800 window,
+550x719 native map panel and 1100x1438 scene. These measurements do not certify
+fullscreen RTS performance. Minimap timings are real click-to-render, not
+buffered-pan proxies.
+
+| Metric | Budget | Large random | Populated SF |
+| --- | ---: | ---: | ---: |
+| Retained render nodes | fewer than 512 | **518 fail** | **575 fail** |
+| Cold scene | <1500ms | 325.3ms | 988.9ms |
+| Selection | <50ms | 0.2ms | 0.6ms |
+| Buffered pan | <50ms | 1.9ms | 4.1ms |
+| Picking | <50ms | 0.1ms | 2.5ms |
+| Frame p90 | <60ms | 19.3ms | 56.3ms |
+| Minimap click-to-render | <250ms | 159.1ms | **443.3ms fail** |
+| Road preview | <100ms | 13.3ms | **113.3ms near-limit fail** |
+
+Continuous-scroll frame p90 is 17.3ms/30.1ms for Large/SF. The slow SF minimap
+destination includes about 244ms background ground preparation; profile deltas
+also show roughly 56-64ms building emission at slow destinations. Preview updates
+correctly rebuild no existing city geometry. These are profiling leads, not
+proof that a single component accounts for the complete delay.
+
+### Active construction and next priorities
+
+The hero timing cases above contain no active construction sites or crews.
+A separate native residence diagnostic exercises two live sites/four workers
+through normal simulation: frame p90 19.42ms against 60ms, worst 101.47ms,
+population four. Stage/picking/save/occupancy checks pass; this is explicitly
+not a mature-city construction stress test.
+
+Eight native checks completed: normal/maximized hero cases, Large/SF RTS and
+live construction. Every budget overrun exits nonzero and remains a failure;
+all audio drains are clean, with no unexpected errors, ObjectDB warnings or
+OpenGL texture-leak messages in this matrix. Player saves are unchanged.
+No full-suite test pass is claimed by this performance-only run.
+
+Prioritize mature simulation scheduling/publication and bounded collision
+preparation, then SF destination preparation/retained-node batching. The
+maximized small-city frame/look and SF preview overruns are near-limit findings;
+the mature-city and SF minimap failures are substantial and remain open.
+
+Reproduce the matrix (native, separate runs):
+
+```bash
+dotnet build godot/TermCity.Godot.csproj -c Debug --no-restore
+godot --verbose --audio-driver Dummy --path godot -- --hero-performance-test --hero-ranged-loadouts --size large --seed 42
+godot --maximized --verbose --audio-driver Dummy --path godot -- --hero-performance-test --hero-ranged-loadouts --size large --seed 42
+godot --verbose --audio-driver Dummy --path godot -- --hero-performance-test --load /absolute/hero-grown-967.json
+godot --verbose --audio-driver Dummy --path godot -- --hero-performance-test --hero-ranged-loadouts --load /absolute/hero-grown-967.json
+godot --maximized --verbose --audio-driver Dummy --path godot -- --hero-performance-test --hero-ranged-loadouts --load /absolute/hero-grown-967.json
+godot --verbose --audio-driver Dummy --path godot -- --perspective-performance-test --size large --seed 42
+godot --verbose --audio-driver Dummy --path godot -- --perspective-performance-test --size SF --seed 42
+godot --verbose --audio-driver Dummy --path godot -- --residence-smoke-test --seed 42
+```
+
+Current raw logs are `/tmp/termcity-combined-perf-*.log`. Keep their workload,
+window/scene dimensions and failures distinct from earlier results below.
+
+## Residence kit and construction
+
+`ResidenceArtwork.Modules` is the canonical original residence kit, classified as
+frame, wall, roof and finish parts. The Combined depth treatment uses it for homes;
+service facade geometry retains its existing treatment. Recessed windows, shutters,
+timber joints, stone corners, corbels and roof verge/fascia/ridge bands share a
+small material palette. Roof slabs exactly fill the existing relief course union,
+reducing tile-by-tile geometry without changing roof picking or hero support.
+House material keys use the canonical palette rather than pre-darkened RGB values,
+so plaster and roof surfaces actually select their shared coarse pixel textures.
+World-triplanar mapping keeps their texture scale independent of module dimensions.
+
+`CityGame.ResidentialConstruction` holds immutable active-site records independently
+of the scene tree. Growth reserves a normal building footprint but does not occupy,
+tax or count it as a complete home. Both growth paths create records; ordinary
+direct placement/founding and old saves remain complete. Each growth allocation is
+consumed once at its original day boundary, while move-in is tallied at completion.
+Sites copy independently on every worker publication, including progress-only
+publications that do not copy the map. Only stage, cancellation and completion
+changes notify geometry; progress and tool poses do not rebuild completed homes.
+
+`PerspectiveCity.Construction` filters the same kit into ten discrete foundation,
+frame, wall, rafter and covering steps. Canonical emission supplies both rendering
+and hero collision. Construction revisions invalidate physical packets; affected
+ownership stamps and building-cache keys include the stage. Unrelated ownership
+chunks remain reusable. Stage advancement pauses while the hero occupies the plot.
+Decorative crews use separate spatial instance batches, at most eight nearby
+workers, with no scene node per body/tool part and no city-wide worker pathfinding.
+Their phase comes from authoritative construction time, so pause, speed and
+offscreen return do not restart work.
+
+```bash
+dotnet build TermCity.slnx -c Debug
+dotnet test tests/TermCity.Tests/TermCity.Tests.csproj --filter 'FullyQualifiedName~ResidentialPlotTests|FullyQualifiedName~GrowthTests|FullyQualifiedName~House|FullyQualifiedName~BuildingArt'
+godot --audio-driver Dummy --path godot -- --residence-smoke-test --capture /tmp/residences.png
+```
+
+The native residence diagnostic starts sites through actual settlement growth,
+checks all ten stages, saves at each stage, verifies delayed occupancy and canonical
+collision, then checks roof picking at four camera rotations, zoom and an eye-level
+artwork capture. It removes the playground attacker to keep construction eligibility
+independent of a test-time wall breach. Eye-level artwork captures are camera
+studies, not evidence of controller traversal; retain the separate hero integration,
+ladder/roof and populated performance diagnostics. Frame/interaction budgets are
+unchanged. Do not claim a whole-renderer pass or a measured speedup from compilation
+or these static captures alone.
+
+### Residence validation snapshot
+
+The final Debug build has zero warnings/errors. The focused growth, plot, economy,
+save, snapshot, house artwork and hero selectors passed 339 tests, with three
+retired artwork/painted-road cases explicitly skipped. A broader suite attempt
+was stopped before completion; it is not a full-suite pass. Its four obsolete
+immediate-growth assumptions were updated to test completed-home taxation,
+construction-aware persistence and the longer checkpoint startup; those affected
+classes pass in the focused run.
+
+Native residence validation passed all ten stages, save restoration at every
+stage, delayed move-in, visible bounded crews, exact static-owner reuse for a
+progress/tool-only update, four camera rotations, roof picking, zoom and the
+960x800 terminal-framed construction report. Frame, rafter, completed-house and
+eye-height courtyard captures were inspected. The separate graphical hero
+full-loop, ranged and ladder/top-descent/roof checks passed without engine errors
+or leak warnings. Full-loop acknowledgement p95/worst was 18.43/226.77ms against
+100/250ms; the worst result is near the ceiling.
+
+The live construction probe uses normal background simulation, not manual pose
+updates: two active sites, up to two visible workers, RTS frame p90 19.42ms against
+60ms, with a 100.27ms worst frame. This small, four-second sample is not a mature
+city or eight-worker saturation certification. Completed-city hero profiling
+separately used 103 residents and 24 attackers with ranged loadout switches:
+acknowledgement p95/worst 36.06/196.70ms, rendered response p95 55.62ms,
+look p95 26.77ms and frame p95 26.96ms, all within unchanged budgets.
+The worst frame was 192.15ms; entry preparation took 397.08ms. That populated
+sample had zero active construction sites and does not establish mature-city
+construction throughput.
+
+**RTS performance still fails existing budgets.** Final large-random results:
+518 retained nodes against 512, frame p90 20.4ms against 60ms, minimap
+click-to-render 159.7ms against 250ms. Populated SF: 575 nodes against 512,
+frame p90 55.2ms against 60ms, road preview 110.6ms against 100ms, and actual
+minimap click-to-render 429.8ms against 250ms. An earlier SF sample failed the
+frame target at 62.0ms and measured a 131.9ms preview, so one later frame pass
+is not a frame-stability certification. The stored pre-pass reference already
+failed with 513/551 nodes and SF 461.2ms minimap response/110.6ms preview.
+The combined current worktree retains five more large-map and 24 more SF nodes
+than that reference; it is not an isolated residence-only A/B measurement.
+No benchmark was relaxed, whole-renderer pass or guaranteed FPS gain claimed.
+
+## Founder hybrid prototype
+
+The founder is standard in fresh normal settlements. `--hero-prototype`
+remains a compatibility alias and `--no-hero` opts out for a new normal city.
+Stored configurations, restarts, scenarios and diagnostic fixtures are not
+retrofitted by this default promotion.
+
+### Scout's Field Chart
+
+Possession replaces the sidebar minimap in place with a read-only, heading-up
+local chart. `HeroChartProjection` uses equal X/Z world scale, immediate camera
+look yaw and the published founder position. Its inclusive 120-foot horizontal
+radius uses `WorldScale.Feet`; a 60-foot ring expresses scale. All living nearby
+enemy species appear through cover without introducing visibility simulation.
+Height indicators compare absolute standing levels, not species head heights,
+at more than six feet (with a tiny world-float subtraction tolerance).
+
+`CityMinimap.HeroChart` consumes `PresentedSiege` and the shared lightweight
+`SiegeMotion.EnemyPosition`/`EnemyElevation` interpolation helpers. It does not
+evaluate attack poses, access the worker's mutable state, create whole-city
+snapshots or run another presentation clock. `Main.Hero` refreshes the chart
+after presentation advancement, independent of the slower general HUD refresh.
+
+`HeroChartBackground` samples only a fixed 96x96-world-unit neighborhood, with
+two texture pixels per unit, muted terrain/roads and deduplicated saved building
+footprints. Rotation and fractional motion transform cached UVs; a movement
+guard band covers square corners at every heading. Map identity, terrain and
+navigation versions or exhausted coverage invalidate it. Off-map samples remain
+black; chart center never clamps toward a boundary. RTS texture/projection and
+navigation remain separate. No extra 3D viewport, material or city rebuild is
+required.
+
+`CityPanel` hides RTS navigation rows only during possession and invalidates its
+height budget on transition. The chart uses the full inner sidebar width as its
+square height instead of shrinking to fit the city table. It has no title,
+range text, legend or internal map gutter; cardinal bearings are inset within
+the drawing and chart contents are clipped to their control. Possession uses
+scrolling without a visible scrollbar, avoiding a reserved right-hand gutter
+and keeping equal padding inside the sidebar's white border. RTS restores its
+normal automatic scrollbar. Short sidebars retain scrolling rather than
+reducing the chart. Existing terminal framing and
+distributed hero HUD are retained. Pause/focus use the established clock; incapacity/recovery, load
+and hero-free games use the normal RTS minimap. There is no chart save schema.
+
+Focused validation: `HeroChartTests`, `MinimapProjectionTests`,
+`SiegePresentationTests` and `SiegeMotionTests`. The existing hero smoke now
+checks eight chart headings, immediate look, pause, read-only input, cache reuse,
+narrow/scaled-font layouts and normal-mode restoration. Ranged and ladder HUD
+checks also verify chart containment/lifecycle. Native captures and populated
+hero/RTS performance still require the existing unchanged quality and budgets.
+
+Chart validation: clean Debug build, 45 focused core tests, headless/native full
+hero loop, ranged/load/hero-free lifecycle, ladder/roof traversal, hall-interior
+chart, interface and full perspective smoke passed. Native captures were
+inspected at eight headings and narrow/scaled layouts; looking alone rebuilt
+neither chart nor RTS background. The focus-loss diagnostic resumes and
+acknowledges inputs before pausing for captures, avoiding artificial
+pause-duration latency samples.
+
+The final populated sample had 103 residents/24 enemies: frame/look p95
+27.32/26.60ms (33.3ms limits), acknowledgement p95/worst 32.85/185.46ms
+(100/250ms), rendered response 54.21ms (100ms), backlog .133s (<1s).
+Native panel sizing, 2x supersampling and 8xMSAA are unchanged.
+
+Large/CHI/SF RTS frame p90 was 23.3/41.3/39.9ms (<60ms); actual minimap
+click-to-render was 173.1/243.3/216.5ms (<250ms), with CHI near its limit.
+Large cold start passed at 1149.8ms. CHI/SF still failed cold start at
+1750.8/2345.1ms against 1500ms (250.8/845.1ms over); no cold-start fix or
+controlled performance-improvement claim is made. Retained route nodes were
+386/419/354 (<512). Captured runs had no shutdown warnings/leak diagnostics;
+this does not resolve the earlier no-capture shutdown finding or the separate
+construction-mutating settlement fixture. Logs use `/tmp/termcity-chart-*.log`.
+
+The default remains the existing RTS. `GameConfig.HeroPrototype` opts in at
+founding, and only successful new founding creates `CityGame.Hero`.
+`HeroState` belongs to the isolated simulation owner, is copied independently
+into snapshots, and retains host identity on publication. Optional hero save
+data preserves actions, airborne state and recovery; held input and possession
+are transient. Loading restores command mode and its previous speed.
+
+`HeroCommands` stamps sequenced held/discrete input into retained
+`SimulationSlice` boundaries. `SimulationWorker` applies it to its isolated
+world before advancing, acknowledges it on publication, and batches overdue
+hero slices within a short work budget rather than publishing exactly one
+slice per rendered frame. Retries replay original boundaries; input sequence
+checks prevent duplicate one-shot actions. Normal feature-off scheduling and
+siege time scaling are unchanged.
+
+Hero movement/actions use a fixed 60 Hz Slow-normalized clock, interleaved with
+the existing siege cadence. Economy work is not rescheduled to 60 Hz.
+`HeroCollisionWorld` owns immutable, spatially bounded geometry and swept
+human-volume queries. `PerspectiveCity.HeroCollision` emits canonical detailed
+terrain, roads, bridges, walls, building boxes and roof faces independently of
+RTS visibility, restoring capture state afterwards. Collision and drawing share
+dimensions; renderer picking groups are not the collision authority. Packets
+follow the founder (or rally point during recovery), are versioned/reused, and
+are passed to the worker without scene-tree access.
+
+The first-person renderer uses the same scene/materials and a bounded local
+visibility neighborhood, not RTS ground-corner projection. Possession shows a
+brief explicit preparation pause before accepting controls. Resolution, AA,
+RTS caching, ordinary camera controls and optional overview behavior remain
+unchanged outside possession. `HeroCombatGeometry` supplies the exact world-space
+sword sweep used by damage, world sword rendering and climbing attacks. Enemy hero targeting preserves
+approved orc animation/contact timing and the original siege route for fallback.
+Outside climbing, the possessed shield, sword and visible sword arm follow immediate
+look yaw to avoid camera-relative catch-up during horizontal turns. Their existing
+yaw-only pitch treatment, committed swing timing and raised/lowered shield state
+are unchanged. The visual shield and sword can lead the authoritative blocking
+direction and damage sweep until simulation catches up; combat calculations are
+unchanged. World sword rendering and climbing attacks retain authoritative
+alignment, and ladder grips remain world-anchored.
+The immediate-yaw sword/arm follow-up is now native-verified: stationary
+slow/fast reversals retain a deliberate 0.6-radian look/committed yaw gap while
+camera-relative sword and connected shoulder/elbow/handle transforms remain
+stable. Live blocking/movement/pause, ranged transitions, actual sword contacts,
+ladder sword endpoint fidelity, top-entry descent, roofs and frontend saves pass.
+Independent world-sword endpoint checks remain authoritative during normal and
+climbing attacks; only the non-climbing first-person display intentionally leads.
+The Debug build has zero warnings/errors. Full-loop acknowledgement p95/worst
+is 19.52/226.85ms against unchanged 100/250ms budgets. The populated
+103-resident/24-attacker ranged run passes all unchanged budgets:
+acknowledgement p95/worst 38.03/185.97ms, rendered response 62.59ms, frame p95
+26.31ms and look p95 26.24ms. Native full-loop, ladder and ranged shutdowns have
+clean audio drains with no ObjectDB or error diagnostics.
+Native presentation validation drives slow/fast horizontal reversals with both lowered
+and raised shield poses, checking immediate sword yaw and connected elbow/grip
+transforms alongside the shield. It independently checks authoritative world-sword
+endpoints during attacks and exact first-person endpoints while climbing.
+The following results were recorded for the
+shield-only correction, before the immediate-yaw sword/arm follow-up:
+Native shield validation drove slow/fast horizontal reversals with both lowered
+and raised poses. A stationary paused-simulation case deliberately retains a
+0.6-radian immediate/committed yaw gap and checks the actual camera-relative
+shield transform, including the original yaw-only pitch treatment. Moving and
+pause checks, ranged transitions and ladder grips also pass. During an actual
+climbing sword attack, rendered blade endpoints still match authoritative
+`HeroCombatGeometry` endpoints exactly.
+The Debug build has zero warnings/errors; 44 focused combat/ladder regressions
+and graphical full-loop, ladder/roof/top-descent and ranged/save-load checks pass.
+The populated 103-resident/24-attacker ranged benchmark passes unchanged budgets:
+acknowledgement p95/worst 33.19/158.87ms, rendered response 51.68ms, frame p95
+27.16ms and look p95 26.94ms. These checks do not claim that every possible
+weapon jitter or the separate mature-city latency problem is resolved.
+Possession overrides only the camera environment with an open, nearly uniform
+blue sky and subtle haze confined to the low horizon. Nine sparse, shallow
+3D block-cloud clusters occupy near/middle/far groups at distinct heights and
+distances, not a spherical panorama. Their 36 overlapping blocks share one
+opaque mesh/surface (432 triangles), with warm top faces, cool undersides and
+restrained side-face shading. They reuse the
+vertex colors in an opaque unshaded shader; no additional light or shadow pass
+is needed. Nearby groups have stronger translation parallax (0.25/0.12/0.04);
+distant groups have smaller apparent sizes and stronger blue atmospheric haze.
+Cloud geometry is built once, follows camera translation without rotating, and
+its shader offsets each group from world-camera translation without mesh uploads.
+Periodic recentering happens beyond the far-plane corners plus a geometry margin,
+accounting for aspect ratio, so cloud wrapping is outside the visible frustum.
+The existing far plane is unchanged, including diagnostic shorter distances.
+It is a distant sky backdrop, not collision or selectable world geometry.
+Command mode hides the cloud mesh. There is no dome mesh, radial overhead
+darkening, animated noise or volumetric simulation. Ambient lighting, disabled
+sky reflections, native resolution and AA are unchanged; there is no weather
+animation, cloud shadowing or distant terrain mesh. Command view keeps its original
+solid background. Hero integration checks lighting preservation, mode restoration,
+four graphical sky directions, low overhead contrast, the upward view and actual mesh rendering beyond
+the old 28-unit clip plane. Hero mode uses a 56-unit far plane and a matching
+terrain/object neighborhood covering the far-plane corners at every pitch, yaw
+and viewport aspect ratio. The neighborhood remains chunk-anchored rather than
+streaming on every mouse-look event; collision coverage is independent.
+`TERMCITY_HERO_DRAW_DISTANCE=56` or `112` overrides only the hero performance
+diagnostic for matched moderate/long distance comparisons. With `--capture`,
+that diagnostic also writes a `.hero.png` first-person view before returning to RTS.
+
+Matched graphical large-map seed-42 samples (103 residents, 24 attackers,
+2060x1626 scene, unchanged 8x MSAA) favor the moderate distance:
+
+| Far plane | Entry preparation | Frame p95 (33.3ms limit) | Rendered response p95 (100ms limit) |
+| --- | ---: | ---: | ---: |
+| 28 units | 228.09ms | 26.33ms | 54.40ms |
+| 56 units (default) | 330.01ms | 24.81ms | 55.61ms |
+| 112 units | 709.42ms | 30.95ms | **103.64ms — fails** |
+
+These are individual ten-second runs, not proof that increasing distance makes
+rendering faster. The 56-unit run passed every unchanged budget (acknowledgement
+p95/worst 34.59/153.29ms; look p95 24.74ms). The 112-unit run failed rendered
+response despite passing frame/input acknowledgement limits. The 28-unit baseline
+also failed worst acknowledgement at 291.75ms against 250ms; its frame and
+rendered-response checks passed. None of these runs certify mature-city throughput.
+Graphical hero integration passed the extended coverage, 40-unit mesh probe,
+four look directions, narrow window and RTS camera restoration. The separate
+existing RTS budgets still fail: large random retains 513 nodes against 512;
+populated SF retains 551, with 107.9ms road preview against 100ms and 424.5ms
+minimap click-to-render against 250ms. These are not whole-renderer performance
+passes, and the sky/draw-distance work does not claim to resolve them.
+After replacing the spherical sky projection with the horizontal cloud layer,
+graphical integration again passed all four directions, the low-contrast upward
+view, narrow layout, rotation/zoom/picking and RTS restoration. Its worst input
+acknowledgement was near the limit at 245.49ms against 250ms. The matching
+103-resident/24-attacker large-map performance run passed all unchanged budgets:
+frame p95 24.15ms, rendered response p95 50.21ms, look p95 24.02ms and
+acknowledgement p95/worst 31.70/169.11ms. The draw-distance comparison above
+predates this projection change; its failed experimental/baseline checks remain
+reported rather than being relabeled as passes.
+The subsequent dimensional-cloud prototype passed native full-loop integration,
+four-direction/upward captures, narrow layout, hidden RTS clouds and one-surface
+geometry reuse. Its 103-resident/24-attacker large-map run passed every unchanged
+budget: frame p95 26.01ms, rendered response p95 65.98ms, look p95 25.97ms and
+acknowledgement p95/worst 48.64/189.17ms; entry preparation was 666.36ms.
+Those are observed run timings, not an isolated cloud-cost comparison while
+other native diagnostic work was being coordinated. This does not resolve the
+separately investigated focus-loss stalls or the existing RTS budget failures.
+The cloud-depth follow-up preserves one opaque surface, the flat blue zenith,
+ambient/reflection settings and hidden RTS clouds. Native integration validates
+three geometry/depth/parallax groups, and a controlled shader translation changes
+287 sampled rendered sky pixels without rebuilding the mesh. Actual walking also
+updates the shader's camera input; four-direction/parallax/zenith captures were
+inspected. Full-loop input p95/worst was 17.39/227.21ms (100/250ms budgets).
+The populated 103-resident/24-attacker ranged workload passed all unchanged
+budgets: acknowledgement p95/worst 33.58/159.67ms, rendered response 54.44ms,
+frame p95 26.58ms and look p95 26.54ms. Neither run reported ObjectDB leaks.
+The separate RTS perspective smoke passed its camera/picking/preview assertions
+but logged two 5460-byte OpenGL texture leaks at shutdown; their owners/cause
+are not established and this change does not claim to resolve them.
+Hero-enabled save restoration validates route-neutral chase positions against
+actual dry ground/body clearance; feature-off route validation stays strict.
+
+Build before running diagnostics:
+
+```bash
+dotnet build TermCity.slnx -c Debug
+dotnet test tests/TermCity.Tests/TermCity.Tests.csproj --filter 'FullyQualifiedName~Hero'
+godot --headless --audio-driver Dummy --path godot -- --hero-smoke-test
+godot --audio-driver Dummy --path godot -- --hero-smoke-test --capture /tmp/hero.png
+godot --audio-driver Dummy --path godot -- --hero-performance-test --seed 42
+```
+
+The integration diagnostic exercises real input, switching, sprint/jump/roll,
+shield state, sword contact with the actual orc, save/load, roof support,
+RTS rotations/zoom and narrow-window terminal HUD layout. Graphical captures
+remain mandatory; headless runs do not establish native artwork fidelity.
+The performance diagnostic uses a newly founded populated debug siege, reports
+application input-to-authoritative-publication latency separately from rendered
+frames, and preserves the 100ms p95 / 250ms worst acknowledgement and 33.3ms p95
+first-person frame targets. These timestamps are not hardware motion-to-photon
+latency. Preparation, backlog and failed targets must be reported, not hidden
+behind buffered camera motion.
+
+### Prototype validation snapshot
+
+The complete Debug solution built with zero warnings/errors. The focused hero,
+snapshot, save, clock, settlement growth, wall, garrison and orc regressions
+passed **244 tests**, with one retired painted-road case explicitly skipped.
+Graphical founder integration passed real body picking, sprint/jump/roll,
+shield input, authoritative sword contact, save/load, actual roof and bridge
+support, command-camera restoration and narrow first-person HUD layout.
+Captures were inspected. The existing graphical perspective and garrison
+integration suites also passed rotation, zoom, picking, previews, water/road
+geometry and approved enemy/defender presentation.
+
+On the final ten-second large-map populated hero run (103 residents, 24
+attackers), the original targets remained unchanged:
+
+| Measure | Result | Target |
+| --- | ---: | ---: |
+| Authoritative acknowledgement p95 / worst | 34.15 / 222.60 ms | 100 / 250 ms |
+| First rendered response p95 | 50.70 ms | 100 ms |
+| Look-to-render submission p95 | 24.83 ms | 33.3 ms |
+| Frame p95 / worst | 24.87 / 97.43 ms | 33.3 ms p95 |
+| Pending time at stop | 0.017 seconds | no accumulating backlog |
+| First-person preparation | 141.72 ms | explicit transition, not hidden latency |
+
+These are application/native-window observations, not hardware
+motion-to-photon guarantees or large mature-city throughput certification.
+The worst acknowledgement is near its 250ms ceiling. A separate small
+populated run passed its action targets but had an occasional 124.26ms frame.
+
+**Existing RTS performance diagnostics did not fully pass.** The large random
+map reported 513 retained render nodes against 512; actual minimap
+click-to-render was 179.9ms against 250ms, and road preview was 13.9ms against
+100ms. Populated SF reported 551 nodes, 2242.2ms cold readiness, 115.6ms road
+preview against 100ms, and 660.4ms minimap click-to-render against 250ms.
+Those are failed checks, not a whole-renderer performance pass; the existing
+budgets were not relaxed. These diagnostics cover the already documented RTS
+budget problem, but no matched pre-change baseline for these exact runs is
+claimed. Some engine runs also reported one or two ObjectDB instances at exit;
+the final hero integration/performance runs had no such warnings.
+
+`TERMCITY_HERO_COLLISION_PROFILE=1` enables the optional expensive capture-time
+query sampler. Do not use that instrumentation when measuring normal input
+latency: its repeated sweeps intentionally stall the host. Normal immutable
+packets use a spatial grid and local query scratch, support concurrent main/
+worker queries, and retain exact original triangles and cached box sweep axes.
+
+### Vertical combat and ladder pursuit
+
+`LadderTraversal.cs` exposes immutable, versioned `LadderLink` records from the
+same access/side-ladder and walkway layout used by defenders and rendering.
+Hero attachment, mounting/landing progress, grab cooldown and recovery probes
+are persisted and copied independently through worker and presentation state.
+Automatic grabbing requires movement toward the approach, not passive proximity.
+Top entry projects onto the actual landing-to-ladder segment and uses bounded
+collision-checked alignment rather than snapping backward to the landing.
+Holding forward toward the opening latches `LadderForwardDescent`, so the same
+press completes mounting and descends. Release/reverse input, possession changes,
+jump-off and load clear this transient input interpretation; worker snapshots
+copy it while the input remains live. It is not a new saved control preference.
+Occupied top-entry lanes stop safely before mounting and expose a HUD notice.
+Normal bottom-entry W-up/S-down and command-mode descent remain unchanged.
+Sword attacks freeze climb motion; shield blocking, sprint acceleration and
+rolling are unavailable while attached. Removing support enters normal falling.
+
+Enemy elevation is relative to terrain and is resolved through
+`SiegeEnemy.WorldFeet`. Use `LadderLink.At(progress, radius)` for larger actors:
+the human climb axis can make an Orc's head collide with the tower deck lip.
+Navigation, mounting, physics and saved-position validation use the same
+radius-aware axis. Rendered hands remain on the actual rungs, not on a shifted
+imaginary ladder. Old ground-only enemy saves retain zero elevation.
+
+Awareness, traversal goals, committed attacks and contact eligibility are
+separate decisions. A jump does not clear the hero target or restart the combo;
+approved baked hammer volumes determine contacts against the hero body.
+Vertical pursuit targets body-clear supported melee approach points rather than
+requiring the enemy to occupy the smaller hero's exact footprint.
+Searches resume across equivalent collision publications, cache proven
+connectivity and bound collision work per pass. Occupied ladders/landings wait
+without clipping or replacing the saved siege route.
+
+`HeroCombatGeometry.PrepareContactsAsync` shares one immutable resource warm-up
+task. The first-person preparation state awaits it without advancing mutable
+game state. This moves the measured approximately 414ms cold contact bake out of
+the first live hit; it is not a second simulation owner or a hidden latency
+fallback. Hero hit batches publish combat revisions immediately, including when
+the player pauses between ordinary siege ticks.
+
+Command-mode route planning validates packet-local standing bodies and swept
+terrain/road edges. It uses graded road approaches and real bridge decks rather
+than padded logical road cells. Unknown distant cells remain logical until
+their packet arrives; invalid queued edges replan safely to the same destination.
+Recovery similarly prepares the actual candidate neighborhood, allowing a safe
+fallback beyond the original rally packet. Unready packets suspend hero
+physics/actions without accumulating false fall damage.
+
+Ready collision that overlaps the hero is different from an unready packet.
+The controller resolves nearby penetration using the same oriented-box/triangle
+separating axes, with bounded displacement and iteration limits. It clears stale
+fall velocity before resuming movement, preventing false landing damage after a
+geometry overlap. If no nearby clear volume exists, physics waits without
+accumulating gravity or spending stamina and the HUD explicitly reports blocked
+world geometry rather than claiming collision is still preparing.
+
+Hero collision packets track physical navigation/terrain, established yards,
+roads, walls, bridges and artwork changes, not UI-only `MapVersion` changes or
+footpath wear. Reuse a safely covered neighborhood across its inner chunk
+boundaries; recenter before reaching its outer safety margin. Geometry emission
+still visits neighboring owners to find overhangs, but the immutable packet
+retains only boxes/triangles whose horizontal bounds intersect its query bounds.
+This changes neither collision shapes nor visible artwork.
+
+```bash
+godot --audio-driver Dummy --path godot -- --hero-ladder-smoke-test --capture /tmp/hero-ladders.png
+godot --audio-driver Dummy --path godot -- --hero-performance-test --load /absolute/hero-enabled-checkpoint.json
+godot --headless --audio-driver Dummy --path godot -- --hero-smoke-test --load /absolute/embedded-hero-checkpoint.json
+godot --maximized --audio-driver Dummy --path godot -- --hero-peacetime-performance-test --load /absolute/hero-enabled-checkpoint.json
+```
+
+`--hero-playground --load` restores the separate playground quicksave without
+retrofitting a founder into a non-hero settlement or changing the normal city's
+quicksave location.
+
+The explicit peacetime performance mode profiles a saved location without
+requiring live enemies. The original `--hero-performance-test` still requires an
+active siege; both modes enforce the same latency/frame thresholds and identify
+their population, attacker count and rendering dimensions.
+Hero performance output samples `bars-peak` while hero control is active,
+before leaving control resets the live draw counter. A zero peak means no enemy
+health bars passed projection/visibility checks in that fixture and camera;
+use the focused hero smoke for the visible-bar assertion. Worker diagnostics
+also report navigation time and route-cache hits/misses, which should be
+interpreted in light of whether the fixture actually issues navigation work.
+
+The combined scouting diagnostic starts a 24-enemy Debug wave in a deterministic
+non-cave-adjacent settlement, waits until a cave scout is emerged and actively
+exploring, and requires a visible enemy health bar. It clears a 28x16 exterior
+lane and stages one living siege attacker there; the other siege actors and
+scout continue their real simulation. The staged attacker holds its lane
+waypoint; the scout is not moved. The enemy bar must still pass the normal
+camera, collision and occlusion checks:
+
+```bash
+godot --verbose --audio-driver Dummy --path godot -- --hero-scouting-performance-test --hero-ranged-loadouts --seed 42
+```
+
+Two initial graphical seed-42 runs reached the full 10-second measurement with
+one visible health bar, one active scout and peak cave-navigation work of 256
+units, but exceeded several budgets. The harness retained pending and collected
+input samples from pre-measurement preparation/aiming, allowing a delayed setup
+acknowledgement to inflate the measured worst case. It now resets those samples
+at the timed-window boundary.
+
+Two subsequent graphical runs passed every budget. Acknowledgement p95/worst
+were 30.06/129.25 ms and 28.37/118.57 ms (100/250 ms budgets); frame p95 was
+29.09/28.45 ms (33.3 ms); rendered-response p95 was 48.47/47.44 ms (100 ms);
+and look p95 was 28.63/28.16 ms (33.3 ms). Both runs drew one enemy health bar,
+observed one active scout and recorded 256 units of cave-navigation work. Peak
+backlog was 0.107 s (<1 s). End-of-run population was 96; the fixture passed its
+100-person precondition before setup. Frame worsts were 128.31/118.44 ms; the
+defined frame threshold is p95. The cleanup performance item is complete. The
+run also prints the simulation-worker timing associated with the worst
+acknowledgement to help diagnose any future outlier.
+
+### Hero ranged loadouts
+
+The starter founder art uses green cloth/hood, broad leather patches, gloves,
+bracers/boots and restrained steel in `PerspectiveCity.HeroArtwork.cs`.
+Detail boxes and closed shield/blade/arrow prisms are merged into one opaque
+vertex-colored mesh per articulated piece and cached across world/first-person
+rigs. Only shared lit and unshaded ember materials are added; no node per
+stitch/finger/armor plate or external sprite/model assets. The caches are disposed
+at renderer teardown. Shield backing/straps, wrapped sword/bow grips and arrow
+fletching are original geometry, not new equipment stats or progression.
+
+The visual sword hand now grips the handle behind the guard; its authoritative
+blade endpoints and attack timing remain unchanged. First-person sword and
+shield arms remain connected using the existing fixed-length limb solver; the
+approved immediate-yaw shield correction and world ladder grips are preserved.
+Fire bolts use a short merged block-flame trail that grows gently after launch,
+without transparency, particle noise, extra dynamic lighting or cloud-style
+animation. Projectile radius, damage, mana, range, cooldown and save rules
+are unchanged. Armor/equipment progression remains a later milestone.
+
+Native art checks inspect opaque single-surface pieces, green/detail colors,
+mesh sharing, canonical blade-tip bounds and bounded unshaded fire trails.
+Four close RTS angles verify on-screen head/body picking; first-person
+sword/shield/bow/fire and climbing captures were inspected. Graphical full-loop,
+ranged/save-load and ladder/roof/top-descent checks pass with clean audio drains.
+Final full-loop acknowledgement p95/worst is 18.64/227.37ms (100/250ms budgets).
+The populated 103-resident/24-attacker ranged run passes all unchanged budgets:
+acknowledgement p95/worst 32.54/189.02ms, rendered response 58.53ms,
+frame p95 26.63ms and look p95 26.49ms. This is not mature-city certification.
+
+The possessed founder uses distributed resource panels in `Main.HeroHud.cs`.
+Health/stamina are bottom-left, committed equipment/action progress bottom-center,
+and mana bottom-right only with fire bolt equipped. Critical status/cues are
+top-centered. Command view replaces these with a compact founder summary.
+Groups are `TerminalFrame` controls with shared double borders/inset; flat bars
+reuse existing progress styling and never consume mouse or keyboard focus.
+On narrow maps they stack, using real control minimum heights rather than
+shrinking text. Layout/visibility/value setters run only when values change.
+
+Bars read committed `HeroState` and gameplay maxima; no resource state, save
+schema, combat rules or smoothing/prediction were added. Action labels separate
+minimum bow draw, nocking, remaining fire cooldown, action restrictions and mana
+affordability. Low health is labeled below 25%; stamina below the 25-point roll
+cost and mana below the bolt cost have explicit LOW labels. Existing sequenced
+feedback supplies short nonflashing cues and is baselined across load.
+
+Native ranged HUD validation covers real draw/cast/regeneration, empty/fractional
+saved resources, pause/load, recovery and hero-free state. Every visible group
+and its content is checked for containment, text clipping, overlap and input
+passthrough at normal/narrow sizes and scaled font/sidebar combinations.
+Graphical full-loop and ladder checks also validate resource/state HUD behavior.
+The populated 103-resident/24-attacker ranged workload passed unchanged budgets:
+acknowledgement p95/worst 32.15/148.87ms, rendered response 48.65ms, frame p95
+25.01ms and look p95 24.10ms. The separate mature-city latency failures and
+intermittent ObjectDB exit warnings were still open at HUD validation time;
+the separate shutdown investigation below addresses the reproduced audio leaks.
+
+### Audio shutdown diagnostics
+
+The separate shutdown investigation reproduced an `AudioStreamGeneratorPlayback`
+owned by `CityMusic`, plus an `AudioStreamWAV` / `AudioStreamPlaybackWAV` pair
+owned by `BattleHorn`. Godot's player `Stop()` queues a mix-thread fade and
+subsequent main-thread reference release; stopping immediately before
+`SceneTree.Quit()` can leave these server references alive at exit.
+
+Normal quit and initialized smoke success/failure paths now stop all players
+and await the retained playback reference counts before quitting. The wait is
+bounded at two seconds and reports an error/nonzero exit if server ownership
+does not drain. Verbose output includes owner/instance IDs and
+`TERMCITY_AUDIO_DRAIN_OK`; this is not a fixed sleep or forced garbage collection.
+Resources are still explicitly disposed during scene teardown.
+
+```bash
+for test in hero-ranged-smoke-test hero-ladder-smoke-test hero-smoke-test; do
+  godot --headless --verbose --audio-driver Dummy --path godot -- "--$test" --seed 42
+done
+```
+
+After the fix all three seed-42 headless integrations passed without ObjectDB
+warnings, including the full-loop battle horn case. Native ranged also passed
+without warnings. Initial native ladder/full runs drained audio without warnings
+but hit separate ascent/preparation timeouts; those runs were not functional passes.
+
+The native follow-up found that hero diagnostics returned before the focus setup
+used by other graphical smokes. An instrumented full-loop run also recorded an
+actual focus exit followed by a stalled command-mode wave countdown. Unfocused
+gameplay intentionally stops its clock and rejects first-person mouse look;
+synthetic frontend input must not assume the native window owns focus.
+The shared diagnostic focus handshake now acquires and verifies actual window
+focus before input, including after the full-loop's scripted window resizing.
+It does not bypass production focus handling or extend gameplay deadlines.
+Verbose focus events and timeout messages include frontend input/look, pause,
+authoritative tick, worker readiness and rendered-frame readiness.
+
+Both seed-42 graphical ladder/roof and full-loop diagnostics subsequently passed
+with captures and again without capture-induced frame delays. Captures were
+inspected, including rotated Orc climbing, the actual cottage roof, blue zenith
+and narrow HUD. Full-loop acknowledgement p95/worst was 17.26/227.49ms with captures
+and 17.00/225.31ms without, against unchanged 100/250ms limits.
+All four successful runs exited without ObjectDB warnings. A deliberately
+render-disabled native run (`--disable-render-loop --hero-smoke-test`, placing
+the Godot option before `--`) still failed the unchanged preparation deadline:
+simulation, contacts and geometry were ready but no rendered frame was observed.
+Its error exit also drained audio without warnings.
+
+No gameplay or renderer defect was confirmed by this follow-up. The older
+uninstrumented recovery/ascent/preparation/sky failures cannot each be uniquely
+attributed retrospectively; they did not recur in the bounded focused runs.
+External focus interruption remains a diagnostic precondition failure, not
+evidence that a longer simulation timeout is needed.
+
+`HeroWeapon` and optional ordered `HeroInput` fields carry loadout and look pitch
+through the same worker slices as movement. Bow draw is held state; release is a
+one-shot action retained across empty updates and replacement input. Selection
+cancels draw but cannot cancel a committed sword swing. Unpossessed local
+self-defense remains the original sword behavior.
+
+`CityGame.HeroRanged.cs` owns draw time, mana, cooldowns and bounded projectiles.
+Arrows have draw-dependent speed/damage and gravity; fire bolts fly straight and
+damage one target, with no blast or persistent fire. Swept projectile volumes use
+the canonical triangle/oriented-box collision world; shared actor intersection
+helpers select the nearest enemy or friendly blocker. Friendly defenders absorb
+shots without damage. Deaths reuse existing original motion with a fire cause.
+
+Ranged loadouts/in-flight shots prepare a five-chunk-wide physical neighborhood
+covering the bounded 18-unit range and two-second lifetime, including hero travel.
+Sword-only neighborhoods remain smaller. Collision authority is never delegated
+to visible meshes, camera predictions or unprepared logical cells.
+
+Loadout, pitch, mana, cooldowns, counters and in-flight projectile state are copied
+and persisted with strict validation and isolated arrays. Older hero saves default
+to sword/shield and full mana. Loading cancels held draw input; projectiles already
+in flight survive. Bounded reusable visual rigs display arrows, a shortbow and
+original coarse glowing fire blocks without rebuilding city geometry.
+
+```bash
+godot --audio-driver Dummy --path godot -- --hero-ranged-smoke-test --seed 42 --capture /tmp/hero-ranged.png
+godot --audio-driver Dummy --path godot -- --hero-performance-test --hero-ranged-loadouts --size large --seed 42
+```
+
+The ranged integration drives number/wheel input, real bow release and fire
+contacts, mana regeneration and frontend save/load. Ladder integration also
+checks the unavailable two-handed bow, one-handed cast pause and original Orc
+pursuit. Its roof course waits for a committed upward jump before landing,
+rather than mistaking a transient airborne publication for a takeoff.
+It also releases forward input before the upper-step edge so queued movement
+cannot turn the intended roof takeoff into a fall.
+
+Verification passed 325 coupled tests with one retired skip, plus graphical
+ranged combat/save/load, ladder casting, the paid-settlement/subsequent-wave
+loop, perspective picking/rotation and garrison checks. First-person bow limbs
+use part-local scaling and native checks verify fixed rendered bone lengths.
+An unfocused native preparation check also passes: preparation now pumps
+zero-time updates even without focus, warming derived state without advancing
+the hero. This fixes the preparation timeout observed in the initial mature run.
+
+The final large-map ranged-loadout run (103 residents, 24 attackers) actually
+released an arrow and cast a bolt and passed every unchanged timing budget:
+acknowledgement p95/worst 33.73/163.97ms, rendered response p95 52.47ms, frame
+p95/worst 25.82/129.70ms and look p95 25.80ms. The wider collision neighborhood
+uses overlapping half-chunk centers to avoid recapturing on every grid-line
+crossing; it published three packets rather than the earlier 13-14. Earlier
+switching runs exceeded response/worst-input budgets; those are not reported as
+passes. Deliberate 5fps ranged profiling still fails all five timing thresholds.
+
+The separate mature recheck remains a failed performance case: the original
+967-resident checkpoint reached 972, prepared in 515.51ms, but acknowledgement
+p95/worst 253.59/2173.21ms, rendered response 192.51ms and frame p95 34.75ms
+exceeded their 100/250ms, 100ms and 33.3ms limits. Look p95 32.02ms passed.
+This is not mature-city certification. Intermittent ObjectDB exit warnings
+also remain (one instance in the latest ranged/ladder runs, three in a
+garrison/full-loop run); they are not claimed fixed.
+
+### Log-yard optimization baseline
+
+The log-yard reproduction (157 residents, no attackers, maximized 2940x1782
+window, 5060x3368 scene with unchanged 8x MSAA) passed all thresholds after the
+collision-cache changes. Worst collision preparation fell from 129.22 to 63.66ms,
+worst frame from 164.30 to 99.67ms, and worst acknowledgement from 265.87 to
+199.62ms. Frame p95 remained approximately 20.44ms; rendered response p95 was
+40.76ms. A brief worst-frame hitch remains; this is not a claim of zero stalls
+or active-combat certification from a peacetime fixture.
+
+The separate 103-resident/24-attacker large-map siege also passed unchanged
+budgets (acknowledgement p95/worst 30.10/148.17ms; frame p95 26.39ms). Graphical
+full-loop, ladder/roof and the exact previously embedded save passed. Native
+regressions check footpath-only reuse and inner chunk crossings. Deliberate
+5fps peacetime profiling still exits nonzero without a success marker.
+
+Hero smoke saves are isolated under `user://smoke/hero`, separate from the
+interactive playground. The full encounter diagnostic drives normal victory,
+a paid road purchase, physical bridge crossing and the subsequent ordinary wave.
+The ladder diagnostic drives climb/sword/load/rebind, an Orc's saved ascent and
+supported upper-platform combat, then real step-to-roof jumps. Capture readback
+and serialization probes run paused so validation I/O is not counted as combat
+input latency.
+
+Performance thresholds produce `PerformanceBudgetExceededException`, a nonzero
+exit, and no success marker when exceeded. The deliberately low
+`--hero-performance-test --fps 5` case verifies that behavior; headless results
+remain distinct from graphical timing. Hit/block/damage/guard-break cues observe
+persisted committed counters, baseline on world replacement/load, and respect
+sound volume, mute and focus. Ladder and weapon poses preserve shared contact
+geometry and fixed limb lengths without changing the approved ground combo.
+
+Follow-up validation passed 308 coupled regressions with one retired test
+skipped. Graphical ladder/roof and complete-loop smokes passed, including
+frontend mid-climb load, Orc ascent, paid construction and the next normal wave.
+The final complete-loop acknowledgement p95/worst was 17.33/221.79ms. Seed-42
+graphical perspective, garrison and persistent-residency checks passed. The separate seed-0 diagonal
+cut-join fixture also fails with both new caches disabled; it is not established
+as a regression from this work.
+
+Final bounded RTS measurements retained the original quality and budgets:
+
+| Case | Retained nodes | Cold preparation | Minimap click-to-render | Road preview | Frame p90 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Large random | 513 | 398.9ms | 159.8ms | 13.2ms | 19.8ms |
+| SF | 551 | 964.4ms | 461.2ms | 110.6ms | 60.3ms |
+
+Both node counts still fail the strict 512-node threshold. SF minimap latency
+still exceeds 250ms; preview and frame p90 are near their 100ms/60ms limits but
+still fail. Each RTS performance run reported one ObjectDB exit warning.
+Intermittent one/two-instance exit warnings also occurred on final ladder/full-loop
+runs; verbose ladder/garrison repeats exited cleanly, so the warning is not
+claimed fixed or conclusively attributed.
+
+The final 103-resident/24-attacker large-map hero benchmark passed every budget:
+acknowledgement p95/worst 27.78/211.55ms, rendered response 47.19ms, look 25.88ms,
+frame p95 25.97ms, entry preparation 94.85ms and pending time 0.022s at stop.
+The deliberate 5fps benchmark failed with exit 1 and no success marker.
+
+The hero-enabled mature checkpoint began with 967 residents and reached 972
+during the final run. Frame p95/look passed at 27.99/27.94ms, but acknowledgement
+p95/worst 303.05/2051.32ms and rendered response 300.32ms still failed their
+100/250ms and 100ms limits. Pending time peaked at 0.303s and ended at 0.117s.
+This is a substantial responsiveness limitation, not a near-limit finding.
+
+Profiling fixed repeated ladder graph construction and the approximately 1.9s
+main-thread render stall. Presentation copies now retain authoritative warmed
+ground-ladder positions instead of rediscovering approaches during wall snapshot
+capture; final worst frame fell to 254.41ms. Remaining worker targeting/patrol,
+daily work and collision/publication costs require further bounded optimization.
+No benchmark thresholds, native rendering quality or geometry were weakened.
+
 ## Build and run
 
 ### Square world terrain textures
@@ -1649,7 +4417,12 @@ godot --path godot -- --size large --seed 42 --minimap-jump-test --capture /tmp/
 godot --path godot -- --size SF --seed 42 --minimap-jump-test
 ```
 
-`--minimap-jump-test` rejects the headless dummy renderer. It checks that retained
+`--minimap-jump-test` rejects the headless dummy renderer. It verifies
+camera rotation/tilt redraws reach the next graphical frame without waiting for
+the 100 ms HUD refresh, with that refresh disabled during the regression check.
+The minimap tracks the presented orientation, retaining the old heading during
+pending jumps and reusing its terrain texture for camera-only changes.
+It also checks that retained
 frames are nonblank and byte-identical during loading, blocks picking against
 the pending camera, measures handlers separately from screenshot readback,
 revisits both destinations repeatedly, checks latest-only publication through
@@ -1758,6 +4531,12 @@ state. Immediate player edits reject obsolete results and enqueue a new
 checkpoint before replaying retained inputs. Empty paused warm-up jobs publish
 only completed analysis caches, never actor state. Explicit quick-saves synchronize
 queued inputs before writing, so save-and-quit includes pending simulation time.
+
+Both full and combat-only settlement publications preserve the archer walk-height
+query/cache-hit diagnostics. Road-preview validity is replanned once when the game,
+map/navigation/terrain version or settlement revision changes, using the complete
+original stroke so bridge and grade rules remain intact. Cell highlights reuse
+that plan rather than retaining stale validity after an edit or replanning per cell.
 
 Siege scheduling uses the same speed-scaled 0.1-second accumulator and update
 cap as serial combat, including the epsilon at a tick boundary. Sub-tick inputs
@@ -1987,6 +4766,10 @@ godot --path godot -- --depth-comparison
 godot --path godot -- --depth-comparison --capture /tmp/depth-study.png
 godot --path godot -- --depth-comparison-smoke-test --capture /tmp/depth-study.png
 ```
+
+The default 3D treatment applies a darker, less saturated world grade in both
+the strategy and founder views. The terminal UI, source textures, and lighting
+setup are unchanged.
 
 Compare a timber home, stone home, stone wall/tower/gate assembly, wooden
 wall/tower/gate assembly and the canonical Motte and Bailey palisade artwork.
@@ -2267,8 +5050,10 @@ placements, not hidden render-only trees; clearing and inspection match what is
 drawn. Existing saves and hand-authored scenario woodland are not rewritten.
 
 New default random maps reserve 12.5% of dry land for seeded forest regions and
-12.5% for hill terrain. Several separated centers produce coherent, irregular
-patches rather than map-wide speckles. Forest coverage describes the regions,
+12.5% for hill terrain. Centers now use approximately one per 24,000 eligible
+cells, bounded to 1-32, instead of one per 12,000 bounded to 2-64. The same
+coverage is concentrated into fewer, broader irregular regions; small maps can
+have one substantial area. Forest coverage describes the regions,
 not trunk-cell or literal canopy coverage: candidate density is 55% inside and
 0.1% outside, followed by the unchanged trunk-spacing and shoreline rules.
 Default water generation precedes regional hills; optional river canyons consume
@@ -2347,7 +5132,10 @@ or reducing the 100-resident population. Plain settlement debugging remains unch
 same-seed siege restarts recreate both garrisons.
 
 Desktop `--debug-settlement` and `--debug-siege` launches request exactly 64x64
-walls through `SettlementDebugSetup.DefaultWallSize`. `SettlementDebugSetup.Create`
+walls through `SettlementDebugSetup.DefaultWallSize`. Interactive `--debug-siege`
+stages a real cave scout sighting, then pauses with the camera on the returning
+scout before it reports. Camera and minimap performance diagnostics retain their
+existing siege fixture. `SettlementDebugSetup.Create`
 discards unsuitable maps and regenerates with consecutive seeds until the complete
 preset fits, rather than reporting a terrain placement error or shrinking the walls.
 Starter-site and housing-capacity checks use the same gate facing. Only placement
@@ -2355,6 +5143,10 @@ failures trigger retries; invalid dimensions, insufficient starting funds and pr
 that cannot fit even on clear land still report configuration errors. The clear-land
 feasibility check uses a disposable map, never the played terrain.
 Desktop generation runs off the UI thread and can be cancelled by closing the window.
+Graphical startup skips Godot's static splash. The cave and looping goblin run
+appear together on the first loading-screen frame while the initial city or
+debug settlement generates on a worker. The loading frame reports the current
+stage and disappears when the map UI is ready.
 The accepted seed is stored in the game and saves; regenerated starts log
 `TERMCITY_DEBUG_SETTLEMENT_REGENERATED` and show the seed and retry count in the UI.
 Explicit siege dimensions and restarts retain their requested/current dimensions.
@@ -3008,7 +5800,7 @@ save/load/autosave guards and feedback. It has no Godot dependency.
 
 Accelerated default-rules gameplay regression tests cover two seeds on each random map size,
 using paid actions, no loans and a mid-play save/load. They take up to about an hour on large maps, so CI
-skips them (`--filter "Category!=Playthrough"`); run them locally. The target is the final 10,000-person milestone:
+skips them as part of the `Extended` test tier; run them locally. The target is the final 10,000-person milestone:
 
 ```bash
 dotnet test tests/TermCity.Tests/TermCity.Tests.csproj --filter 'Category=Playthrough' --logger 'console;verbosity=detailed'
@@ -4360,6 +7152,12 @@ with at least a 0.35-unit drop between banks is bridged when its span is no more
 than eight world cells, rather than following a steep descent and ascent.
 Bridge shape is derived from the same centerline edges and grade query;
 logical roads, construction cost rules and saved road layers remain unchanged.
+New road plans are limited to a 20% centerline grade, sampled from the proposed
+`RoadMeshLayout` at 0.25-world-unit intervals. `CityGame.PlanRoad` is shared by
+quotes, previews, commits and road-template validation, so an over-grade stroke
+is rejected atomically before spending; existing saved roads are not rewritten.
+Bridge deck grades remain pinned during smoothing, and new approaches must also
+meet the same limit.
 Deck edges have solid 0.12-unit vertical fascia following the exact top mesh,
 not an infinitely thin sheet. Railings use thicker 0.13-by-0.18-unit members and
 posts spaced two world cells along each continuous span, with restrained
@@ -4413,9 +7211,10 @@ with eight updates per second and one active cell per roughly eight distance ste
 Deterministic per-wave offsets vary arrival intervals while preserving continuous tracks across
 cells and chunks; cluster sizes and brightness also vary. The float flow atlas retains full outlet
 distance so wave identities do not repeat at every eight-cell boundary.
-The coarse base-water texture stays stationary; most pixels do not animate. The existing
-muted water palette remains unchanged. All cached chunks use the same rendered
-flow clock, including chunks first revealed by panning.
+The coarse base-water texture stays stationary; most pixels do not animate. Sparse
+ripples use restrained teal highlights over the unchanged base-water texture.
+All cached chunks use the same rendered flow clock, including chunks first
+revealed by panning.
 Decorative river motion continues while gameplay is paused, without advancing the simulation.
 `RiverActivityLayout` schedules sparse, staggered splashes and fish jumps independently of
 simulation time. A bounded set of at most 24 open-water sites, one per eight-cell region,
@@ -4448,24 +7247,31 @@ Tests tied solely to retired painted roads, ASCII map elements, highway merge
 ramps and glyph-terrain animation have explicit skip reasons. Dedicated mesh,
 partition coverage, geometry, selection, traffic-circle, bridge and flow tests
 remain active; gameplay, saves and terminal UI tests are not disabled.
-The perspective mesh uses `ShorelineLayout.BlockyCell`: whole-cell, axis-aligned
-land/water blocks matching the hill terraces. Land tops retain their own level
-height; closed earthy faces descend to the water at block boundaries.
-Water-to-water boundaries never produce earth walls. The smoothed density field
-and `ShorelineLayout.Cell` remain unchanged for coastal-cap suppression and
-feature clearance, so changing the visible water
-edge does not change road centerlines, terrain costs or saved-map data.
+The perspective mesh uses `ShorelineLayout.Cell`: matching land/water polygons
+follow the shared smoothed-density contour rather than whole-cell block edges.
+Land retains the authoritative natural surface; closed earthy faces descend
+to the water along that contour. Wall tops share natural-surface edge splits
+and, beside nonbridge pavement, its actual grade. Shore clipping edges are not
+road-cut support boundaries. Water-to-water boundaries never produce earth
+walls. The density field and contour algorithm remain unchanged, so changing
+the visible water edge does not change road centerlines, terrain costs or
+saved-map data.
 Road bridge classification follows logical whole-cell water too: dry bank
 protrusions must not acquire short one-sided bridge decks from smoothed density.
 Dead-end curve padding stays inside its dry cell when the outward neighbor is
 water; other road curves and actual complete crossings retain their geometry.
 Ground mesh surface markers keep water blue and land green independently of raster atlas colors.
-Perspective atlases disable baked shoreline sand/blending: grass and water stay
-pure, with the block mesh defining their boundary. Bank tint uses a binary
-`ShorelineLayout.BankCell` mask for land cardinally adjoining logical water,
-sampled at cell centers. Straight and stepped edges share the same earthy
-palette rather than varying with the old smoothed density field. Diagonal-only
-contacts and off-map atlas padding do not receive bank tint.
+Perspective atlases disable baked shoreline sand/blending: mesh surface markers
+define the land/water boundary. The padded shoreline atlas stores continuous
+water density, coastal distance, beach strength and hill grass eligibility.
+Linear sampling and narrow, irregular material feathering join grassy soil to
+granular mud without a square outer tint band or detached muddy spots.
+The wet margin has a darker, smoother response than inland mud; this changes
+roughness and detail normals as well as color, not just a tint over cracked earth.
+Hill eligibility and supported height gates preserve grass above the bank.
+Opaque shoreline closing faces carry an alpha-zero material marker and borrow
+the ground's mud map; their shader does not output transparency. Road/cut
+materials, picking faces and all vertex positions remain unchanged.
 Only classified sea/ocean coasts have sandy beaches: selected 12-cell coastal
 regions extend sand up to 3.5 cells inland, with a 0.25-cell inland transition.
 The narrow water-edge slope is separate from the level sandy area. Rivers and
@@ -4560,7 +7366,9 @@ Grain management and Market Cross/Granary placement begin at the permanent Villa
 milestone (500). `CityGame.GrainRequired` gates imports and hunger effects; locked
 grain appears as an unlock label instead of a warning gauge in the sidebar and reports.
 
-The raw bundled DejaVu Sans Mono bytes load directly, without depending on an import cache.
+The raw bundled DejaVu Sans Mono bytes load directly during source-project runs.
+Exported players load Godot's imported `FontFile` resource when the source `.ttf` is absent;
+export include filters do not guarantee that imported source files remain available as raw bytes.
 Startup verifies registered map glyph coverage. Export presets include the font and
 [DejaVu license](../godot/Assets/DejaVu-LICENSE.txt).
 
@@ -4621,7 +7429,8 @@ plus growth buildings for every zone.
 ## Tests and CI
 
 ```bash
-dotnet test TermCity.slnx -c Release
+dotnet test TermCity.slnx -c Debug --filter "TestTier!=Extended"
+dotnet test TermCity.slnx -c Debug --filter "TestTier=Extended"
 dotnet test tests/TermCity.Tests/TermCity.Tests.csproj \
   --filter "FullyQualifiedName~GodotPresentationTests|FullyQualifiedName~CityScenarioTests"
 godot --headless --path godot -- --smoke-test --seed 42 --size large
@@ -4641,8 +7450,14 @@ Success prints `TERMCITY_GODOT_SMOKE_OK`; failures log an error and exit nonzero
 Headless tests supply a logical viewport; screenshots require a graphical display.
 
 CI runs on pull requests targeting main. Windows/Linux/macOS jobs build the complete Release
-solution and run tests without rebuilding. A Linux Godot .NET job builds the desktop project and
-runs headless engine checks. Unit coverage and engine checks are complementary.
+solution and run xUnit in Debug, excluding `TestTier=Extended`. That opt-in tier groups the
+guided playthrough, cave scouting observations, selected large-world generation and
+save/restart tests, and broad water and highway seed sweeps. PR CI keeps representative
+water and highway seeds and the San Francisco legacy-save migration; the remaining named-city
+migrations run in the extended tier. Run that tier locally with the second command above;
+omit the filter to run both tiers. The existing category filters still select individual playtests.
+A Linux Godot .NET job builds the desktop project and runs headless engine checks, independently
+of the xUnit filter.
 
 ## Export
 
@@ -4660,6 +7475,15 @@ godot --headless --path godot --export-release "macOS" exports/macos/TermCityGod
 Export paths are relative to the project directory when not absolute; prefer absolute output paths
 if launching from a different working directory. macOS signing/distribution is a separate release step.
 Retain the bundled font license in exports.
+
+After a successful Windows CI job, download `termcity-windows-x64` from the workflow run's
+**Artifacts** section. Extract the entire ZIP on a Windows x86-64 machine and run
+`termcity-godot.exe`, keeping its `.pck` and accompanying data folders beside it.
+The artifact is a Godot .NET Release export, not the unit-test build output, and is retained
+for 14 days. Before uploading, CI checks the exported Windows executable's headless
+startup from outside the source tree, including font loading, glyph coverage and UI
+initialization. It requires `TERMCITY_GODOT_STARTUP_OK` before exiting after one frame;
+this is separate from the full engine smoke suite.
 
 ## Diagnostics and performance
 

@@ -15,6 +15,7 @@ public class WaterfrontStarterRoadTests
     [InlineData(160, 96)]
     [InlineData(320, 192)]
     [InlineData(640, 384)]
+    [Trait("TestTier", "Extended")]
     public void RandomMapsHaveAConnectedStarterSpokeNearWaterWithRoomToSettle(int width, int height)
     {
         foreach (int seed in new[] { 1, 3, 7, 17, 42, 63, 137 })
@@ -46,6 +47,7 @@ public class WaterfrontStarterRoadTests
     [InlineData(160, 96)]
     [InlineData(320, 192)]
     [InlineData(640, 384)]
+    [Trait("TestTier", "Extended")]
     public void WaterfrontSpokeGenerationIsDeterministic(int width, int height)
     {
         var first = MapGenerator.Generate(width, height, 42, new GameContent());

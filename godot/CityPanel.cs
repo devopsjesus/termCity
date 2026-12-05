@@ -15,12 +15,21 @@ public partial class CityPanel : Control
     public Func<(float Azimuth, float Elevation)?> CameraOrientation { get; set; } = () => null;
     public Func<Vector2[]?> CameraFootprint { get; set; } = () => null;
     public Func<Vector2[]?> PendingCameraFootprint { get; set; } = () => null;
+    public Func<float> HeroLookYaw { get; set; } = () => 0;
     public Action<Pos>? JumpFromMinimap { get; set; }
     public CityMinimap Minimap { get; private set; } = null!;
     private readonly List<Label> _cityCells = [];
     private GridContainer _cityTable = null!;
+    private VBoxContainer _selectedBuilding = null!;
+    private Label _selectedBuildingName = null!;
+    private GridContainer _buildingTable = null!;
+    private readonly List<Label> _buildingCells = [];
     private Label _zoom = null!;
+    private Control _cameraControls = null!, _zoomFrame = null!;
+    private ScrollContainer _scroll = null!;
+    private bool _heroChartVisible;
     private VBoxContainer _nextWave = null!;
+    private Label _nextWaveHeading = null!;
     private Label _nextWaveCountdown = null!;
     private ProgressBar _nextWaveProgress = null!;
     private readonly StyleBoxFlat _nextWaveFill = new();
@@ -39,13 +48,18 @@ public partial class CityPanel : Control
     public override void _Ready()
     {
         CustomMinimumSize = new Vector2(CitySplit.MinimumSidebar - TerminalFrame.Inset * 2, 0);
-        _content = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _content = new VBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+        };
         _content.AddThemeConstantOverride("separation", 4);
         var scroll = new ScrollContainer
         {
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
             VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
         };
+        _scroll = scroll;
         scroll.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         AddChild(scroll);
         scroll.AddChild(_content);
@@ -56,13 +70,14 @@ public partial class CityPanel : Control
         var overview = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         Minimap = new CityMinimap { Session = Session, CameraOrientation = CameraOrientation,
             CameraFootprint = CameraFootprint, PendingCameraFootprint = PendingCameraFootprint,
-            JumpRequested = JumpFromMinimap };
+            JumpRequested = JumpFromMinimap, HeroLookYaw = HeroLookYaw };
         Minimap.SetHeight(120);
         var cameraControls = new HBoxContainer
         {
             Name = "MinimapCameraControls",
             Alignment = BoxContainer.AlignmentMode.Center
         };
+        _cameraControls = cameraControls;
         var tilt = new Button
         {
             Name = "MinimapTilt",
@@ -123,6 +138,7 @@ public partial class CityPanel : Control
             }
         }
         var zoomFrame = new PanelContainer { Name = "MinimapZoomFrame" };
+        _zoomFrame = zoomFrame;
         var zoomStyle = new StyleBoxFlat { BgColor = Colors.Black, BorderColor = Colors.White };
         zoomStyle.SetBorderWidthAll(1);
         zoomStyle.SetContentMarginAll(1);
@@ -136,6 +152,7 @@ public partial class CityPanel : Control
             Name = "NextWaveSection", Visible = false, SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
         _nextWave.AddChild(Heading("NEXT WAVE"));
+        _nextWaveHeading = _headings[^1];
         _nextWaveCountdown = new Label
         {
             Name = "NextWaveCountdown", CustomMinimumSize = new Vector2(0, 28),
@@ -163,7 +180,22 @@ public partial class CityPanel : Control
         city.AddChild(Heading("CITY"));
         city.AddChild(_cityTable);
         _content.AddChild(city);
-        _groups.AddRange([overview, _nextWave, city]);
+        _selectedBuilding = new VBoxContainer
+        {
+            Name = "SelectedBuildingSection", Visible = false, SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        var buildingHeading = Heading("SELECTED BUILDING");
+        buildingHeading.Name = "SelectedBuildingHeader";
+        _selectedBuildingName = _headings[^1];
+        _selectedBuildingName.Name = "SelectedBuildingName";
+        _selectedBuildingName.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _selectedBuildingName.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        _selectedBuilding.AddChild(buildingHeading);
+        _buildingTable = CreateTable("SelectedBuildingTable", 2);
+        _selectedBuilding.AddChild(_buildingTable);
+        _content.AddChild(_selectedBuilding);
+        _selectedBuilding.MinimumSizeChanged += () => { _fittedHeight = -1; FitContents(); };
+        _groups.AddRange([overview, _nextWave, city, _selectedBuilding]);
         Resized += FitContents;
         Refresh();
         FitContents();
@@ -210,7 +242,8 @@ public partial class CityPanel : Control
         return panel;
     }
 
-    private void RefreshTable(GridContainer table, IReadOnlyList<SidebarCell[]> rows, List<Label> cells)
+    private void RefreshTable(GridContainer table, IReadOnlyList<SidebarCell[]> rows, List<Label> cells,
+        bool interactive = true)
     {
         int count = (rows.Count * 2 + table.Columns - 1) / table.Columns * table.Columns;
         if (cells.Count != count)
@@ -255,24 +288,34 @@ public partial class CityPanel : Control
                     FitGauge(label);
                 }
             }
+        if (!interactive) AlignBuildingKeyColumn();
 
         Label AddCell(int index)
         {
             int column = index % 2;
+            float minimumWidth = interactive ? (column == 0 ? 106 : 174) : (column == 0 ? 0 : 120);
             var label = new Label
             {
-                ClipText = true,
-                TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
-                HorizontalAlignment = column == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right,
-                CustomMinimumSize = new Vector2(column == 0 ? 106 : 174, 0),
+                ClipText = interactive,
+                TextOverrunBehavior = interactive ? TextServer.OverrunBehavior.TrimEllipsis : TextServer.OverrunBehavior.NoTrimming,
+                AutowrapMode = !interactive ? TextServer.AutowrapMode.WordSmart : TextServer.AutowrapMode.Off,
+                HorizontalAlignment = column == 0 || !interactive ? HorizontalAlignment.Left : HorizontalAlignment.Right,
+                CustomMinimumSize = new Vector2(minimumWidth, 0),
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
                 MouseFilter = MouseFilterEnum.Stop,
             };
-            label.AddThemeFontSizeOverride("font_size", CityFontSize);
+            label.AddThemeFontSizeOverride("font_size", interactive ? CityFontSize : 20);
             label.Resized += () => FitGauge(label);
             var cell = CellStyle(index, table.Columns);
+            if (!interactive && column == 0) cell.SizeFlagsHorizontal = SizeFlags.Fill;
+            if (interactive && index == 0) cell.Resized += AlignBuildingKeyColumn;
             cell.AddChild(label);
             table.AddChild(cell);
+            if (!interactive)
+            {
+                label.VerticalAlignment = VerticalAlignment.Top;
+                return label;
+            }
             void OpenReport(Control control, InputEvent input)
             {
                 if (input is not InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true } ||
@@ -286,6 +329,15 @@ public partial class CityPanel : Control
             cell.GuiInput += input => OpenReport(cell, input);
             return label;
         }
+    }
+
+    private void AlignBuildingKeyColumn()
+    {
+        if (_cityCells.Count == 0 || _buildingCells.Count == 0) return;
+        float width = _cityCells[0].GetParent<Control>().Size.X;
+        if (width <= 0) return;
+        for (int index = 0; index < _buildingCells.Count; index += 2)
+            _buildingCells[index].GetParent<Control>().CustomMinimumSize = new Vector2(width, 0);
     }
 
     private static void FitGauge(Label label)
@@ -303,10 +355,7 @@ public partial class CityPanel : Control
         if (_content is null || Minimap is null || Size.Y <= 0 || _fitting) return;
         if (Math.Abs(_fittedHeight - Size.Y) < 0.01 && Math.Abs(_fittedWidth - Size.X) < 0.01 &&
             _fittedCells == _cityCells.Count)
-        {
-            _content.Size = Size;
             return;
-        }
         _fitting = true;
         try
         {
@@ -328,8 +377,10 @@ public partial class CityPanel : Control
             foreach (var label in _cityCells) FitGauge(label);
             foreach (var group in _groups) group.AddThemeConstantOverride("separation", 4);
             float fixedHeight = _content.GetCombinedMinimumSize().Y - Minimap.CustomMinimumSize.Y;
-            Minimap.SetHeight(Math.Min(mapHeight, Math.Max(80, Size.Y - fixedHeight)));
-            _content.Size = Size;
+            if (_selectedBuilding.Visible)
+                fixedHeight -= _selectedBuilding.GetCombinedMinimumSize().Y + _content.GetThemeConstant("separation");
+            float scrollSafeMapHeight = mapHeight - _scroll.GetVScrollBar().GetCombinedMinimumSize().X;
+            Minimap.SetHeight(_heroChartVisible ? mapHeight : Math.Min(scrollSafeMapHeight, Math.Max(80, Size.Y - fixedHeight)));
             _fittedHeight = Size.Y;
             _fittedWidth = Size.X;
             _fittedCells = _cityCells.Count;
@@ -347,16 +398,37 @@ public partial class CityPanel : Control
         if (game.Settlement is { } siege)
         {
             var status = SidebarReport.NextWaveStatus(game);
+            string heading = game.Config.CaveScouting ? "CAVE ACTIVITY" : "NEXT WAVE";
+            waveVisibilityChanged |= _nextWaveHeading.Text != heading;
+            _nextWaveHeading.Text = heading;
             _nextWaveCountdown.Text = status.Text;
             _nextWaveCountdown.Modulate = _nextWaveFill.BgColor = ToColor(status.Color);
+            bool showProgress = !game.Config.CaveScouting || siege.WaveNumber > 0;
+            waveVisibilityChanged |= _nextWaveProgress.Visible != showProgress;
+            _nextWaveProgress.Visible = showProgress;
             _nextWaveProgress.Value = siege.NextWaveFraction;
-            string tooltip = status.Text + "\n\nThe bar empties as the siege countdown runs. " +
+            string tooltip = status.Text + (game.Config.CaveScouting
+                ? "\n\nScouts must see the settlement and return home before their cave prepares a raid. " +
+                    "Pending scouts await launch or replacement. " +
+                    "Reports remain known; raids also require the permanent 100-soul milestone. " +
+                    "The bar appears after the first raid and tracks the next raid countdown. " +
+                    "An expired countdown can still wait for a clear cave exit or a reachable approach. "
+                : "\n\nThe bar empties as the siege countdown runs. ") +
                 "It follows game speed and stops while the simulation is paused. " +
                 "The next wave waits for the current attackers to be defeated." +
                 (Session.ClockSuspended ? "\nCountdown paused." : "");
             _nextWaveCountdown.TooltipText = _nextWaveProgress.TooltipText = tooltip;
         }
         int previousCells = _cityCells.Count;
+        string? selectedBuilding = SidebarReport.SelectedBuilding(Session);
+        var buildingRows = SidebarReport.SelectedBuildingRows(Session);
+        bool selectionChanged = _selectedBuilding.Visible != (selectedBuilding is not null) ||
+            _selectedBuildingName.Text != (selectedBuilding ?? "") ||
+            !buildingRows.SelectMany(row => row).Select(cell => (cell.Text, ToColor(cell.Color)))
+                .SequenceEqual(_buildingCells.Select(label => (label.Text, label.GetThemeColor("font_color"))));
+        _selectedBuilding.Visible = selectedBuilding is not null;
+        _selectedBuildingName.Text = _selectedBuildingName.TooltipText = selectedBuilding ?? "";
+        if (selectionChanged) RefreshTable(_buildingTable, buildingRows, _buildingCells, interactive: false);
         if (!ReferenceEquals(_cityRowsGame, game) || _cityRowsVersion != game.AnalysisVersion)
         {
             RefreshTable(_cityTable, SidebarReport.CityRows(game), _cityCells);
@@ -364,14 +436,33 @@ public partial class CityPanel : Control
             _cityRowsVersion = game.AnalysisVersion;
         }
         RefreshCamera();
-        if (waveVisibilityChanged) _fittedHeight = -1;
-        if (waveVisibilityChanged || previousCells != _cityCells.Count) FitContents();
+        if (waveVisibilityChanged || selectionChanged) _fittedHeight = -1;
+        if (waveVisibilityChanged || selectionChanged || previousCells != _cityCells.Count) FitContents();
     }
 
     public void RefreshCamera()
     {
         _zoom.Text = Session.ZoomLabel;
         Minimap.QueueRedraw();
+    }
+
+    internal void RefreshHeroChart()
+    {
+        bool visible = Minimap.HeroChartActive;
+        if (visible != _heroChartVisible)
+        {
+            _heroChartVisible = visible;
+            _scroll.VerticalScrollMode = visible ? ScrollContainer.ScrollMode.ShowNever : ScrollContainer.ScrollMode.Auto;
+            _cameraControls.Visible = _zoomFrame.Visible = !visible;
+            Minimap.StopDrag();
+            Minimap.MouseFilter = visible ? MouseFilterEnum.Ignore : MouseFilterEnum.Stop;
+            Minimap.ClipContents = visible;
+            _fittedHeight = -1;
+            FitContents();
+            Minimap.QueueRedraw();
+        }
+        if (visible && Minimap.Size.X > 0) Minimap.SetHeight(Minimap.Size.X);
+        Minimap.RefreshHeroChart();
     }
 
     private CityGame? _cityRowsGame;

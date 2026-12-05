@@ -116,6 +116,21 @@ public class FootpathArtworkTests
         Assert.Empty(FootpathReliefMesh.Build(faces, _ => FootpathArtwork.ShoulderWidth));
     }
 
+    [Fact]
+    public void ReliefAllocatesTheFinalMeshWithoutPerTriangleScratchArraysOrDuplicateFaceBuffers()
+    {
+        var face = new FootpathReliefTriangle(Vector3.Zero, Vector3.UnitX, Vector3.UnitZ, FootpathArtwork.FreshColor);
+        var source = Enumerable.Repeat(face, 4096).ToArray();
+        FootpathReliefMesh.Build([face], _ => FootpathArtwork.ShoulderWidth);
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
+        var result = FootpathReliefMesh.Build(source, _ => FootpathArtwork.ShoulderWidth);
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        Assert.Equal(source.Length * 6, result.Count);
+        long meshBytes = (long)result.Count * System.Runtime.CompilerServices.Unsafe.SizeOf<FootpathReliefTriangle>();
+        Assert.True(allocated < meshBytes + 131072, $"Relief allocated {allocated} bytes for a {meshBytes}-byte mesh.");
+        Assert.All(result, triangle => Assert.Equal(face.Color, triangle.Color));
+    }
+
     [Theory]
     [InlineData(-1)]
     [InlineData(float.NaN)]

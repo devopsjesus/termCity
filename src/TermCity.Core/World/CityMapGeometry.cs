@@ -87,12 +87,13 @@ internal static class CityMapGeometry
     }
 
     /// <summary>
-    /// Lays the street grid: a street every five cells each way, an avenue every twenty, each run drawn as a stroke so
+    /// Lays the street grid with an avenue every fourth street, each run drawn as a stroke so
     /// streets stop short of the roads already there instead of running alongside them.
     /// </summary>
-    public static void Grid(GameMap map, Func<int, int, bool> cell, RoadType street, RoadType avenue)
+    public static void Grid(GameMap map, Func<int, int, bool> cell, RoadType street, RoadType avenue, int spacing = 5)
     {
-        RoadType Type(int x, int y) => x % 20 == 0 || y % 20 == 0 ? avenue : street;
+        if (spacing <= 0) throw new ArgumentOutOfRangeException(nameof(spacing));
+        RoadType Type(int x, int y) => x % (spacing * 4) == 0 || y % (spacing * 4) == 0 ? avenue : street;
         bool Open(int x, int y)
         {
             if (!map.TerrainAt(x, y).Buildable) return false;
@@ -119,7 +120,7 @@ internal static class CityMapGeometry
         }
 
         var cells = new List<Pos>();
-        for (int y = 0; y < map.Height; y += 5)
+        for (int y = 0; y < map.Height; y += spacing)
         {
             for (int x = 0; x < map.Width; x++)
             {
@@ -127,7 +128,7 @@ internal static class CityMapGeometry
             }
             Run(cells);
         }
-        for (int x = 0; x < map.Width; x += 5)
+        for (int x = 0; x < map.Width; x += spacing)
         {
             for (int y = 0; y < map.Height; y++)
             {

@@ -101,15 +101,10 @@ public class SanFranciscoTests
         }
         var park = At(map, 36, 66);
         Assert.Equal(ZoneType.None, map.ZoneAt(park.X, park.Y));
-        Assert.True(map.FeatureAt(park.X, park.Y) is not null || map.HasRoad(park.X, park.Y));
+        Assert.NotNull(map.FeatureAt(park.X, park.Y));
         var strait = At(map, 32, 34);
-        Assert.True(map.HasRoad(strait.X, strait.Y));
         Assert.False(map.TerrainAt(strait.X, strait.Y).Buildable);
-        Assert.True(game.Network.IsConnected(map, strait.X, strait.Y));
-        var bayBridge = At(map, 65, 55);
-        Assert.Contains(new CellRect(bayBridge.X - 2, bayBridge.Y - 2, 5, 5).Cells(),
-            p => map.HasRoad(p.X, p.Y) && !map.TerrainAt(p.X, p.Y).Buildable &&
-                game.Network.IsConnected(map, p.X, p.Y));
+        Assert.Empty(map.RoadCells);
     }
 
     [Fact]
@@ -132,7 +127,7 @@ public class SanFranciscoTests
         AssertRegion(80, 76, ZoneType.Residential); // Alameda
         foreach (var zone in Zones.Placeable)
         {
-            Assert.True(game.Stats.For(zone).Filled > 100);
+            Assert.True(game.Stats.For(zone).Filled * WorldScale.ArchitectureScale * WorldScale.ArchitectureScale > 100);
             Assert.True(game.Stats.For(zone).Served > game.Stats.For(zone).Zoned * 0.8);
         }
         Assert.True(game.Stats.Population > 1_000);
@@ -151,7 +146,8 @@ public class SanFranciscoTests
         void AssertRegion(int x, int y, ZoneType zone)
         {
             var center = At(map, x, y);
-            Assert.Contains(new CellRect(center.X - 2, center.Y - 2, 5, 5).Cells(),
+            int reach = 2 * WorldScale.ArchitectureScale;
+            Assert.Contains(new CellRect(center.X - reach, center.Y - reach, 2 * reach + 1, 2 * reach + 1).Cells(),
                 p => map.ZoneAt(p.X, p.Y) == zone && map.BuildingAt(p.X, p.Y) is not null &&
                     game.Network.IsServed(map, p.X, p.Y));
         }

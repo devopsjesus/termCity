@@ -3,11 +3,92 @@ using TermCity.Core.Session;
 using TermCity.Core.Simulation;
 using TermCity.Core.Util;
 using TermCity.Core.World;
+using TermCity.GodotApp;
 
 namespace TermCity.Tests;
 
 public class DebugSiegeControlsTests
 {
+    [Fact]
+    [Trait("TestTier", "Extended")]
+    public void Seed45RaidDoesNotStrandArmoredGoblinsOutsideTheWall()
+    {
+        if (!CityGame.DebugToolsAvailable) return;
+        var options = GodotOptions.Parse(["--debug-siege", "--seed", "45"]);
+        var (game, _, _) = SettlementDebugSetup.Create(options.Config with
+            { GenerateRoads = true, RoadsAtFinalMilestone = false, StandardHousingPilot = false },
+            gateSide: BaileyGateSide.Bottom, returningScout: true);
+        var state = game.Settlement!;
+        // Keep the wave alive long enough to observe stragglers, even after the first wall contact.
+        foreach (var wall in state.Walls) wall.Health = wall.MaxHealth = 100_000;
+        var attacked = new HashSet<int>();
+        for (int step = 0; step < 1000 && attacked.Count < 21; step++)
+        {
+            state.Advance(game, SettlementState.StepSeconds);
+            foreach (var enemy in state.Enemies.Where(enemy => enemy.Kind == SiegeEnemyKind.ArmoredGoblin))
+            {
+                enemy.Health = 100_000;
+                if (enemy.AttackCooldown == enemy.Definition.AttackIntervalSeconds &&
+                    !enemy.PursuingHero && !state.IsDefenderEngaged(enemy) && state.AttackableWall(enemy) is not null)
+                    attacked.Add(enemy.Id);
+            }
+        }
+        Assert.True(attacked.Count == 21, $"Only {attacked.Count} armored goblins attacked the wall. " +
+            string.Join("; ", state.Enemies.Where(e => e.Kind == SiegeEnemyKind.ArmoredGoblin && !attacked.Contains(e.Id))
+                .Select(e => $"{e.Id}@{e.X:F3},{e.Y:F3} next={e.Route[e.RouteIndex]} end={e.Route[^1]} " +
+                    $"step={e.RouteIndex}/{e.Route.Count} blocked={e.BlockedSeconds:F1}")));
+    }
+
+    [Fact]
+    public void ReturningScoutPresetStartsPausedBeforeTheReportAndResumesNormally()
+    {
+        if (!CityGame.DebugToolsAvailable) return;
+        var options = GodotOptions.Parse(["--debug-siege", "--seed", "42"]);
+        var (game, target, _) = SettlementDebugSetup.Create(options.Config,
+            gateSide: BaileyGateSide.Bottom, returningScout: true);
+        var state = game.Settlement!;
+        Assert.True(game.Config.HallMaterialEconomy);
+        Assert.Equal(2, game.HallTier);
+        Assert.Equal(game.WorkerCapacity, game.Workers);
+        Assert.Equal(0, game.Money);
+        Assert.Equal(0, game.Map.RoadCount);
+        Assert.NotNull(game.RoadUnlockError);
+        Assert.Equal(0, game.HighestPopulation);
+        Assert.True(game.Stockpile.Wood > 0 && game.Stockpile.Stone > 0);
+        Assert.Empty(game.Map.ZoneCells(ZoneType.Residential));
+        Assert.DoesNotContain(game.Map.BuildingFootprints.Keys,
+            i => game.Map.Content.Buildings[game.Map.BuildingLayer[i]].Zone == ZoneType.Residential);
+        Assert.Equal(0, game.Day);
+        var founder = Assert.IsType<HeroState>(game.Hero);
+        Assert.True(state.Bounds.Contains(new Pos((int)founder.X, (int)founder.Z)));
+        Assert.Contains(game.Map.BuildingFootprints.Values, area => game.Map.BuildingAt(area.X, area.Y)?.Name == "Guard Post");
+        Assert.Contains(game.Map.BuildingFootprints.Values, area => game.Map.BuildingAt(area.X, area.Y)?.Name == "Archer Barracks");
+        Assert.True(game.Paused);
+        Assert.Equal(0, state.WaveNumber);
+        var mission = Assert.Single(state.CaveScouts, scout => scout.Returning);
+        Assert.True(mission.HasEmerged);
+        Assert.False(mission.Reported);
+        var actor = Assert.Single(state.Enemies, enemy => enemy.Id == mission.ScoutId);
+        Assert.Equal(target, new Pos((int)actor.X, (int)actor.Y));
+        double walked = actor.WalkDistance;
+        game.Update(10);
+        Assert.Equal(walked, actor.WalkDistance);
+        Assert.False(state.CaveScouts.Single(scout => scout.CaveId == mission.CaveId).Reported);
+
+        var loaded = SaveGameStore.Deserialize(SaveGameStore.Serialize(game));
+        var loadedState = loaded.Settlement!;
+        Assert.True(loadedState.CaveScouts.Single(scout => scout.CaveId == mission.CaveId).Returning);
+        loaded.Paused = false;
+        for (int step = 0; step < 450 && !loadedState.CaveScouts.Single(scout => scout.CaveId == mission.CaveId).Reported; step++)
+            loaded.Update(.1);
+        Assert.True(loadedState.CaveScouts.Single(scout => scout.CaveId == mission.CaveId).Reported);
+        Assert.Equal(0, loadedState.WaveNumber);
+        for (int step = 0; step < 450 && loadedState.WaveNumber == 0; step++)
+            loaded.Update(.1);
+        Assert.Equal(1, loadedState.WaveNumber);
+        Assert.Equal(0, loaded.HighestPopulation);
+    }
+
     private static GameSession Siege(bool enabled = true)
     {
         var game = CityGame.New(new GameConfig { Seed = 42 });
@@ -44,6 +125,37 @@ public class DebugSiegeControlsTests
         Assert.Empty(state.Projectiles);
         string saved = SaveGameStore.Serialize(game);
         Assert.Equal(saved, SaveGameStore.Serialize(SaveGameStore.Deserialize(saved)));
+    }
+
+    [Fact]
+    public void PerformanceFixtureStagesOneLivingAttackerOnClearExteriorLand()
+    {
+        if (!CityGame.DebugToolsAvailable) return;
+        var game = CityGame.New(new GameConfig { Seed = 42 });
+        SettlementDebugSetup.Apply(game, siege: true);
+        var settlement = game.Settlement!;
+        var enemy = settlement.Enemies.First(candidate => candidate.Health > 0);
+        int centerY = settlement.Bounds.Y + settlement.Bounds.Height / 2;
+        var cell = (from dy in Enumerable.Range(-20, 41)
+                    from dx in Enumerable.Range(12, 40)
+                    let candidate = new Pos(settlement.Bounds.Right + dx, centerY + dy)
+                    where game.Map.InBounds(candidate.X, candidate.Y) &&
+                        game.Map.TerrainAt(candidate.X, candidate.Y).Buildable &&
+                        game.Map.BuildingAt(candidate.X, candidate.Y) is null &&
+                        game.Map.FeatureAt(candidate.X, candidate.Y) is null &&
+                        !game.Map.HasRoad(candidate.X, candidate.Y) &&
+                        settlement.Enemies.Where(other => other.Id != enemy.Id && other.Health > 0).All(other =>
+                            Math.Pow(candidate.X + .5 - other.X, 2) + Math.Pow(candidate.Y + .5 - other.Y, 2) >=
+                            Math.Pow(enemy.CollisionRadius + other.CollisionRadius, 2))
+                    select candidate).First();
+        Assert.False(game.DebugStageSiegeEnemy(enemy.Id, new(settlement.Bounds.X, settlement.Bounds.Y)).Success);
+        Assert.True(game.DebugStageSiegeEnemy(enemy.Id, cell).Success);
+        Assert.Equal(cell.X + .5, enemy.X);
+        Assert.Equal(cell.Y + .5, enemy.Y);
+        Assert.Equal(enemy.X, enemy.PreviousX);
+        Assert.Equal(enemy.Y, enemy.PreviousY);
+        Assert.Equal(new[] { cell }, enemy.Route);
+        Assert.Equal(0, enemy.RouteIndex);
     }
 
     [Theory]

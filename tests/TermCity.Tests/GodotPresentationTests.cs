@@ -439,6 +439,9 @@ public class GodotPresentationTests
         session.Game.Touch();
         Assert.Equal(Rgb.Hex(0x8c2d37), grid.VisualAt(session, 1, 1)!.Value.Background);
         Assert.Equal(Rgb.Hex(0xffdc5a), grid.VisualAt(session, 3, 1)!.Value.Background);
+        session.Game.Map.SetZone(start.X, start.Y, ZoneType.None);
+        session.Game.Touch();
+        Assert.Equal(Rgb.Hex(0x2a7849), grid.VisualAt(session, 1, 1)!.Value.Background);
     }
 
     [Fact]

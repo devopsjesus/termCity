@@ -224,7 +224,13 @@ public sealed class TravelRoutes
         if (seeds.Any(i => i < 0 || i >= map.Width * map.Height || !Walkable(map, i)))
             throw new ArgumentException("Travel sources must be walkable map cells.", nameof(sources));
         string key = string.Join(',', seeds);
-        if (!avoidBuildings && map.TravelCache.TryGetValue(key, out var cached)) return cached;
+        if (!avoidBuildings && map.TravelCache.TryGetValue(key, out var cached))
+        {
+            map.TravelCacheHits++;
+            return cached;
+        }
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        map.TravelCacheMisses++;
         var routes = new TravelRoutes(map.Width * map.Height);
         var queue = new PriorityQueue<int, (double Cost, int Index)>();
         foreach (int source in seeds)
@@ -236,9 +242,10 @@ public sealed class TravelRoutes
         routes.Flood(map, queue, avoidBuildings);
         if (!avoidBuildings)
         {
-            if (map.TravelCache.Count >= ServiceKinds.Count + 4) map.TravelCache.Clear();
+            if (map.TravelCache.Count >= ServiceKinds.Count + 4) map.ClearTravelCache("capacity");
             map.TravelCache[key] = routes;
         }
+        map.TravelCacheBuildMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         return routes;
     }
 

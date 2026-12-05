@@ -10,9 +10,12 @@ public sealed record BuildingCondition(string Text, Rgb Color);
 /// <summary>Produces the human readable description of a cell for the inspector panel.</summary>
 public static class CellInspector
 {
-    public static BuildingCondition? Status(CityGame game, Pos pos)
+    public static BuildingCondition? Status(CityGame game, Pos pos, bool concise = false)
     {
         var map = game.Map;
+        if (game.Settlement is { Cave: { } cave } settlement && cave.Mouth == pos)
+            return new(settlement.CaveExitBlocked ? "Cave exit blocked: assault deferred here, not relocated" :
+                $"Known goblin cave: {settlement.QueuedEnemyCount} attackers waiting to emerge", Rgb.Hex(0xffcc88));
         if (game.Settlement?.Walls.FirstOrDefault(w => w.Cell == pos) is { } wall)
             return new($"{(wall.IsGate ? "Gate" : wall.IsTower ? "Arrow tower" : $"Wall ({wall.SectionLength} cells)")}: {wall.Health:0}/{wall.MaxHealth:0} health",
                 Rgb.Hex(wall.Health <= wall.MaxHealth * 0.35 ? 0xff7777 : 0x88ee99));
@@ -20,34 +23,41 @@ public static class CellInspector
         var error = Rgb.Hex(0xff7777);
         var warning = Rgb.Hex(0xffe066);
         int index = map.BuildingAnchor(map.Index(pos.X, pos.Y));
+        if (game.ConstructionAt(pos) is { } site)
+            return new(concise ? site.Blocked ? "Founder blocking" : $"Building ({site.Progress:P0})" :
+                site.Blocked ? $"Construction paused: move the founder clear ({site.Progress:P0})" :
+                $"Under construction: {site.Stage} ({site.Progress:P0}); move-in after completion", warning);
         if (!map.BuildingIsServed(index, game.Network.IsServed))
-            return new("Unreachable over land: needs a bridge", error);
+            return new(concise ? "Needs bridge" : "Unreachable over land: needs a bridge", error);
         if (game.Config.FullRules)
         {
             bool fuel = !game.Services.IsPowered(map, index), water = !game.Services.IsWatered(map, index);
             if (building.Zone != ZoneType.None && (fuel || water))
-                return DeliveryStatus(game, fuel ? ServiceKind.Power : ServiceKind.Water, index);
+                return DeliveryStatus(game, fuel ? ServiceKind.Power : ServiceKind.Water, index, concise);
             if (building.Service != ServiceKind.None && !building.Service.IsUtility())
             {
                 double funding = game.Budget.Funding(building.Service);
-                if (funding <= 0) return new("Inactive: no funding", error);
-                if (game.Insolvent) return new("Reduced service: unpaid upkeep", warning);
-                if (funding < 1) return new($"Reduced funding: {funding:P0}", warning);
+                if (funding <= 0) return new(concise ? "Unfunded" : "Inactive: no funding", error);
+                if (game.Insolvent) return new(concise ? "Upkeep unpaid" : "Reduced service: unpaid upkeep", warning);
+                if (funding < 1) return new(concise ? $"{funding:P0} funded" : $"Reduced funding: {funding:P0}", warning);
                 double load = game.Services.Workload(building.Service);
                 if (load >= 0.85)
-                    return new(load >= 1 ? $"Service at capacity: {load:P0} workload; responses delayed" :
+                    return new(concise ? CapacitySummary(load) :
+                        load >= 1 ? $"Service at capacity: {load:P0} workload; responses delayed" :
                         $"Service nearing capacity: {load:P0} workload", warning);
             }
             else if (building.Service is ServiceKind.Power or ServiceKind.Water)
             {
                 double load = game.Services.Workload(building.Service);
                 if (load >= 0.85)
-                    return new(load >= 1 ? $"Deliveries at capacity: {load:P0} demand; arrivals delayed" :
+                    return new(concise ? CapacitySummary(load) :
+                        load >= 1 ? $"Deliveries at capacity: {load:P0} demand; arrivals delayed" :
                         $"Deliveries nearing capacity: {load:P0} demand", warning);
             }
         }
         if (map.ZoneRemovalAt(pos.X, pos.Y) is { } removal)
-            return new($"Unzoned: removal in {Math.Max(0, removal.RemoveAtDay - game.ElapsedDays):0.0} game days; restore {Zones.Get(removal.Zone).Name} to keep it", warning);
+            return new(concise ? $"Unzoned: {Math.Max(0, removal.RemoveAtDay - game.ElapsedDays):0.0}d" :
+                $"Unzoned: removal in {Math.Max(0, removal.RemoveAtDay - game.ElapsedDays):0.0} game days; restore {Zones.Get(removal.Zone).Name} to keep it", warning);
         if (game.Config.FullRules && building.Zone != ZoneType.None)
         {
             foreach (var kind in ServiceKinds.Area)
@@ -56,28 +66,44 @@ public static class CellInspector
                 if (game.Services.BuildingCounts[(int)kind] == 0) continue;
                 double days = game.Services.ResponseDays(kind, index);
                 string name = CityReport.ServiceName(kind);
-                if (double.IsPositiveInfinity(days)) return new($"{name} arrival blocked: needs a bridge", warning);
-                if (!game.Services.HasArrived(kind, index)) return new($"{name} awaiting arrival: {days:0.0} day journey", warning);
-                if (game.Services.WorkloadAt(kind, index) >= 0.85)
-                    return new($"{name} near/at capacity: responses delayed", warning);
-                if (days > 1) return new($"{name} slow response: {days:0.0} day journey", warning);
+                if (double.IsPositiveInfinity(days))
+                    return new(concise ? $"{name}: needs bridge" : $"{name} arrival blocked: needs a bridge", warning);
+                if (!game.Services.HasArrived(kind, index))
+                    return new(concise ? $"{name}: pending" : $"{name} awaiting arrival: {days:0.0} day journey", warning);
+                double load = game.Services.WorkloadAt(kind, index);
+                if (load >= 0.85)
+                    return new(concise ? $"{name}: {(load >= 1 ? "full" : "nearly full")}" :
+                        $"{name} near/at capacity: responses delayed", warning);
+                if (days > 1)
+                    return new(concise ? $"{name}: slow" : $"{name} slow response: {days:0.0} day journey", warning);
             }
         }
         return new("Active", Rgb.Hex(0x88ee99));
     }
 
-    private static BuildingCondition DeliveryStatus(CityGame game, ServiceKind kind, int index)
+    private static string CapacitySummary(double load) =>
+        $"{(load >= 1 ? "At" : "Near")} capacity ({load:P0})";
+
+    private static BuildingCondition DeliveryStatus(CityGame game, ServiceKind kind, int index, bool concise)
     {
         string name = kind == ServiceKind.Power ? "Fuel" : "Water";
         var services = game.Services;
-        string text = services.BuildingCounts[(int)kind] == 0 ? $"{name} delivery not dispatched" :
-            double.IsPositiveInfinity(services.ResponseDays(kind, index)) ? $"{name} arrival blocked: needs a bridge" :
-            !services.HasArrived(kind, index) ? $"{name} awaiting arrival: {services.ResponseDays(kind, index):0.0} day journey" :
-            $"{name} deliveries at capacity: demand exceeds supply";
+        string text;
+        if (services.BuildingCounts[(int)kind] == 0)
+            text = concise ? $"No {name.ToLowerInvariant()}" : $"{name} delivery not dispatched";
+        else if (double.IsPositiveInfinity(services.ResponseDays(kind, index)))
+            text = concise ? $"{name}: needs bridge" : $"{name} arrival blocked: needs a bridge";
+        else if (!services.HasArrived(kind, index))
+            text = concise ? $"{name} pending" : $"{name} awaiting arrival: {services.ResponseDays(kind, index):0.0} day journey";
+        else
+            text = concise ? $"{name} at capacity" : $"{name} deliveries at capacity: demand exceeds supply";
         return new(text, Rgb.Hex(0xffe066));
     }
 
     /// <summary>One-line description of a cell for the status line.</summary>
+    public static string Location(CityGame game, Pos pos) =>
+        game.Map.InBounds(pos) ? $"({pos.X},{pos.Y}) {game.Map.TerrainAt(pos.X, pos.Y).Name}" : "";
+
     public static string Summary(CityGame game, Pos pos, System.Numerics.Vector2? surfacePoint = null) =>
         string.Join(" · ", Describe(game, pos, surfacePoint));
 
@@ -89,7 +115,13 @@ public static class CellInspector
             return [];
         }
 
-        var lines = new List<string> { $"({pos.X},{pos.Y}) {map.TerrainAt(pos.X, pos.Y).Name}" };
+        var lines = new List<string> { Location(game, pos) };
+        if (game.Settlement is { Cave: { } cave } caveState && cave.Mouth == pos)
+        {
+            lines.Add("Known cave: a physical rock mouth and reserved dry approach.");
+            lines.Add(caveState.CaveExitBlocked ? "Exit blocked; the assault waits here. No alternate spawn." :
+                $"{caveState.QueuedEnemyCount} queued attackers; groups emerge over 16 seconds.");
+        }
         if (map.Footbridges.FirstOrDefault(bridge => bridge.Cells().Contains(pos)) is { } footbridge)
         {
             lines.Add(footbridge.Complete ? "Civilian footbridge: walkable pedestrian crossing" :

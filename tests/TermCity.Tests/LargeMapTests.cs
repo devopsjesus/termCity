@@ -82,6 +82,7 @@ public class MapSizeTests
     [InlineData(640, 640)]
     [InlineData(160, 96)]
     [InlineData(640, 384)]
+    [Trait("TestTier", "Extended")]
     public void SavedDimensionsAndCurrentSizeRestartsAreIndependentOfNewGameDefaults(int width, int height)
     {
         var game = CityGame.New(new GameConfig { MapWidth = width, MapHeight = height, Seed = 42 });
@@ -108,6 +109,7 @@ public class LargeMapTests
     private static CityGame Generate(int w, int h, int seed = 3) => CityGame.New(new GameConfig { Seed = seed, MapWidth = w, MapHeight = h });
 
     [Fact]
+    [Trait("TestTier", "Extended")]
     public void LargerMapsGetMoreWaterBodiesAndRoads()
     {
         var small = Generate(160, 96);
@@ -132,6 +134,7 @@ public class LargeMapTests
     [Theory]
     [InlineData(320, 192)]
     [InlineData(640, 384)]
+    [Trait("TestTier", "Extended")]
     public void EveryExistingRoadReachesTheEdge(int w, int h)
     {
         var game = Generate(w, h);
@@ -185,6 +188,7 @@ public class LargeMapTests
     }
 
     [Fact]
+    [Trait("TestTier", "Extended")]
     public void SparseIndexesStayConsistentWithTheLayers()
     {
         var game = Generate(320, 192, seed: 8);
@@ -217,6 +221,7 @@ public class LargeMapTests
     }
 
     [Fact]
+    [Trait("TestTier", "Extended")]
     public void LargeSavesAreCompressedAndStillRoundTrip()
     {
         var game = Generate(640, 192);

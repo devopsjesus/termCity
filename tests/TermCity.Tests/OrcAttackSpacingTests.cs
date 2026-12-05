@@ -41,6 +41,55 @@ public class OrcAttackSpacingTests
             SettlementState.WallAttackPoint(target, enemy.X, enemy.Y));
     }
 
+    [Fact]
+    public void LongCaveRoutesCanGainPhysicalRetreatWaypointsWithoutTruncatingTheirFuturePath()
+    {
+        var game = TestCity.Flat(config: new GameConfig
+        {
+            MapWidth = 192, MapHeight = 192, StartingMoney = 100_000, CaveScouting = true,
+        }, rules: CityRules.Full);
+        foreach (int i in game.Map.RoadCells.ToArray())
+            game.Map.SetRoad(i % game.Map.Width, i / game.Map.Width, false);
+        game.Touch();
+        Assert.True(game.FoundSettlement(new(35, 40, 128, 112)).Success);
+        game.Paused = false;
+        game.SetFunding(TermCity.Core.Buildings.ServiceKind.Defence, 0);
+        var state = game.Settlement!;
+        state.NextWaveSeconds = 999;
+        foreach (var section in state.Walls)
+        {
+            section.MaxHealth = section.Health = 100_000;
+            section.ArrowCooldown = section.DefenseCooldown = 999;
+        }
+        var tower = state.Walls.First(w => w.IsTower && w.Cell.Y == state.Bounds.Bottom &&
+            w.Cell.X > state.Bounds.X + 20 && w.Cell.X < state.Bounds.Right - 5);
+        var wall = state.Walls.Single(w => w.Cell == tower.Cell.Offset(-2, 0));
+        var route = new List<Pos> { wall.Cell.Offset(0, 1) };
+        void Append(int dx, int dy, int count)
+        {
+            for (int step = 0; step < count; step++) route.Add(route[^1].Offset(dx, dy));
+        }
+        Append(0, 1, 23);
+        Append(-1, 0, 20);
+        Append(0, -1, 20);
+        Append(1, 0, 20);
+        Append(0, -1, 4);
+        var future = route.ToArray();
+        Assert.True(future.Length > SettlementState.MaximumRouteLength);
+        var enemy = Add(game, wall, new(tower.Center.X - 2.52503f, state.Bounds.Bottom + 1.5f), route);
+
+        for (int tick = 0; tick < 60; tick++) state.Advance(game, .1);
+
+        Assert.True(enemy.OrcAttacking);
+        Assert.True(enemy.Route.Count > future.Length);
+        Assert.Equal(future, enemy.Route.TakeLast(future.Length));
+        Assert.Contains(enemy, state.Enemies);
+        var target = state.AttackableWall(enemy);
+        Assert.NotNull(target);
+        Assert.True(target.Health > 0);
+        Assert.InRange(Clearance(state, enemy), OrcCombatAnimation.WallStandOff, OrcCombatAnimation.WallReach);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]

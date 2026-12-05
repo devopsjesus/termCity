@@ -10,9 +10,12 @@ public partial class PerspectiveCity
 {
     private const int ObjectChunkSize = 16;
     private readonly record struct ObjectVersion(int Map, int Analysis, int Navigation, int Terrain, int Yards,
-        int Epoch, bool Areas, MapOverlay Overlay, int TerrainStyle, int DepthStyle, int Paths, int Measurement, bool Overview);
+        int Epoch, bool Areas, MapOverlay Overlay, int TerrainStyle, int DepthStyle, int Paths, int Measurement, bool Overview,
+        int Construction);
     private sealed class ObjectGeometry
     {
+        internal bool AllowBuildingMeshes;
+        internal readonly Dictionary<ObjectBatchKey, List<Transform3D>> Models = [];
         internal readonly Dictionary<int, List<Transform3D>> Instances = [];
         internal readonly Dictionary<int, List<SurfaceVertex>> Roofs = [], Dirt = [];
         internal readonly Dictionary<CellVisual, List<SurfaceVertex>> Zones = [];
@@ -32,8 +35,8 @@ public partial class PerspectiveCity
         internal readonly Pos Key = key;
         internal readonly ulong Stamp = stamp;
         internal bool Overview;
-        internal readonly ObjectGeometry Geometry = new();
-        internal readonly Dictionary<int, float[]> Buffers = [];
+        internal readonly ObjectGeometry Geometry = new() { AllowBuildingMeshes = true };
+        internal readonly Dictionary<ObjectBatchKey, float[]> Buffers = [];
         internal readonly Dictionary<int, (Vector3[] Points, Vector3[] Normals, Vector2[] Uvs)> RoofBuffers = [];
         internal readonly Dictionary<ObjectPoolKey, (int Start, int Count)> Slots = [];
         internal int Buildings;
@@ -66,6 +69,7 @@ public partial class PerspectiveCity
     private int _objectCacheEpoch;
     private bool _streamingObjects;
     private bool _objectGroundWaiting;
+    private bool _objectPublicationPending;
     private double _lastObjectWork;
     private Vector2? _objectRequestCenter;
     private Vector2 _objectTravelDirection;
@@ -124,7 +128,8 @@ public partial class PerspectiveCity
         session.Game.Map.NavigationVersion, session.Game.Map.TerrainVersion,
         session.Game.Map.HouseYardCells.Count, _objectCacheEpoch, session.AreaOverlaysVisible, session.Overlay,
         (int)TerrainTreatment, (int)DepthTreatment, session.AreaOverlaysVisible ? session.Game.Map.FootpathVersion : 0,
-        (MeasureZoneRoadOverlap ? 1 : 0) | (MeasureZoneFootpathOverlap ? 2 : 0), _overviewLodActive);
+        (MeasureZoneRoadOverlap ? 1 : 0) | (MeasureZoneFootpathOverlap ? 2 : 0), _overviewLodActive,
+        session.Game.ConstructionRevision);
     private static CellRect ObjectBounds(Pos key, GameMap map) => new(key.X * ObjectChunkSize, key.Y * ObjectChunkSize,
         Math.Min(ObjectChunkSize, map.Width - key.X * ObjectChunkSize),
         Math.Min(ObjectChunkSize, map.Height - key.Y * ObjectChunkSize));
@@ -179,27 +184,49 @@ public partial class PerspectiveCity
 
     private void UpdateObjectStatistics()
     {
-        _builtCount = VisibleObjectData.Sum(chunk => chunk.Buildings);
+        _builtCount = DoorApproachTrianglesDrawn = ZonePlotsDrawn = ZoneTrianglesChecked = 0;
+        ZoneRoadOverlapArea = ZoneFootpathOverlapArea = 0;
+        MaximumZoneTriangleRoadOverlapArea = MaximumZoneTriangleFootpathOverlapArea = 0;
+        foreach (var chunk in VisibleObjectData)
+        {
+            _builtCount += chunk.Buildings;
+            DoorApproachTrianglesDrawn += chunk.DoorTriangles;
+            ZonePlotsDrawn += chunk.ZonePlots;
+            ZoneTrianglesChecked += chunk.ZoneTriangles;
+            ZoneRoadOverlapArea += chunk.RoadOverlap;
+            ZoneFootpathOverlapArea += chunk.FootpathOverlap;
+            MaximumZoneTriangleRoadOverlapArea = Math.Max(MaximumZoneTriangleRoadOverlapArea, chunk.MaximumRoadOverlap);
+            MaximumZoneTriangleFootpathOverlapArea = Math.Max(MaximumZoneTriangleFootpathOverlapArea, chunk.MaximumFootpathOverlap);
+            _sceneTrees.UnionWith(chunk.Geometry.Trees);
+        }
         BuildingsDrawn = _builtCount;
-        DoorApproachTrianglesDrawn = VisibleObjectData.Sum(chunk => chunk.DoorTriangles);
-        ZonePlotsDrawn = VisibleObjectData.Sum(chunk => chunk.ZonePlots);
-        ZoneTrianglesChecked = VisibleObjectData.Sum(chunk => chunk.ZoneTriangles);
-        ZoneRoadOverlapArea = VisibleObjectData.Sum(chunk => chunk.RoadOverlap);
-        ZoneFootpathOverlapArea = VisibleObjectData.Sum(chunk => chunk.FootpathOverlap);
-        MaximumZoneTriangleRoadOverlapArea = VisibleObjectData.Select(chunk => chunk.MaximumRoadOverlap).DefaultIfEmpty().Max();
-        MaximumZoneTriangleFootpathOverlapArea = VisibleObjectData.Select(chunk => chunk.MaximumFootpathOverlap).DefaultIfEmpty().Max();
-        foreach (var chunk in VisibleObjectData) _sceneTrees.UnionWith(chunk.Geometry.Trees);
     }
 
     private async Task AwaitObjectStreaming()
     {
         if (ProcessMode == ProcessModeEnum.Disabled) return;
+        int frames = 0;
+        double worstFrame = 0, worstRenderer = 0, worstGround = 0, worstObjects = 0, worstSetup = 0, worstGpu = 0;
         while (ObjectStreamingPending && ProcessMode != ProcessModeEnum.Disabled)
         {
             ThrowObjectStreamingFailure();
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            frames++;
+            double elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            if (elapsed <= worstFrame) continue;
+            worstFrame = elapsed;
+            worstRenderer = RendererFrameMilliseconds;
+            worstGround = GroundFrameMilliseconds;
+            worstObjects = ObjectFrameMilliseconds;
+            worstSetup = RenderingServer.GetFrameSetupTimeCpu();
+            worstGpu = RenderingServer.ViewportGetMeasuredRenderTimeGpu(_viewport.GetViewportRid());
         }
         ThrowObjectStreamingFailure();
+        if (frames > 0 && OS.IsStdOutVerbose())
+            GD.Print($"TERMCITY_OBJECT_WAIT frames={frames} worst-frame={worstFrame:0.0}ms " +
+                $"renderer={worstRenderer:0.0}ms ground={worstGround:0.0}ms objects={worstObjects:0.0}ms " +
+                $"render-setup={worstSetup:0.0}ms viewport-gpu={worstGpu:0.0}ms");
     }
 
     internal async Task AwaitObjectPrefetch()
@@ -237,6 +264,10 @@ public partial class PerspectiveCity
         ulong hash = 14695981039346656037;
         void Mix(int value) => hash = unchecked((hash ^ (uint)value) * 1099511628211);
         void MixGround(int x, int y) => MixGroundDependency(ref hash, map, x, y);
+        var naturalSurface = TerrainSprite.CaptureNaturalSurface(map);
+        ulong natural = naturalSurface.DependencyStamp(bounds);
+        Mix(unchecked((int)natural));
+        Mix(unchecked((int)(natural >> 32)));
         Mix(_objectCacheEpoch);
         Mix(_overviewLodActive ? 1 : 0);
         Mix((int)TerrainTreatment);
@@ -267,7 +298,12 @@ public partial class PerspectiveCity
         foreach (var area in _ownedBuildings.GetValueOrDefault(key) ?? [])
             {
                 int owner = map.Index(area.X, area.Y);
+                ulong foundation = naturalSurface.DependencyStamp(area);
+                Mix(unchecked((int)foundation));
+                Mix(unchecked((int)(foundation >> 32)));
                 Mix(owner); Mix(area.Width); Mix(area.Height);
+                Mix(map.DoorState(owner));
+                Mix((session.Game.ConstructionAt(new(area.X, area.Y))?.Step ?? -1) + 1);
                 Mix(map.BuildingRotations.GetValueOrDefault(owner));
                 foreach (var cell in area.Cells())
                 {
@@ -457,6 +493,12 @@ public partial class PerspectiveCity
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         foreach (var box in chunk.Geometry.Picks.Concat(chunk.Geometry.Yards))
             RecordPickBox(chunk.Geometry.Structures, box.Anchor, box.Bounds);
+        foreach (var face in chunk.Geometry.Faces)
+        {
+            var bounds = new Aabb(face.A, Vector3.Zero).Expand(face.B).Expand(face.C);
+            if (chunk.Geometry.Structures.TryGetValue(face.Anchor, out var group)) group.Bounds = group.Bounds.Merge(bounds);
+            else chunk.Geometry.Structures.Add(face.Anchor, new(face.Anchor, bounds));
+        }
         foreach (var group in groups)
         {
             int stride = group.Key < 0 ? 16 : 12;
@@ -468,8 +510,11 @@ public partial class PerspectiveCity
                     chunk.Geometry.InstanceSpans.GetValueOrDefault(color));
                 offset += transforms.Count * stride;
             }
-            chunk.Buffers.Add(group.Key, buffer);
+            chunk.Buffers.Add(new(group.Key), buffer);
         }
+        foreach (var (key, transforms) in chunk.Geometry.Models)
+            chunk.Buffers.Add(key, EncodeInstanceBuffer(key.Material, transforms, colors: false, spans: null));
+        chunk.Geometry.Models.Clear();
         chunk.Geometry.Instances.Clear();
         chunk.Geometry.InstanceSpans.Clear();
         foreach (var (color, vertices) in chunk.Geometry.Roofs)
@@ -502,6 +547,14 @@ public partial class PerspectiveCity
                 if (CanReleaseGroundReplay && _roadChunks.ContainsKey((x, y)) &&
                     _groundGpuStamps.GetValueOrDefault((x, y)) == GroundStamp(session, (x, y))) continue;
                 if (_preparationGround.Contains((x, y)) && _preparedGround.ContainsKey((x, y))) continue;
+                while (session.Game.CanSnapshotSimulation && !_cameraGroundFailed &&
+                    !_preparedGround.ContainsKey((x, y)) && !_roadChunks.ContainsKey((x, y)))
+                {
+                    PrepareCameraGround(session, new(left, top, right - left + 1, bottom - top + 1));
+                    if (_preparedGround.ContainsKey((x, y)) || _roadChunks.ContainsKey((x, y))) break;
+                    _objectGroundWaiting = true;
+                    yield return true;
+                }
                 while (WaitingForGround((x, y), session))
                 {
                     _objectGroundWaiting = true;
@@ -627,6 +680,12 @@ public partial class PerspectiveCity
         }
         TrimGpuResidency();
         TrimCpuCache();
+        if (_objectPublicationPending)
+        {
+            _objectPublicationPending = false;
+            RefreshResidentObjectVisibility();
+            RefreshPublishedObjects();
+        }
         AdvanceWholeMapWarming(session);
         if (!ObjectWorkPending && !NavigationCoolingDown && !MinimapJumpPending) CompactIdleObjectPool();
         _lastObjectWork = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;

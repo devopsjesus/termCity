@@ -46,8 +46,8 @@ public static class SettlementFootbridges
                 for (int i = 1; i < cells.Length; i++)
                     map.LinkPathCells(map.Index(cells[i - 1].X, cells[i - 1].Y), map.Index(cells[i].X, cells[i].Y));
                 settlement.InvalidateWallTopology(structureChanged: false);
+                map.InvalidateTravel();
             }
-            map.InvalidateTravel();
             return true;
         }
         var reached = settlement.ReachableLand(map);

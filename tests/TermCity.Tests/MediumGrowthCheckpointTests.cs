@@ -54,10 +54,10 @@ public class MediumGrowthCheckpointTests
         try
         {
             var config = new GameConfig { MapWidth = 480, MapHeight = 480, Seed = 42 };
-            var first = MediumGrowthCheckpoints.Generate(config, Path.Combine(root, "first"), maxDays: 14);
-            var second = MediumGrowthCheckpoints.Generate(config, Path.Combine(root, "second"), maxDays: 14);
+            var first = MediumGrowthCheckpoints.Generate(config, Path.Combine(root, "first"), maxDays: 28);
+            var second = MediumGrowthCheckpoints.Generate(config, Path.Combine(root, "second"), maxDays: 28);
             Assert.False(first.Complete);
-            Assert.Equal(14, first.Days);
+            Assert.Equal(28, first.Days);
             Assert.Equal(first.Checkpoints, second.Checkpoints);
             var beginning = SaveGameStore.Load(Path.Combine(root, "first", "beginning.json"));
             var achieved = SaveGameStore.Load(Path.Combine(root, "first", "achieved.json"));
@@ -72,7 +72,7 @@ public class MediumGrowthCheckpointTests
             Assert.Contains("Missing", first.Limit);
             var resumed = MediumGrowthCheckpoints.Generate(config, Path.Combine(root, "resumed"), maxDays: 7,
                 resumePath: Path.Combine(root, "first", "achieved.json"));
-            Assert.Equal(21, resumed.Days);
+            Assert.Equal(35, resumed.Days);
             Assert.Equal(achieved.Stats.Population, resumed.Checkpoints.First().Population);
             Assert.Throws<IOException>(() => MediumGrowthCheckpoints.Generate(config, Path.Combine(root, "first"), maxDays: 1));
         }

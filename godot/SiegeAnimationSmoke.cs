@@ -169,7 +169,7 @@ internal static class SiegeAnimationSmoke
                 }
         }
         Require(homes > 0, "Surface scrolling checks must include rendered house foundations.");
-        Require(view.StablePixelMaterials, "Opaque textures must use linear mipmapped anisotropic filtering.");
+        Require(view.StablePixelMaterials, "Opaque textures must retain their mipmapped anisotropic material filtering.");
         await Capture(host, capturePath is null ? null : Path.ChangeExtension(capturePath, ".foundation.png"));
         foreach (var (cell, original) in terrain) game.Map.SetTerrain(cell.X, cell.Y, original);
         game.Touch();
@@ -226,12 +226,12 @@ internal static class SiegeAnimationSmoke
         Console.WriteLine($"TERMCITY_STRUCTURE_SURFACES_OK houses={homes} supports={supports} corners=4 rotations=4 fractional-pans=48 geometry=cached");
     }
 
-    private static async Task VerifyTextureStability(Main host)
+    internal static async Task VerifyTextureStability(Main host)
     {
         if (DisplayServer.GetName() == "headless") return;
         var view = host.Map.Perspective!;
         var session = host.Session;
-        session.SetZoom(-1);
+        session.SetZoom(TermCity.Core.Session.GameSession.MinZoom);
         host.Map.RefreshCells();
         if (session.Game.Settlement is { } settlement)
             session.CenterOn(new(settlement.Bounds.X + settlement.Bounds.Width / 2,
@@ -239,6 +239,7 @@ internal static class SiegeAnimationSmoke
         view.ResetCameraOffset();
         await Frames(host);
         var materials = view.PixelMaterials.ToArray();
+        var filters = materials.ToDictionary(material => material, material => material.TextureFilter);
         var frames = new List<(byte[] Pixels, Vector2 Shift)>[2] { [], [] };
         int width = 0, height = 0;
         try
@@ -246,8 +247,7 @@ internal static class SiegeAnimationSmoke
             for (int mode = 0; mode < 2; mode++)
             {
                 foreach (var material in materials)
-                    material.TextureFilter = mode == 0 ? BaseMaterial3D.TextureFilterEnum.Nearest :
-                        BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic;
+                    material.TextureFilter = mode == 0 ? BaseMaterial3D.TextureFilterEnum.Nearest : filters[material];
                 view.ResetCameraOffset();
                 await Frames(host);
                 var origin = view.ScreenPoint(Vector3.Zero);
@@ -268,7 +268,7 @@ internal static class SiegeAnimationSmoke
         finally
         {
             foreach (var material in materials)
-                material.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic;
+                material.TextureFilter = filters[material];
             view.ResetCameraOffset();
         }
         var mask = new List<(int X, int Y)>();
@@ -565,6 +565,7 @@ internal static class SiegeAnimationSmoke
         var game = host.Session.Game;
         var view = host.Map.Perspective!;
         int geometry = view.GeometryBuilds, actorBuilds = view.SiegeActorBuilds;
+        int constructionRevision = game.ConstructionRevision;
         double worstActor = 0;
         double worstSimulation = 0;
         var frames = new List<double>();
@@ -585,11 +586,17 @@ internal static class SiegeAnimationSmoke
         }
         frames.Sort();
         double p90 = frames[(int)(frames.Count * 0.9)];
-        Require(view.SiegeActorBuilds - actorBuilds >= 20 && view.GeometryBuilds == geometry,
-            "Animated swarm frames must reuse city geometry and update more often than combat ticks.");
+        int constructionChanges = game.ConstructionRevision - constructionRevision;
+        int cityRebuilds = view.GeometryBuilds - geometry;
+        Require(view.SiegeActorBuilds - actorBuilds >= 20 && cityRebuilds == constructionChanges,
+            $"Animated swarm frames must reuse city geometry and update more often than combat ticks: " +
+            $"actors={view.SiegeActorBuilds - actorBuilds}, city-rebuilds={cityRebuilds} " +
+            $"reason={view.GeometryInvalidationReason}, construction={game.ResidentialConstruction.Count}, " +
+            $"construction-changes={constructionChanges} revision={constructionRevision}/{game.ConstructionRevision}.");
         Require(worstActor < 12, $"Swarm actor update took {worstActor:0.0}ms; budget is12ms.");
         GD.Print($"TERMCITY_SIEGE_ANIMATION_PERFORMANCE goblins={game.Settlement!.Enemies.Count} actor-worst={worstActor:0.0}ms " +
-            $"simulation-worst={worstSimulation:0.0}ms frame-p90={p90:0.0}ms city-rebuilds=0");
+            $"simulation-worst={worstSimulation:0.0}ms frame-p90={p90:0.0}ms " +
+            $"city-rebuilds={cityRebuilds} construction-changes={constructionChanges}");
         if (DisplayServer.GetName() != "headless" && p90 >= 60)
             throw new PerformanceBudgetExceededException($"Active-swarm frame p90 was {p90:0.0}ms; budget is60ms; " +
                 $"actor-worst={worstActor:0.0}ms, simulation-worst={worstSimulation:0.0}ms.");

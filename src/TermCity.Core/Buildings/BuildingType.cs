@@ -72,6 +72,16 @@ public sealed class BuildingType : RegisteredType
     public bool IsMonument { get; init; }
     public bool DebugOnly { get; init; }
     public bool SettlementOnly { get; init; }
+    private bool _standardHousePilot;
+    public bool StandardHousePilot { get => _standardHousePilot; init => _standardHousePilot = value; }
+    internal BuildingType WithStandardHousePilot(bool enabled)
+    {
+        if (Name != "Stone Home") throw new InvalidOperationException("Only Stone Homes use the Standard housing pilot layout.");
+        var copy = (BuildingType)MemberwiseClone();
+        copy._standardHousePilot = enabled;
+        copy._width = copy._height = enabled ? Rendering.StandardHouseLayout.PlotSize : ModelScale;
+        return copy;
+    }
     public string CatalogName => IsMonument ? Name.Replace(" Monument", "", StringComparison.Ordinal) : Name;
 
     /// <summary>Souls the town needs before the player may raise this (great works are not built for a hamlet).</summary>
@@ -149,7 +159,7 @@ public sealed class BuildingRegistry : TypeRegistry<BuildingType>
 
     public IEnumerable<BuildingType> ServiceBuildings(ServiceKind kind) => this.Where(b => b.Service == kind);
 
-    public static BuildingRegistry CreateDefault(bool retainLegacyLayout = false)
+    public static BuildingRegistry CreateDefault(bool retainLegacyLayout = false, bool standardHousingPilot = false)
     {
         var registry = new BuildingRegistry();
         registry.Register(new BuildingType
@@ -287,7 +297,7 @@ public sealed class BuildingRegistry : TypeRegistry<BuildingType>
             Cost = 0,
             Description = "An original colossal golden-yellow stone duck, clasping its helmet in bewilderment; a debug-only monument.",
         });
-        RegisterSettlementBuildings(registry);
+        RegisterSettlementBuildings(registry, standardHousingPilot);
         registry.Register(Civic("Archer Barracks", ServiceKind.Defence, "A", 0x8fc7d4,
             cost: 900, upkeep: 12, radius: 9, minPopulation: 100,
             text: "Recruits four archers who walk to wall positions and defend nearby approaches; click defenders to command them"));
@@ -296,13 +306,16 @@ public sealed class BuildingRegistry : TypeRegistry<BuildingType>
             text: "Recruits four soldiers who guard the gate and engage approaching Orcs; casualties replenish through upkeep"));
         if (retainLegacyLayout)
             foreach (var building in registry) building.RetainLegacyLayout();
+        registry.Register(Civic("Quarry", ServiceKind.None, "Q", 0xaaa79e, cost: 5_000, upkeep: 0,
+            text: "Staffed stone extraction from designated hills"));
         return registry;
     }
 
-    private static void RegisterSettlementBuildings(BuildingRegistry registry)
+    private static void RegisterSettlementBuildings(BuildingRegistry registry, bool standardHousingPilot)
     {
         Add("Timber Home", ZoneType.Residential, 6, 1, 1, "A modest timber-framed family home");
-        Add("Stone Home", ZoneType.Residential, 8, 1, 1, "A comfortable stone croft");
+        Add("Stone Home", ZoneType.Residential, 8, standardHousingPilot ? 2 : 1, standardHousingPilot ? 2 : 1,
+            "A comfortable stone croft");
         Add("Courtyard House", ZoneType.Residential, 12, 2, 2, "A prosperous household with broad wings and a private courtyard", value: 3);
         Add("Shanty Tower", ZoneType.Residential, 24, 1, 1, "Stacked wooden rooms on a crowded low-value site", value: 0.7);
         Add("Wall House", ZoneType.Residential, 18, 1, 1, "Timber rooms attached to the inner wall face; defenses remain intact", value: 0.8);
@@ -323,6 +336,7 @@ public sealed class BuildingRegistry : TypeRegistry<BuildingType>
                 Glyphs = basis.Glyphs, Foreground = basis.Foreground, Description = description,
                 PowerUse = basis.PowerUse, WaterUse = basis.WaterUse, ValueMultiplier = value,
                 Pollution = pollution, SettlementOnly = true,
+                StandardHousePilot = standardHousingPilot && name == "Stone Home",
             });
         }
     }

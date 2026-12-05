@@ -9,7 +9,7 @@ internal sealed class PerformanceBudgetExceededException(string message) : Inval
 
 internal static class PerspectivePerformanceSmoke
 {
-    public static async Task Run(Main host)
+    public static async Task Run(Main host, string? capture = null)
     {
         var budgetFailures = new List<string>();
         void Budget(bool condition, string message) { if (!condition) budgetFailures.Add(message); }
@@ -17,8 +17,12 @@ internal static class PerspectivePerformanceSmoke
         session.Game.Paused = true;
         while (session.BackgroundSimulationPending || session.PendingSimulationSeconds > 0)
             await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+        GD.Print($"TERMCITY_PERFORMANCE_WORKLOAD scenario={session.Game.Config.Scenario} " +
+            $"layout={session.Game.Config.ScenarioLayoutVersion} population={session.Game.Stats.Population} " +
+            $"buildings={session.Game.Map.BuildingFootprints.Count} roads={session.Game.Map.RoadCells.Count}");
         host.Map.SetPerspective(true);
         var view = host.Map.Perspective!;
+        view.EnableFrameTimings(host.GetViewport());
         var window = host.GetWindow();
         GD.Print($"TERMCITY_DISPLAY_BASELINE window={window.Size} content={window.ContentScaleSize} " +
             $"content-factor={window.ContentScaleFactor} canvas-scale={host.Map.GetScreenTransform().Scale} " +
@@ -37,16 +41,22 @@ internal static class PerspectivePerformanceSmoke
             host.Map.RefreshCells();
             session.CenterOn(center);
             session.ClearSelection();
+            var preparation = view.PreparationProfile;
             watch.Restart();
             int streamed = view.ObjectChunksBuilt;
             int uploaded = view.ObjectInstancesUploaded;
             double streamWork = view.ObjectStreamingMilliseconds;
             view.Sync(session, host.Map.Size);
+            double syncMilliseconds = watch.Elapsed.TotalMilliseconds;
             await view.AwaitFootpathMesh();
             watch.Stop();
             GD.Print($"TERMCITY_OBJECT_COLD zoom={zoom} elapsed={watch.Elapsed.TotalMilliseconds:0.0}ms " +
                 $"work={view.ObjectStreamingMilliseconds - streamWork:0.0}ms chunks={view.ObjectChunksBuilt - streamed} " +
-                $"instances={view.ObjectInstancesUploaded - uploaded} nodes={view.SceneObjectCount}");
+                $"instances={view.ObjectInstancesUploaded - uploaded} nodes={view.SceneObjectCount} " +
+                $"active-nodes={view.ActiveSceneObjectCount} sync={syncMilliseconds:0.0}ms " +
+                $"readiness={watch.Elapsed.TotalMilliseconds - syncMilliseconds:0.0}ms");
+            view.PrintPreparationProfile("PerformanceCold", zoom, preparation);
+            view.PrintRenderNodeProfile("PerformanceCold", zoom);
             float expectedSpan = Math.Max(4, host.Map.Size.Y / (22 * PerspectiveCity.Magnification(zoom)));
             Require(Math.Abs(view.CameraSpan - expectedSpan) < 0.0001f,
                 "Perspective views must use the tuned normal/close scale and unchanged overview zoom scales.");
@@ -109,6 +119,7 @@ internal static class PerspectivePerformanceSmoke
             new Pos(session.Game.Map.Width * 4 / 5, session.Game.Map.Height * 4 / 5),
             new Pos(session.Game.Map.Width / 5, session.Game.Map.Height * 4 / 5) })
         {
+            var preparation = view.PreparationProfile;
             watch.Restart();
             var pointer = host.Minimap.ScreenPoint(target);
             host.Minimap.EmitSignal(Control.SignalName.GuiInput,
@@ -135,6 +146,7 @@ internal static class PerspectivePerformanceSmoke
                 $"ground={view.GroundBuildMilliseconds:0.0}ms ground-worker={view.GroundWorkerMilliseconds:0.0}ms objects={view.ObjectBuildMilliseconds:0.0}ms " +
                 $"terrain-pixels={view.TerrainPixelsMilliseconds:0.0}ms road-pixels={view.RoadPixelsMilliseconds:0.0}ms " +
                 $"road-borders={view.RoadBorderMilliseconds:0.0}ms");
+            view.PrintPreparationProfile("PerformanceMinimap", session.ZoomLevel, preparation);
             var projected = view.ScreenPoint(new(target.X + 0.5f, 0, target.Y + 0.5f));
             Require(projected.DistanceTo(host.Map.Size / 2) < host.Map.Grid.PixelHeight * 2,
                 $"A real minimap click must center the requested destination: target={target}, screen={projected}, " +
@@ -152,6 +164,8 @@ internal static class PerspectivePerformanceSmoke
         await view.AwaitFootpathMesh();
         int previewBuilds = view.GeometryBuilds;
         session.BeginRoadLine(session.Game.Map.Content.Roads.Default);
+        var previewPreparation = view.PreparationProfile;
+        var roadPreviewPreparation = view.RoadPreviewProfile;
         double worstRoadPreview = 0;
         for (int length = 4; length <= 10; length += 2)
         {
@@ -165,6 +179,8 @@ internal static class PerspectivePerformanceSmoke
         }
         session.CancelPreview();
         GD.Print($"TERMCITY_ROAD_PREVIEW_PERFORMANCE worst={worstRoadPreview:0.0}ms existing-city-rebuilds=0");
+        view.PrintPreparationProfile("PerformancePreview", session.ZoomLevel, previewPreparation);
+        view.PrintRoadPreviewProfile(roadPreviewPreparation);
         long estimatedTarget = (long)view.RenderSize.X * view.RenderSize.Y * (8 * 8 + 4);
         GD.Print($"TERMCITY_RENDER_QUALITY native={view.NativeRenderSize} render={view.RenderSize} msaa=8x " +
             $"estimated-target-bytes={estimatedTarget} " +
@@ -175,6 +191,18 @@ internal static class PerspectivePerformanceSmoke
         GD.Print($"TERMCITY_PERSPECTIVE_PERFORMANCE_{(budgetFailures.Count == 0 ? "OK" : "OVER_BUDGET")} nodes={worstNodes} cold={worstCold:0.0}ms " +
             $"selection={worstSelection:0.0}ms pan={worstPan:0.0}ms pick={worstPick:0.0}ms frame-p90={p90:0.0}ms " +
             $"minimap-click-to-render={minimapWorst:0.0}ms");
+        view.ValidateCombinedGroundMeshes(session);
+        if (capture is not null)
+        {
+            session.CenterOn(center);
+            host.Map.RefreshCells();
+            view.Sync(session, host.Map.Size);
+            await SettlementSmoke.Capture(host, capture);
+        }
+        view.PrintRenderNodeProfile("PerformanceComplete", session.ZoomLevel);
+        view.PrintBuildingMeshProfile("PerformanceComplete");
+        Budget(view.SceneObjectCount < 512,
+            $"After the complete route, perspective scene retained {view.SceneObjectCount} render nodes; budget is fewer than 512.");
         if (budgetFailures.Count > 0) throw new PerformanceBudgetExceededException(string.Join(" ", budgetFailures));
     }
 

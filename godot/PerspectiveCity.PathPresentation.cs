@@ -15,6 +15,7 @@ public partial class PerspectiveCity
     private GameSession? _cameraPathSession;
     private PreparedPathScene? _cameraPathsReady;
     private bool _waitingForCameraPaths, _cameraPathsFailed;
+    internal double CameraPathCaptureMilliseconds { get; private set; }
 
     private static CellRect BufferedView(CellRect visible, GameMap map)
     {
@@ -38,10 +39,12 @@ public partial class PerspectiveCity
         _cameraPathsReady = null;
         if (_cameraPathWork is null)
         {
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
             _cameraPathSession = session;
             var request = new PathSceneRequest(PathLayoutView(view, map), _roadLayout!);
             _cameraPathWork = new(session, map, view, map.NavigationVersion, map.FootpathVersion,
                 map.TerrainVersion, session.Game.PreparePathPresentationAsync(request));
+            CameraPathCaptureMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         }
         _waitingForCameraPaths = true;
         return false;

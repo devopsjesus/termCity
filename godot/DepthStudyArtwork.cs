@@ -10,8 +10,8 @@ internal enum DepthTreatment { Baseline, Lighting, Relief, Combined }
 internal static class DepthStudyArtwork
 {
     internal const DepthTreatment DefaultTreatment = DepthTreatment.Combined;
-    internal const float RoofReliefScale = 1.09f;
-    internal const float ReliefWallCoreInset = .11f;
+    internal const float RoofReliefScale = ResidenceArtwork.RoofReliefScale;
+    internal const float ReliefWallCoreInset = ResidenceArtwork.WallCoreInset;
     internal static bool UsesLighting(DepthTreatment treatment) =>
         treatment is DepthTreatment.Lighting or DepthTreatment.Combined;
     internal static bool UsesRelief(DepthTreatment treatment) =>
@@ -20,6 +20,7 @@ internal static class DepthStudyArtwork
     internal static IReadOnlyList<HouseModelPart> HouseParts(HouseAppearance appearance, HouseBlock block, bool entrance,
         bool includeRoof = true)
     {
+        if (includeRoof) return ResidenceArtwork.Parts(appearance, block, entrance);
         var parts = new List<HouseModelPart>();
         void Add(Vector3 center, Vector3 size, int color, bool roof = false) =>
             parts.Add(new(center, size, color, roof));

@@ -64,9 +64,13 @@ public sealed class WaterFlowField
                 foreach (int next in Neighbors(cell))
                     if (water[next] && !visited[next]) { visited[next] = true; queue.Enqueue(next); }
             }
-            var outlets = component.Where(cell => map.SeaLayer[cell]).ToArray();
-            if (outlets.Length == 0)
-                outlets = component.Where(cell => !map.RiverLayer[cell] && width[cell] >= 4).ToArray();
+            bool classifiedRiver = component.Any(cell => map.RiverLayer[cell]);
+            var outlets = component.Where(cell => map.SeaLayer[cell] ||
+                classifiedRiver && !map.RiverLayer[cell]).ToArray();
+            if (outlets.Length == 0 && !classifiedRiver)
+                outlets = component.Any(cell => map.IsEdge(cell % map.Width, cell / map.Width))
+                    ? component.Where(cell => width[cell] >= 4).ToArray()
+                    : component.ToArray();
             if (component.Count == count) outlets = component.ToArray();
             bool broadBody = outlets.Length > 0;
             if (!broadBody)
@@ -85,7 +89,6 @@ public sealed class WaterFlowField
                         downstream[next] = cell;
                         queue.Enqueue(next);
                     }
-            bool classifiedRiver = component.Any(cell => map.RiverLayer[cell]);
             int riverStart = broadBody ? classifiedRiver ? 3 : 6 : 0;
             int ChannelCost(int cell, int next)
             {
@@ -124,7 +127,8 @@ public sealed class WaterFlowField
                 }
                 var direction = downstream[cell] < 0 ? new Pos(0, 0) :
                     map.PosOf(downstream[cell]).Offset(-(cell % map.Width), -(cell / map.Width));
-                float level = -0.16f + Math.Min(0.12f, Math.Max(0, distance[cell] - 3) * 0.001f);
+                int gradientStart = broadBody && !classifiedRiver ? 6 : 3;
+                float level = -0.16f + Math.Min(0.12f, Math.Max(0, distance[cell] - gradientStart) * 0.001f);
                 _cells[cell] = new(direction, distance[cell], river, level);
             }
         }

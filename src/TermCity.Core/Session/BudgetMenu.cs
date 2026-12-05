@@ -9,8 +9,38 @@ public sealed partial class GameSession
 {
     private static readonly double[] FundingSteps = [1.0, 0.75, 0.5, 0.25, 0.0];
 
+    private void ShowHallEconomy()
+    {
+        var (forest, hills) = Game.HarvestCells;
+        var choices = new List<SessionChoice>();
+        if (Game.HallTier == 0)
+            choices.Add(new("Found the hall", () => { ClosePrompt(); BeginSettlementPlacement(); }));
+        else if (Game.HallTier < CityGame.FinalHallTier)
+        {
+            string unlocks = string.Join(", ", Game.Map.Content.Buildings
+                .Where(b => b.PlayerPlaceable && b.Zone != ZoneType.Residential &&
+                    CityProgression.TierForBuilding(b) == Game.HallTier + 1).Select(b => b.Name));
+            choices.Add(new($"Upgrade hall ({Game.NextHallCost})", () =>
+            {
+                Execute(Game.UpgradeHall);
+                ShowHallEconomy();
+            }, [unlocks]));
+        }
+        choices.Add(new("Back", CancelPrompt));
+        ShowPrompt("Hall and materials",
+            $"Tier {Game.HallTier} | Workers {Game.Workers}/{Game.WorkerCapacity} ({Game.HarvestWorkers} gathering)\n" +
+            $"Stockpile: {Game.Stockpile} / {Game.StorageCapacity}\n" +
+            $"{forest} forest and {hills} hill cells designated. Last day: {Game.LastMaterialOutput}.\n{Game.HarvestStatus}\n" +
+            "Right-click trees or a rocky hillside to start or stop harvesting.", choices);
+    }
+
     public void ShowBudgetMenu()
     {
+        if (Game.Config.HallMaterialEconomy)
+        {
+            ShowHallEconomy();
+            return;
+        }
         if (!Game.Config.FullRules)
         {
             ShowPrompt("Treasury", "Classic rules have one flat tithe and no running costs.", [new("Back", CancelPrompt)]);

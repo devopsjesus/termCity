@@ -5,10 +5,34 @@ using TermCity.Core.Rendering;
 namespace TermCity.GodotApp;
 
 public enum DiagnosticRenderQuality { Reference, Native8x, Native4x }
+public enum TimberDetailMode { Off, Procedural, Mesh }
+public enum QuaterniusHouseMode { Merged, Modules, Current }
 
 public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? CapturePath)
 {
+    public bool HarvestSmokeTest { get; init; }
+    public bool WaterSmokeTest { get; init; }
     public bool Load { get; init; }
+    public bool HeroPlayground { get; init; }
+    public bool QuaterniusBowTrial { get; init; }
+    public bool QuaterniusBowSmokeTest { get; init; }
+    public bool QuaterniusHouseTrial { get; init; }
+    public bool QuaterniusHouseSmokeTest { get; init; }
+    public bool QuaterniusHousePopulated { get; init; }
+    public bool StandardHousingSmokeTest { get; init; }
+    public bool CaveSmokeTest { get; init; }
+    public bool CaveScoutingSmokeTest { get; init; }
+    public bool HeroWalkingSmokeTest { get; init; }
+    public QuaterniusHouseMode QuaterniusHouseMode { get; init; }
+    public bool HeroSmokeTest { get; init; }
+    public bool ResidenceSmokeTest { get; init; }
+    public bool CivicArtworkSmokeTest { get; init; }
+    public bool HeroPerformanceTest { get; init; }
+    public bool HeroPeacetimePerformanceTest { get; init; }
+    public bool HeroScoutingPerformanceTest { get; init; }
+    public bool HeroRangedLoadouts { get; init; }
+    public bool HeroLadderSmokeTest { get; init; }
+    public bool HeroRangedSmokeTest { get; init; }
     public string? LoadPath { get; init; }
     public bool Help { get; init; }
     public bool DumpMap { get; init; }
@@ -34,6 +58,9 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
     public bool PlacementSmokeTest { get; init; }
     public bool PerspectiveSmokeTest { get; init; }
     public bool PerspectivePerformanceTest { get; init; }
+    public bool BakedBuildingMeshes { get; init; }
+    public bool BuildingMeshSmokeTest { get; init; }
+    public TimberDetailMode TimberDetails { get; init; } = TimberDetailMode.Mesh;
     public bool CameraPerformanceTest { get; init; }
     public int CameraProfileSeconds { get; init; } = 45;
     public bool CameraQuitTest { get; init; }
@@ -61,18 +88,47 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
           --fps <n>         Maximum rendered frames per second, 5-60 (default: 60)
           --render-quality <Reference|Native8x|Native4x> Camera diagnostic only; defaults unchanged
           --dump-map        Print the map and exit
+          --hero-prototype Compatibility alias; founders are standard in new normal settlements
+          --standard-housing-pilot Compatibility alias; full-size Stone Homes are standard in new normal settlements
+          --no-hero        Start a normal settlement without founder/hero controls
+          --legacy-housing Use former generated homes and smaller plots in a new normal settlement
+          --standard-housing-smoke-test Validate normal founding, full-size construction and first expansion
+          --cave-smoke-test Verify the persistent physical cave, picking, collision and grouped emergence (Debug only)
+          --cave-scouting-smoke-test Verify rendered scouts, report/preparation UI and the first reported raid (Debug only)
+          --hero-playground Open an isolated founder playground; --load restores its separate save
+          --quaternius-bow-trial Inspect the default imported wooden bow in a separate Debug playground
+          --quaternius-bow-smoke-test Verify imported bow grips, string attachments, draw, picking and shared meshes
+          --quaternius-house-trial Inspect household-scale houses with the Standard pack's authored roofs and PBR materials
+          --quaternius-house-populated Add 100 residents to the isolated house comparison
+          --quaternius-house-smoke-test Validate the imported house, picking, collision and hero view
+          --quaternius-house-mode <Merged|Modules|Current> Trial-only rendering comparison (default: Merged)
+          --hero-walking-smoke-test Measure sustained walking camera cadence on clear ground
+          --hero-smoke-test Verify hero traversal/combat; with --load <file>, verify embedded-hero recovery
+          --residence-smoke-test Verify residential construction stages, picking and close-up artwork
+          --civic-art-smoke-test Verify civic gallery and founder entry/interior/exit through the bailey hall
+          --hero-performance-test Measure first-person input/frame latency in a populated siege
+          --hero-scouting-performance-test Measure hero/ranged performance with live cave scouting navigation
+          --hero-peacetime-performance-test Measure first-person latency at an explicit saved location without requiring enemies
+          --hero-ranged-loadouts Exercise sword, bow and fire bolt during a hero performance diagnostic
+          --hero-ladder-smoke-test Verify automatic climbing, jumping aggro and enemy ladder pursuit
+          --hero-ranged-smoke-test Verify loadout switching, bow release, fire bolt and saved resources
           --reduced-motion  Turn all visual effects off (the V key cannot turn them back on)
           --debug-starter   Debug only: well, woodlot and 18-20 full home plots near the spur; start unpaused
           --debug-settlement Debug only: 64x64 pre-drawn bailey; camera focused inside; start unpaused
-          --debug-siege     Debug only: 64x64, 100-settler bailey, guard/archer garrisons, goblin wave and siege controls
+          --debug-siege     Debug only: hall-economy bailey with founder, garrisons, returning scout and siege controls
           -h, --help        Show this help
           --smoke-test     Run engine integration checks and exit
+          --harvest-smoke-test  Verify harvest markers and their context menu
+          --water-smoke-test    Verify rendered river flow and water motion
           --building-smoke-test Verify building sprites at every zoom and exit
           --milestone-smoke-test Verify reached-only unlocks and narrow milestone dialogs
           --woodlot-smoke-test Verify fenced firewood yard, picking and model previews
           --placement-smoke-test Verify map controls and clicked placement while building
           --perspective-smoke-test Verify tilted 3D camera, rotation and picking
           --perspective-performance-test Check zoom, pan and selection performance
+          --baked-building-meshes Opt-in Timber Home mesh reuse; renderer diagnostics only
+          --building-mesh-smoke-test Compare repeated Timber Homes and verify baked geometry
+          --timber-detail-mode <Off|Procedural|Mesh> Diagnostic override; normal Timber Homes use Mesh
           --camera-performance-test Profile live camera input through simulation ticks; supports --debug-siege
           --camera-quit-test Measure quit with queued saved-combat work (requires --load)
           --camera-profile-seconds <n> Saved combat sampling duration, 5-300 seconds (default: 45)
@@ -108,12 +164,17 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
     {
         var config = new GameConfig { Seed = Random.Shared.Next() };
         bool smokeTest = false;
+        bool harvestSmokeTest = false;
+        bool waterSmokeTest = false;
         bool buildingSmokeTest = false;
         bool milestoneSmokeTest = false;
         bool woodlotSmokeTest = false;
         bool placementSmokeTest = false;
         bool perspectiveSmokeTest = false;
         bool perspectivePerformanceTest = false;
+        bool bakedBuildingMeshes = false, buildingMeshSmokeTest = false;
+        TimberDetailMode timberDetails = TimberDetailMode.Mesh;
+        bool timberDetailsSpecified = false;
         bool cameraPerformanceTest = false;
         bool wholeMapCacheTest = false;
         bool minimapJumpTest = false;
@@ -146,11 +207,109 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
         int fps = 60;
         int? cameraProfileSeconds = null;
         bool cameraQuitTest = false;
+        bool heroPlayground = false, heroSmokeTest = false, heroPerformanceTest = false, heroLadderSmokeTest = false;
+        bool heroRangedSmokeTest = false;
+        bool quaterniusBowTrial = false, quaterniusBowSmoke = false;
+        bool heroPeacetimePerformanceTest = false;
+        bool heroScoutingPerformanceTest = false;
+        bool heroRangedLoadouts = false;
+        bool residenceSmokeTest = false;
+        bool civicArtworkSmokeTest = false;
+        bool heroOptIn = false;
+        bool noHero = false, legacyHousing = false;
+        bool quaterniusTrial = false, quaterniusSmoke = false, quaterniusModeSpecified = false;
+        bool quaterniusPopulated = false;
+        bool standardHousingSmoke = false;
+        bool caveSmoke = false;
+        bool caveScoutingSmoke = false;
+        bool heroWalkingSmoke = false;
+        QuaterniusHouseMode quaterniusMode = QuaterniusHouseMode.Merged;
         DiagnosticRenderQuality renderQuality = DiagnosticRenderQuality.Reference;
         bool qualitySpecified = false;
         for (int i = 0; i < arguments.Length; i++)
         {
             string argument = arguments[i];
+            if (argument == "--cave-smoke-test") { caveSmoke = true; smokeTest = true; continue; }
+            if (argument == "--cave-scouting-smoke-test") { caveScoutingSmoke = true; smokeTest = true; continue; }
+            if (argument == "--no-hero") { noHero = true; continue; }
+            if (argument == "--legacy-housing") { legacyHousing = true; continue; }
+            if (argument is "--standard-housing-pilot" or "--standard-housing-smoke-test")
+            {
+                standardHousingSmoke |= argument == "--standard-housing-smoke-test";
+                smokeTest |= standardHousingSmoke;
+                config = config with { StandardHousingPilot = true, HeroPrototype = config.HeroPrototype || standardHousingSmoke };
+                continue;
+            }
+            if (argument == "--quaternius-house-populated")
+            {
+                quaterniusPopulated = true;
+                continue;
+            }
+            if (argument is "--quaternius-house-trial" or "--quaternius-house-smoke-test" or "--hero-walking-smoke-test")
+            {
+                quaterniusTrial = true;
+                quaterniusSmoke |= argument == "--quaternius-house-smoke-test";
+                heroWalkingSmoke |= argument == "--hero-walking-smoke-test";
+                smokeTest |= quaterniusSmoke || heroWalkingSmoke;
+                heroPlayground = true;
+                config = config with { HeroPrototype = true };
+                continue;
+            }
+            if (argument == "--quaternius-house-mode")
+            {
+                if (++i >= arguments.Length || !Enum.TryParse(arguments[i], true, out quaterniusMode) ||
+                    !Enum.IsDefined(quaterniusMode))
+                    throw new ArgumentException("--quaternius-house-mode requires Merged, Modules or Current.");
+                quaterniusModeSpecified = true;
+                continue;
+            }
+            if (argument == "--timber-detail-mode")
+            {
+                if (++i >= arguments.Length || !Enum.TryParse(arguments[i], true, out timberDetails) ||
+                    !Enum.IsDefined(timberDetails))
+                    throw new ArgumentException("--timber-detail-mode requires Off, Procedural or Mesh.");
+                timberDetailsSpecified = true;
+                continue;
+            }
+            if (argument == "--baked-building-meshes") { bakedBuildingMeshes = true; continue; }
+            if (argument == "--building-mesh-smoke-test")
+            {
+                buildingMeshSmokeTest = true; smokeTest = true; continue;
+            }
+            if (argument == "--hero-ranged-loadouts") { heroRangedLoadouts = true; continue; }
+            if (argument is "--quaternius-bow-trial" or "--quaternius-bow-smoke-test")
+            {
+                quaterniusBowTrial = true;
+                heroPlayground = true;
+                config = config with { HeroPrototype = true };
+                if (argument == "--quaternius-bow-smoke-test") { quaterniusBowSmoke = true; smokeTest = true; }
+                continue;
+            }
+            if (argument is "--hero-prototype" or "--hero-playground" or "--hero-smoke-test" or "--residence-smoke-test" or "--civic-art-smoke-test" or "--hero-performance-test" or
+                "--hero-scouting-performance-test" or
+                "--hero-peacetime-performance-test" or "--hero-ladder-smoke-test" or "--hero-ranged-smoke-test")
+            {
+                config = config with { HeroPrototype = true };
+                if (argument == "--hero-prototype") heroOptIn = true;
+                if (argument != "--hero-prototype") heroPlayground = true;
+                if (argument == "--hero-smoke-test") { heroSmokeTest = true; smokeTest = true; }
+                if (argument == "--residence-smoke-test") { residenceSmokeTest = true; smokeTest = true; }
+                if (argument == "--civic-art-smoke-test") { civicArtworkSmokeTest = true; smokeTest = true; }
+                if (argument is "--hero-performance-test" or "--hero-scouting-performance-test" or "--hero-peacetime-performance-test")
+                {
+                    bool peacetime = argument == "--hero-peacetime-performance-test";
+                    bool scouting = argument == "--hero-scouting-performance-test";
+                    if (heroPerformanceTest && (heroPeacetimePerformanceTest != peacetime ||
+                        heroScoutingPerformanceTest != scouting))
+                        throw new ArgumentException("Choose one hero performance workload.");
+                    heroPerformanceTest = true; smokeTest = true;
+                    heroPeacetimePerformanceTest = peacetime;
+                    heroScoutingPerformanceTest = scouting;
+                }
+                if (argument == "--hero-ladder-smoke-test") { heroLadderSmokeTest = true; smokeTest = true; }
+                if (argument == "--hero-ranged-smoke-test") { heroRangedSmokeTest = true; smokeTest = true; }
+                continue;
+            }
             if (argument == "--render-quality")
             {
                 qualitySpecified = true;
@@ -351,6 +510,16 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
                 {
                     loadPath = arguments[++i];
                 }
+                continue;
+            }
+            if (argument == "--water-smoke-test")
+            {
+                waterSmokeTest = smokeTest = true;
+                continue;
+            }
+            if (argument == "--harvest-smoke-test")
+            {
+                harvestSmokeTest = smokeTest = true;
                 continue;
             }
             if (argument == "--smoke-test")
@@ -569,11 +738,122 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
             throw new ArgumentException("--camera-profile-seconds requires a loaded-save camera-performance diagnostic.");
         if (cameraQuitTest && !load)
             throw new ArgumentException("--camera-quit-test requires an explicit saved-combat checkpoint.");
+        if (heroPlayground && (load && (heroLadderSmokeTest || heroRangedSmokeTest) || debugStarter || debugSettlement || debugSiege || dump ||
+            config.Scenario != CityScenario.Random))
+            throw new ArgumentException("The hero playground requires a separate random-city session; ladder/ranged courses require a new city.");
+        if ((heroSmokeTest ? 1 : 0) + (heroPerformanceTest ? 1 : 0) + (heroLadderSmokeTest ? 1 : 0) + (heroRangedSmokeTest ? 1 : 0) +
+            (residenceSmokeTest ? 1 : 0) + (civicArtworkSmokeTest ? 1 : 0) + (quaterniusBowSmoke ? 1 : 0) > 1 ||
+            heroPlayground && smokeTest && !heroSmokeTest && !heroPerformanceTest && !heroLadderSmokeTest && !heroRangedSmokeTest &&
+            !residenceSmokeTest && !civicArtworkSmokeTest && !quaterniusSmoke && !heroWalkingSmoke && !quaterniusBowSmoke)
+            throw new ArgumentException("Choose a separate hero gameplay or performance diagnostic.");
+        if (quaterniusBowTrial && (!CityGame.DebugToolsAvailable || load || dump || quaterniusTrial ||
+            smokeTest && !quaterniusBowSmoke && !heroRangedSmokeTest))
+            throw new ArgumentException("The Quaternius bow trial requires a separate Debug playground without loading a save; use its bow or ranged smoke separately.");
+        if (standardHousingSmoke && !CityGame.DebugToolsAvailable)
+            throw new ArgumentException("--standard-housing-smoke-test requires a Debug build.");
+        if (caveSmoke || caveScoutingSmoke)
+        {
+            string mode = caveScoutingSmoke ? "--cave-scouting-smoke-test" : "--cave-smoke-test";
+            if (caveSmoke && caveScoutingSmoke || !CityGame.DebugToolsAvailable || load || dump || heroPlayground || debugStarter || debugSettlement ||
+                debugSiege || depthComparison || config.Scenario != CityScenario.Random || mediumCheckpointsPath is not null ||
+                arguments.Any(argument => argument.StartsWith("--", StringComparison.Ordinal) &&
+                    argument != mode && argument is not ("--seed" or "--size" or "--fps" or "--capture" or "--reduced-motion")))
+                throw new ArgumentException($"{mode} requires a separate fresh Debug random city.");
+            if (caveScoutingSmoke && !arguments.Contains("--seed")) config = config with { Seed = 1 };
+            config = config.WithSettlementDefaults();
+        }
+        if (config.StandardHousingPilot && (load || config.Scenario != CityScenario.Random || heroPlayground ||
+            debugStarter || debugSettlement || debugSiege || quaterniusTrial || depthComparison))
+            throw new ArgumentException("--standard-housing-pilot requires a new normal random settlement, not a playground or preset.");
+        if (config.StandardHousingPilot && arguments.Any(argument => argument.StartsWith("--", StringComparison.Ordinal) &&
+            argument.EndsWith("-test", StringComparison.Ordinal) &&
+            argument is not ("--standard-housing-smoke-test" or "--cave-smoke-test" or "--cave-scouting-smoke-test")))
+            throw new ArgumentException("Use --standard-housing-smoke-test separately from other diagnostics.");
+        if (quaterniusModeSpecified && !quaterniusTrial)
+            throw new ArgumentException("--quaternius-house-mode requires the isolated Quaternius house trial.");
+        if (quaterniusPopulated && !quaterniusTrial)
+            throw new ArgumentException("--quaternius-house-populated requires the isolated Quaternius house trial.");
+        if (quaterniusSmoke && heroWalkingSmoke)
+            throw new ArgumentException("Choose separate imported-house or walking diagnostics.");
+        if (quaterniusTrial && (!CityGame.DebugToolsAvailable || load || dump ||
+            config.Scenario != CityScenario.Random || debugStarter || debugSettlement || debugSiege ||
+            buildingSmokeTest || perspectiveSmokeTest || perspectivePerformanceTest || heroSmokeTest ||
+            heroPerformanceTest || heroLadderSmokeTest || heroRangedSmokeTest || residenceSmokeTest ||
+            civicArtworkSmokeTest || buildingMeshSmokeTest || cameraPerformanceTest || wholeMapCacheTest ||
+            minimapJumpTest || minimapTraversalTest || haloScrollTest || recentRegionTest ||
+            persistentResidencyTest || settlementSmokeTest || worldScaleSmokeTest || interfaceSmokeTest ||
+            garrisonSmokeTest || footpathArtworkSmokeTest || wallNetworkSmokeTest || milestoneSmokeTest ||
+            woodlotSmokeTest || placementSmokeTest || depthComparison))
+            throw new ArgumentException("The Quaternius house trial requires a separate Debug playground without loading a save.");
+        if (heroOptIn && load)
+            throw new ArgumentException("Enable the hero prototype before founding, not when loading an existing city.");
+        if ((heroPerformanceTest || heroSmokeTest) && load && string.IsNullOrWhiteSpace(loadPath))
+            throw new ArgumentException("Hero checkpoint benchmarks require an explicit --load path.");
+        if (heroScoutingPerformanceTest)
+        {
+            if (load || config.Scenario != CityScenario.Random)
+                throw new ArgumentException("--hero-scouting-performance-test requires a fresh random city.");
+            config = config.WithSettlementDefaults();
+        }
+        if (heroPeacetimePerformanceTest && !load)
+            throw new ArgumentException("Peacetime hero profiling requires an explicit --load checkpoint.");
+        if (heroRangedLoadouts && !heroPerformanceTest)
+            throw new ArgumentException("--hero-ranged-loadouts requires a hero performance diagnostic.");
+        if (bakedBuildingMeshes && (!CityGame.DebugToolsAvailable ||
+            !(perspectivePerformanceTest || perspectiveSmokeTest || heroPerformanceTest || buildingMeshSmokeTest ||
+                residenceSmokeTest || civicArtworkSmokeTest)))
+            throw new ArgumentException("--baked-building-meshes requires a Debug renderer diagnostic.");
+        if (timberDetailsSpecified && (!CityGame.DebugToolsAvailable ||
+            !(perspectivePerformanceTest || perspectiveSmokeTest || heroPerformanceTest || buildingMeshSmokeTest ||
+                residenceSmokeTest || civicArtworkSmokeTest)))
+            throw new ArgumentException("--timber-detail-mode requires a Debug renderer diagnostic.");
+        if (buildingMeshSmokeTest && (!CityGame.DebugToolsAvailable || load || dump ||
+            config.Scenario != CityScenario.Random || config.MapWidth < 320 || config.MapHeight < 320 ||
+            buildingSmokeTest || perspectiveSmokeTest || heroPlayground || cameraPerformanceTest ||
+            wholeMapCacheTest || minimapJumpTest || minimapTraversalTest || settlementSmokeTest ||
+            worldScaleSmokeTest || interfaceSmokeTest || garrisonSmokeTest || footpathArtworkSmokeTest ||
+            wallNetworkSmokeTest || milestoneSmokeTest || woodlotSmokeTest || placementSmokeTest ||
+            haloScrollTest || recentRegionTest || persistentResidencyTest || depthComparison))
+            throw new ArgumentException("--building-mesh-smoke-test requires a separate Debug random-map diagnostic at least 320x320.");
+        bool normalSettlement = !load && !smokeTest && !heroPlayground && config.Scenario == CityScenario.Random &&
+            !debugStarter && !debugSettlement && !debugSiege && !dump && !depthComparison && mediumCheckpointsPath is null;
+        if (noHero && config.HeroPrototype || legacyHousing && config.StandardHousingPilot)
+            throw new ArgumentException("Choose either the standard feature or its opt-out, not both.");
+        if ((noHero || legacyHousing) && !normalSettlement && !help)
+            throw new ArgumentException("--no-hero and --legacy-housing require a new normal settlement, not a save, scenario or diagnostic.");
+        if (normalSettlement) config = legacyHousing
+            ? config.WithSettlementDefaults(hero: !noHero, fullSizeHousing: false)
+            : config.WithHallEconomy(hero: !noHero);
+        if (debugSiege && !cameraPerformanceTest && !minimapTraversalTest)
+            config = config with { HeroPrototype = true, HallMaterialEconomy = true, HallAssaults = true, StandardHousingPilot = true };
+        if (!load && !smokeTest && !heroPlayground && !debugStarter && !depthComparison && mediumCheckpointsPath is null &&
+            !quaterniusTrial && !quaterniusBowTrial)
+            config = config.WithLateRoads();
         return new(config, smokeTest, capturePath)
         {
+            QuaterniusHouseTrial = quaterniusTrial, QuaterniusHouseSmokeTest = quaterniusSmoke,
+            QuaterniusHousePopulated = quaterniusPopulated,
+            StandardHousingSmokeTest = standardHousingSmoke,
+            CaveSmokeTest = caveSmoke,
+            CaveScoutingSmokeTest = caveScoutingSmoke,
+            HeroWalkingSmokeTest = heroWalkingSmoke,
+            QuaterniusHouseMode = quaterniusMode,
+            BakedBuildingMeshes = bakedBuildingMeshes, BuildingMeshSmokeTest = buildingMeshSmokeTest,
+            TimberDetails = timberDetails,
+            HeroPlayground = heroPlayground, HeroSmokeTest = heroSmokeTest, HeroPerformanceTest = heroPerformanceTest,
+            QuaterniusBowTrial = quaterniusBowTrial, QuaterniusBowSmokeTest = quaterniusBowSmoke,
+            ResidenceSmokeTest = residenceSmokeTest,
+            CivicArtworkSmokeTest = civicArtworkSmokeTest,
+            HeroLadderSmokeTest = heroLadderSmokeTest,
+            HeroRangedSmokeTest = heroRangedSmokeTest,
+            HeroPeacetimePerformanceTest = heroPeacetimePerformanceTest,
+            HeroScoutingPerformanceTest = heroScoutingPerformanceTest,
+            HeroRangedLoadouts = heroRangedLoadouts,
             Load = load, LoadPath = loadPath, Help = help, DumpMap = dump, FramesPerSecond = fps, ReducedMotion = reducedMotion,
             RenderQuality = renderQuality,
             BuildingSmokeTest = buildingSmokeTest,
+            HarvestSmokeTest = harvestSmokeTest,
+            WaterSmokeTest = waterSmokeTest,
             MilestoneSmokeTest = milestoneSmokeTest,
             WoodlotSmokeTest = woodlotSmokeTest,
             PlacementSmokeTest = placementSmokeTest,

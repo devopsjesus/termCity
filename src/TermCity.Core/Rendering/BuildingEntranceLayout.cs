@@ -25,6 +25,8 @@ public static class BuildingEntranceLayout
     {
         float width = rotation % 2 == 0 ? area.Width : area.Height;
         float depth = rotation % 2 == 0 ? area.Height : area.Width;
+        if (type.Name == "Town Well")
+            return Math.Min(1, Math.Min(width / 3, depth / 3));
         return Math.Min(type.ModelScale, Math.Min(width / type.ModelWidth, depth / type.ModelDepth));
     }
 
@@ -38,11 +40,12 @@ public static class BuildingEntranceLayout
         return center;
     }
 
-    public static IReadOnlyList<ModelEntrance> Model(BuildingType type, int width, int depth, Pos anchor)
+    public static IReadOnlyList<ModelEntrance> Model(BuildingType type, int width, int depth, Pos anchor, float modelScale = 1)
     {
         var body = Body(width, depth, type.Level);
         ModelEntrance Entry(float z, float y, float span, BuildingAccessKind kind = BuildingAccessKind.Door) =>
             new(new(0, y, z), Vector2.UnitY, span, kind);
+        if (type.StandardHousePilot) return [StandardHouseLayout.Entrance(modelScale)];
         if (type.Zone == ZoneType.Residential)
             return [HouseAppearance.At(type, anchor.X, anchor.Y).EntranceOnPlot(width, depth, type.Level)];
         if (type.Zone is ZoneType.Commercial or ZoneType.Industrial)
@@ -50,10 +53,14 @@ public static class BuildingEntranceLayout
         if (type.Name == "Woodlot") return [WoodlotArtwork.Entrance(width, depth)];
         if (type.Name is "Archer Barracks" or "Guard Post")
             return [Entry(body.Depth * .35f, BuildingDetailLayout.HalfTimberBeamHeight, BuildingDetailLayout.DoorWidth)];
+        if (type.Name == "Motte and Bailey")
+            return new[] { -1, 1 }.Select(side => new ModelEntrance(
+                new(side * (body.Width / 2 + .10f), HallArtwork.Floor, 0),
+                Vector2.UnitX * side, HallArtwork.GateWidth(modelScale), BuildingAccessKind.Gate)).ToArray();
         if (type.Service == ServiceKind.Defence || type.Name == "Gaol")
             return [Entry(body.Depth / 2 + GateFrontOffset, .02f, GateWidth, BuildingAccessKind.Gate)];
         if (type.Name == "Town Well")
-            return [Entry(.29f, 0, .30f, BuildingAccessKind.PublicSpace)];
+            return [Entry(1.05f, 0, .90f, BuildingAccessKind.PublicSpace)];
         if (type.Name == "Market Cross")
             return [Entry(.28f, 0, .30f, BuildingAccessKind.PublicSpace)];
         if (type.IsMonument)
@@ -78,7 +85,7 @@ public static class BuildingEntranceLayout
         int width = Math.Max(1, (int)((rotation % 2 == 0 ? area.Width : area.Height) / scale));
         int depth = Math.Max(1, (int)((rotation % 2 == 0 ? area.Height : area.Width) / scale));
         var center = Center(map, area, type);
-        return Model(type, width, depth, new(area.X, area.Y)).Select(model =>
+        return Model(type, width, depth, new(area.X, area.Y), scale).Select(model =>
         {
             var offset = Rotate(new(model.Threshold.X, model.Threshold.Z), rotation) * scale;
             var threshold = center + new Vector3(offset.X, model.Threshold.Y * scale, offset.Y);
@@ -115,6 +122,7 @@ public static class BuildingEntranceLayout
         var result = new List<EntranceAccess>();
         foreach (var entrance in ForBuilding(map, area, type))
         {
+            if (type.StandardHousePilot && map.DoorExplicitlyClosed(owner, 0)) continue;
             bool vertical = entrance.Direction.X == 0;
             float along = vertical ? entrance.Boundary.X : entrance.Boundary.Y;
             int minimum = Math.Max(vertical ? area.X : area.Y, (int)MathF.Floor(along - entrance.Width / 2));

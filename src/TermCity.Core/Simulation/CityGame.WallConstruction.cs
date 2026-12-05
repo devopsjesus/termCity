@@ -9,6 +9,7 @@ public sealed record WallRunPlan(Vector2 Start, Vector2 End, IReadOnlyList<(Vect
     double Length, int Cost, string? Error, bool Gate = false)
 {
     public IReadOnlyList<Vector2> Towers { get; init; } = [];
+    public Materials MaterialCost { get; init; }
     public bool Valid => Error is null && Length > WallNetwork.Tolerance;
 }
 
@@ -94,6 +95,9 @@ public sealed partial class CityGame
             return Fail("Keep walls and their future upgrades inside the map clearance.");
         var material = state.UpgradeTargetMaterial ?? state.Material;
         var candidate = new WallComponent { Start = start, End = end, IsGate = gate, BuiltMaterial = material };
+        if (Hero is { Incapacitated: false } hero &&
+            WallDamageLayout.ContainsFootprint(candidate, hero.X, hero.Z, HeroState.Radius))
+            return Fail("Move the founder clear of the wall corridor first.");
         int left = Math.Max(0, (int)MathF.Floor(Math.Min(start.X, end.X) - 3));
         int top = Math.Max(0, (int)MathF.Floor(Math.Min(start.Y, end.Y) - 3));
         int right = Math.Min(Map.Width - 1, (int)MathF.Ceiling(Math.Max(start.X, end.X) + 3));
@@ -141,8 +145,11 @@ public sealed partial class CityGame
                 Map.HasRoad(p.X, p.Y) || Network.RoadOverlapsCell(Map.Index(p.X, p.Y))))
                 return Fail("The corner or junction tower needs a clear five-cell footprint. Move the junction.");
         }
-        return new WallRunPlan(start, end, spans, newLength, cost, Money < cost ? $"This run costs {cost:N0} gold." : null, gate)
-            { Towers = towerSites };
+        var quote = PricePlacement(1, cost, 0, stoneHeavy: material != WallMaterial.Wood);
+        return new WallRunPlan(start, end, spans, newLength, quote.Cost,
+            Config.HallMaterialEconomy ? PlacementFundingError(quote, "Wall construction") :
+                Money < cost ? $"This run costs {cost:N0} gold." : null, gate)
+            { Towers = towerSites, MaterialCost = quote.MaterialCost };
     }
 
     public WallRunPlan PlanGate(Vector2 center, float angle)
@@ -238,7 +245,8 @@ public sealed partial class CityGame
             var cell = new Pos((int)point.X, (int)point.Y);
             foreach (var p in new CellRect(cell.X - 2, cell.Y - 2, 5, 5).Cells()) ClearFeature(p.X, p.Y);
         }
-        Money -= plan.Cost;
+        var quote = new Quote(1, plan.Cost, 0) { MaterialCost = plan.MaterialCost };
+        SpendPlacement(quote);
         Map.InvalidateTravel();
         double mutation = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -249,7 +257,7 @@ public sealed partial class CityGame
         double territory = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         SiegeChanged?.Invoke();
         LastWallRunTimings = new(validation, mutation, notification, territory);
-        return ActionResult.Ok($"Built {(gate ? "gate" : "wall run")} for {plan.Cost:N0} gold.", plan.Cost);
+        return ActionResult.Ok($"Built {(gate ? "gate" : "wall run")} for {PlacementPrice(quote)}.", plan.Cost);
     }
 
     private IReadOnlyList<Vector2> JunctionTowerSites(SettlementState state, WallNetworkSpan[] spans,
@@ -275,9 +283,9 @@ public sealed partial class CityGame
         foreach (var point in nodes.Distinct())
         {
             if (!WorldScale.HasDryTowerFootprint(Map, point)) continue;
-            if (state.Walls.Any(w => w.IsTower && Vector2.Distance(w.Center, point) < WorldScale.TowerWidth + .1f ||
-                w.IsGate && Vector2.Distance(w.Center, point) < (WorldScale.GateWidth + WorldScale.TowerWidth) / 2)) continue;
-            if (result.Any(other => Vector2.Distance(other, point) < WorldScale.TowerWidth + .1f)) continue;
+            if (!WorldScale.TowerSiteClear(point, state.Walls.Where(w => w.IsTower).Select(w => w.Center).Concat(result),
+                state.Walls.Where(w => w.IsGate).Select(w => (w.Start ?? w.Center - w.Tangent * WorldScale.GateWidth / 2,
+                    w.End ?? w.Center + w.Tangent * WorldScale.GateWidth / 2)))) continue;
             var directions = spans.Where(s => WallNetwork.PointSegmentDistance(point, s.A, s.B) < .001f)
                 .SelectMany(s => new[] { s.A - point, s.B - point }).Where(d => d.LengthSquared() > .0001f)
                 .Select(Vector2.Normalize).ToArray();

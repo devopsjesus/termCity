@@ -223,6 +223,13 @@ public partial class Main
     private static FontFile LoadBundledFont()
     {
         const string path = "res://Assets/DejaVuSansMono.ttf";
+        if (!Godot.FileAccess.FileExists(path))
+        {
+            var imported = ResourceLoader.Load<FontFile>(path);
+            if (imported is null || imported.Data.Length == 0)
+                throw new IOException($"Could not load the bundled map font resource at {path}.");
+            return imported;
+        }
         byte[] data = Godot.FileAccess.GetFileAsBytes(path);
         if (data.Length == 0)
         {
@@ -403,6 +410,7 @@ public partial class Main
         _panel = new CityPanel { Session = Session, ZoomBy = delta => Map.ZoomBy(delta),
             TiltMap = Map.TiltMap, RotateMap = Map.RotateMap,
             JumpFromMinimap = Map.JumpFromMinimap,
+            HeroLookYaw = () => Map.Perspective?.HeroLookYaw ?? _heroYaw,
             CameraOrientation = () => Map.PerspectiveEnabled && Map.Perspective is { } camera
                 ? camera.PresentedOrientation : null,
             CameraFootprint = () => Map.PerspectiveEnabled && Map.Perspective is { } camera
@@ -472,7 +480,7 @@ public partial class Main
         _modalShield = new Control { Visible = false, MouseFilter = MouseFilterEnum.Stop };
         _modalShield.GuiInput += input =>
         {
-            if (Session.Prompt?.Title == "TermCity guide" &&
+            if ((Session.Prompt?.Title == "TermCity guide" || Session.Prompt?.IsActionOnly == true) &&
                 input is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } guideClick &&
                 !_modal.GetGlobalRect().HasPoint(guideClick.GlobalPosition))
             {
@@ -574,37 +582,31 @@ public partial class Main
         _hudWeek.AddThemeColorOverride("font_color", new Color(clockPaused ? "#ffe066" : "#70d7ff"));
         _hudSpeed.Text = Fmt.SpeedLabel(game.Speed);
         _hudSpeed.TooltipText = $"{game.Speed} speed ({_hudSpeed.Text}); 1/2/3 change speed";
-        _hudPopulation.Text = $"POP {game.Stats.Population:N0}";
-        _hudStats.Text = Fmt.CompactMoney(game.Money) +
+        _hudPopulation.Text = game.Config.HallAssaults && game.Settlement is { HallHealth: < SettlementState.HallMaxHealth } hall
+            ? $"HALL [{new string('=', (int)Math.Ceiling(hall.HallHealth * 6 / SettlementState.HallMaxHealth)).PadRight(6, '.')}]"
+            : game.Config.HallMaterialEconomy ? $"HALL {game.HallTier}" : $"POP {game.Stats.Population:N0}";
+        _hudStats.Text = game.Config.HallMaterialEconomy
+            ? $"W {game.Stockpile.Wood} | S {game.Stockpile.Stone} | {game.Workers}/{game.WorkerCapacity}"
+            : Fmt.CompactMoney(game.Money) +
             (game.Config.FullRules ? $" [{(game.Finance.Net > 0 ? "+" : "")}{Fmt.CompactMoney(game.Finance.Net)}]" : "") +
             (game.Money <= 0 ? " | COFFERS EMPTY" : "");
-        _hudStats.Modulate = game.Money <= 0 ? new Color("#ff7777") : new Color("#88ee99");
+        _hudStats.Modulate = !game.Config.HallMaterialEconomy && game.Money <= 0 ? new Color("#ff7777") : new Color("#88ee99");
         FitHeaderFonts();
         UpdateMenuSizeControls();
         long inspectorStarted = _options.CameraPerformanceTest ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-        string cellInfo = Session.SelectedEnemySummary ?? (Session.HasCursor ? CellInspector.Summary(game, Session.Cursor,
-            Map.PerspectiveEnabled ? Map.Perspective?.SelectedSurfacePoint(Session.Cursor) : null) : "Press F1 for HELP");
+        string cellInfo = Session.HasCursor ? $"Inspect: {CellInspector.Location(game, Session.Cursor)}" : "";
         bool gameMenu = Session.Prompt?.Title == GameDialogTitle;
-        if (Session.Selection is { Area: > 1 } selection)
-            cellInfo += $" | Selection {selection.Width}x{selection.Height} ({selection.Area} cells)";
-        _status.Text = gameMenu ? $"Seed {game.Config.Seed} | {game.Map.Width}x{game.Map.Height}" : Session.InputDebug
+        _status.Text = Session.InputDebug
             ? $"{_lastInput} | loop {Session.LoopGapMs} ms, worst {Session.LoopWorstGapMs} ms"
-            : Session.MessageVisible ? (Session.HasCursor || Session.SelectedEnemy is not null
-                ? $"{cellInfo} | {Session.Message}" : Session.Message) : cellInfo;
-        _status.TooltipText = _status.Text;
-        var buildingStatus = Session.HasCursor ? CellInspector.Status(game, Session.Cursor) : null;
-        _status.Modulate = gameMenu ? Colors.White : Session.MessageVisible && Session.MessageKind is MessageKind.Error or MessageKind.Warning
-            ? Session.MessageKind switch
-        {
-            MessageKind.Error => new Color("#ff7777"),
-            MessageKind.Warning => new Color("#ffe066"),
-            _ => Colors.White,
-        } : buildingStatus is { } status ? ToColor(status.Color) : Colors.White;
+            : cellInfo;
+        _status.TooltipText = Session.InputDebug || !Session.HasCursor ? _status.Text :
+            CellInspector.Summary(game, Session.Cursor, Map.Perspective?.SelectedSurfacePoint(Session.Cursor));
+        _status.Modulate = Colors.White;
         string? placementError = Session.FixedPlacementError;
         _placementStatus.Text = placementError ?? Session.FixedPlacementWarning ?? "";
         _placementStatus.Modulate = placementError is not null ? new Color("#ff7777") : new Color("#ffe066");
         _placementStatus.TooltipText = _placementStatus.Text;
-        _placementStatus.Visible = Session.FixedPlacementToolActive && _placementStatus.Text.Length > 0;
+        _placementStatus.Visible = false;
         _savePathLabel.Visible = gameMenu || Session.Prompt?.IsSaveDialog == true;
         if (_options.CameraPerformanceTest)
             CameraInspectorMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(inspectorStarted).TotalMilliseconds;
@@ -635,11 +637,10 @@ public partial class Main
         if (!ConstructionMenuVisible || _constructionChoices.Length == 0 ||
             _constructionChoices[_constructionIndex].Building is null)
         {
-            _peasantStatus.Text = need?.Text ?? "";
+            _peasantStatus.Text = need is null ? "" : $"Petition: {need.Text}";
             _peasantStatus.TooltipText = need is null ? "" : $"{need.Text}\n\n{need.Hint}";
             _peasantStatus.Modulate = need is null ? Colors.White : ToColor(need.Color);
-            _peasantStatus.Visible = need is not null && !_savePathLabel.Visible &&
-                !_placementStatus.Visible && !Session.InputDebug && Session.Prompt is null;
+            _peasantStatus.Visible = false;
         }
         if (!_savePathLabel.Visible) _modalShield.TooltipText = "";
         if (_options.CameraPerformanceTest)
@@ -654,10 +655,10 @@ public partial class Main
         _panel.Refresh();
         if (_options.CameraPerformanceTest)
             CameraPanelMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(panelStarted).TotalMilliseconds;
-        if (_modal.Visible)
+        if (_modal.Visible && _modalError is { } modalError)
         {
-            _modalError.Text = Session.MessageVisible && Session.MessageKind == MessageKind.Error ? Session.Message : "";
-            _modalError.Visible = _modalError.Text.Length > 0;
+            modalError.Text = Session.MessageVisible && Session.MessageKind == MessageKind.Error ? Session.Message : "";
+            modalError.Visible = modalError.Text.Length > 0;
         }
     }
 
@@ -683,7 +684,7 @@ public partial class Main
             var color = ToColor(status.Color);
             if (_peasantStatus.Modulate != color) _peasantStatus.Modulate = color;
         }
-        _peasantStatus.Visible = !Session.InputDebug && !_savePathLabel.Visible && !_placementStatus.Visible;
+        _peasantStatus.Visible = false;
     }
 
     internal void FitHeaderFonts()
@@ -735,7 +736,9 @@ public partial class Main
             if (label == _hudCalendar || label == _hudWeek)
                 label.TooltipText = label.Text;
             else if (label == _hudPopulation) label.TooltipText = label.Text;
-            else if (label == _hudStats) label.TooltipText = $"{label.Text}\n{Fmt.Money(Session.Game.Money)}" +
+            else if (label == _hudStats) label.TooltipText = Session.Game.Config.HallMaterialEconomy
+                ? $"{Session.Game.Stockpile}\nWorkers {Session.Game.Workers}/{Session.Game.WorkerCapacity}\nOpen hall and materials"
+                : $"{label.Text}\n{Fmt.Money(Session.Game.Money)}" +
                 (Session.Game.Config.FullRules ? $" [{(Session.Game.Finance.Net > 0 ? "+" : "")}{Fmt.Money(Session.Game.Finance.Net)}]" : "") +
                 "\nOpen economy / budget";
             if (label == _hud) continue;

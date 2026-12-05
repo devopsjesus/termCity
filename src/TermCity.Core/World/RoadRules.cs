@@ -12,6 +12,9 @@ public static class RoadRules
     /// <summary>Junctions must be at least this many cells apart (Chebyshev distance).</summary>
     public const int JunctionSpacing = 2;
 
+    /// <summary>Maximum rise per horizontal world-space unit for new road construction.</summary>
+    public const float MaximumGrade = .20f;
+
     private static readonly (int X, int Y)[] Around = [(-1, 0), (1, 0), (0, -1), (0, 1)];
 
     /// <summary>

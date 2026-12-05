@@ -348,9 +348,14 @@ public partial class PerspectiveCity
     internal async Task AwaitFootpathMesh()
     {
         ThrowPathPageFailure();
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         await AwaitCameraPaths();
+        _cameraReadinessMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        started = System.Diagnostics.Stopwatch.GetTimestamp();
         await AwaitObjectStreaming();
+        _objectReadinessMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         ThrowPathPageFailure();
+        started = System.Diagnostics.Stopwatch.GetTimestamp();
         while (PathWorkPending)
         {
             ThrowPathPageFailure();
@@ -360,8 +365,11 @@ public partial class PerspectiveCity
             ApplyPathMesh();
             if (PathWorkPending) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         }
+        _pathReadinessMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        started = System.Diagnostics.Stopwatch.GetTimestamp();
         while (MinimapJumpPending)
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        _jumpReadinessMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
 
     internal int DoorApproachTrianglesDrawn { get; private set; }

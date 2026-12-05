@@ -72,6 +72,7 @@ public sealed partial class SettlementState
         _defenderPathCells.Clear();
         _defenderPathEdges.Clear();
         _defenderInteriorCells.Clear();
+        _defenderStaticReachability.Clear();
         _defenderWalkHeights.Clear();
         _archerRangePosts.Clear();
         _archerReachability.Clear();
@@ -121,7 +122,7 @@ public sealed partial class SettlementState
         var preferred = new Vector2(tower.Tangent.Y, -tower.Tangent.X) * WallDamageLayout.ExteriorSide(tower);
         var candidates = new List<(Vector2 Position, Vector2 Inward)>();
         foreach (var direction in new[] { preferred, -preferred, tower.Tangent, -tower.Tangent })
-            foreach (float shift in new[] { 0f, .8f, -.8f })
+            foreach (float shift in new[] { 0f, .8f, -.8f, 1.2f, -1.2f })
             {
                 var across = new Vector2(-direction.Y, direction.X);
                 var position = tower.Center + direction * (WallDamageLayout.Depth(tower) / 2 +
@@ -133,12 +134,25 @@ public sealed partial class SettlementState
                     !GroundBlocked(landing))
                     candidates.Add((position, direction));
             }
-        var best = candidates.OrderBy(candidate =>
+        var clear = candidates.Where(candidate => LadderCorridorClear(tower,
+            candidate.Position + candidate.Inward * WallDamageLayout.LadderClimberOffset,
+            WorldScale.HumanRadius + .04f)).ToArray();
+        var best = (clear.Length > 0 ? clear.AsEnumerable() : candidates).OrderBy(candidate => Math.Abs(Vector2.Dot(candidate.Position - tower.Center,
+            new Vector2(-candidate.Inward.Y, candidate.Inward.X)))).ThenBy(candidate =>
             Vector2.DistanceSquared(candidate.Position, root)).Select(candidate =>
                 ((Vector2 Position, Vector2 Inward)?)candidate).FirstOrDefault();
         _groundLadders[tower.Id] = best;
         return best;
     }
+
+    internal bool LadderCorridorClear(WallComponent tower, Vector2 landing, float radius) =>
+        !WallList.Any(other => other.Id != tower.Id && other.Health > 0 &&
+            Enumerable.Range(0, 8).Any(i =>
+            {
+                float angle = i * MathF.Tau / 8;
+                var edge = landing + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * radius;
+                return WallDamageLayout.ContainsWalkway(other, edge.X, edge.Y);
+            }));
 
     public float WallExteriorSide(WallComponent wall, IReadOnlyList<IReadOnlyList<Vector2>>? proposedEnclosures = null)
     {
@@ -169,7 +183,8 @@ public sealed partial class SettlementState
         foreach (var wall in WallList)
         {
             if (wall.JunctionTower) continue;
-            bool gate = wall.IsGate || wall.IsGateWing;
+            bool gate = (wall.IsGate || wall.IsGateWing) &&
+                (wall.SharedSection ?? wall).GateOpen != false;
             if (wall.Start is { } a && wall.End is { } b)
             {
                 yield return new(wall.Id * 4, a, b, gate, wall.BlocksEnclosure);
@@ -231,6 +246,7 @@ public sealed partial class SettlementState
 
     public bool GroundBlocked(Vector2 point, double radius = WorldScale.HumanRadius, bool allowGates = true)
     {
+        if (CaveGroundBlocked(point, radius)) return true;
         EnsureWallSpatial();
         var first = new Pos((int)MathF.Floor(point.X - (float)radius), (int)MathF.Floor(point.Y - (float)radius));
         var last = new Pos((int)MathF.Floor(point.X + (float)radius), (int)MathF.Floor(point.Y + (float)radius));
@@ -253,6 +269,19 @@ public sealed partial class SettlementState
 
     public bool CanWalk(Vector2 a, Vector2 b)
     {
+        if (Cave is { } cave)
+        {
+            var area = cave.Reservation;
+            if (Math.Max(a.X, b.X) + WorldScale.HumanRadius >= area.X &&
+                Math.Min(a.X, b.X) - WorldScale.HumanRadius <= area.Right + 1 &&
+                Math.Max(a.Y, b.Y) + WorldScale.HumanRadius >= area.Y &&
+                Math.Min(a.Y, b.Y) - WorldScale.HumanRadius <= area.Bottom + 1)
+            {
+                int samples = Math.Max(1, (int)Math.Ceiling(Vector2.Distance(a, b) * 8));
+                for (int sample = 0; sample <= samples; sample++)
+                    if (CaveGroundBlocked(Vector2.Lerp(a, b, (float)sample / samples), WorldScale.HumanRadius)) return false;
+            }
+        }
         EnsureWallSpatial();
         var first = new Pos((int)MathF.Floor(a.X), (int)MathF.Floor(a.Y));
         var last = new Pos((int)MathF.Floor(b.X), (int)MathF.Floor(b.Y));
@@ -339,13 +368,21 @@ public sealed partial class SettlementState
         => ReachableLand(game.Map, proposed);
 
     internal HashSet<Pos> ReachableLand(GameMap map, CellRect? proposed = null)
+        => ReachableLandFrom(map, WallList.Where(w => w.IsGate && w.Health > 0).Select(w => w.Cell), proposed);
+
+    internal HashSet<Pos> ResidentReachableLand(GameMap map) =>
+        ReachableLandFrom(map, map.BuildingFootprints.Values
+            .Where(area => Bounds.Contains(new(area.X, area.Y)) && map.BuildingAt(area.X, area.Y)!.SeatRank > 0)
+            .SelectMany(area => BuildingEntranceLayout.Accesses(map, area))
+            .Select(access => map.PosOf(access.Start)));
+
+    private HashSet<Pos> ReachableLandFrom(GameMap map, IEnumerable<Pos> sources, CellRect? proposed = null)
     {
         var bounds = WallBounds;
         bool Passable(Pos p) => map.InBounds(p) && TravelRoutes.Walkable(map, map.Index(p.X, p.Y)) &&
             proposed?.Contains(p) != true && map.BuildingAt(p.X, p.Y) is null &&
             !GroundBlocked(new(p.X + .5f, p.Y + .5f));
-        var starts = WallList.Where(w => w.IsGate && w.Health > 0).Select(w => w.Cell)
-            .Where(Passable).Distinct().ToArray();
+        var starts = sources.Where(Passable).Distinct().ToArray();
         var reached = new HashSet<Pos>(starts);
         var queue = new Queue<Pos>(starts);
         int left = Math.Max(0, bounds.X - 4), top = Math.Max(0, bounds.Y - 4);

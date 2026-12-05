@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using TermCity.Core.Simulation;
 
 namespace TermCity.Core.Rendering;
@@ -12,20 +13,21 @@ public static class FootpathReliefMesh
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(boundaryDistance);
-        var faces = new List<FootpathReliefTriangle>();
         var lifts = new Dictionary<Vector3, float>();
+        Span<Vector3> ring = stackalloc Vector3[7];
+        int accepted = 0;
         foreach (var face in source)
         {
             float minimum = Math.Min(face.A.Y, Math.Min(face.B.Y, face.C.Y));
             float maximum = Math.Max(face.A.Y, Math.Max(face.B.Y, face.C.Y));
             if (maximum - minimum > TravelRoutes.MaximumFootpathStep) continue;
-            var center = (face.A + face.B + face.C) / 3;
-            var ring = new[] { face.A, (face.A + face.B) / 2, face.B, (face.B + face.C) / 2, face.C, (face.C + face.A) / 2 };
-            foreach (var point in ring.Append(center))
+            accepted++;
+            FillRing(face, ring);
+            foreach (var point in ring)
             {
                 float remaining = Math.Max(0, TravelRoutes.MaximumFootpathStep - (point.Y - minimum) - .00001f);
-                float lift;
-                if (!lifts.TryGetValue(point, out lift))
+                ref float lift = ref CollectionsMarshal.GetValueRefOrAddDefault(lifts, point, out bool exists);
+                if (!exists)
                 {
                     float edge = boundaryDistance(new(point.X, point.Z));
                     if (!float.IsFinite(edge) || edge < 0)
@@ -33,12 +35,33 @@ public static class FootpathReliefMesh
                     float t = Math.Clamp(edge / FootpathArtwork.ShoulderWidth, 0, 1);
                     lift = FootpathArtwork.ReliefHeight * t * t * (3 - 2 * t);
                 }
-                lifts[point] = Math.Min(lift, remaining);
+                lift = Math.Min(lift, remaining);
             }
-            for (int i = 0; i < ring.Length; i++)
-                faces.Add(new(center, ring[i], ring[(i + 1) % ring.Length], face.Color));
         }
-        Vector3 Lift(Vector3 point) => point + Vector3.UnitY * (FootpathArtwork.SurfaceLift + lifts[point]);
-        return faces.Select(face => new FootpathReliefTriangle(Lift(face.A), Lift(face.B), Lift(face.C), face.Color)).ToArray();
+        var faces = new FootpathReliefTriangle[checked(accepted * 6)];
+        int next = 0;
+        foreach (var face in source)
+        {
+            float minimum = Math.Min(face.A.Y, Math.Min(face.B.Y, face.C.Y));
+            float maximum = Math.Max(face.A.Y, Math.Max(face.B.Y, face.C.Y));
+            if (maximum - minimum > TravelRoutes.MaximumFootpathStep) continue;
+            FillRing(face, ring);
+            for (int i = 0; i < ring.Length; i++)
+                ring[i] += Vector3.UnitY * (FootpathArtwork.SurfaceLift + lifts[ring[i]]);
+            for (int i = 0; i < 6; i++)
+                faces[next++] = new(ring[6], ring[i], ring[(i + 1) % 6], face.Color);
+        }
+        return faces;
+    }
+
+    private static void FillRing(FootpathReliefTriangle face, Span<Vector3> ring)
+    {
+        ring[0] = face.A;
+        ring[1] = (face.A + face.B) / 2;
+        ring[2] = face.B;
+        ring[3] = (face.B + face.C) / 2;
+        ring[4] = face.C;
+        ring[5] = (face.C + face.A) / 2;
+        ring[6] = (face.A + face.B + face.C) / 3;
     }
 }

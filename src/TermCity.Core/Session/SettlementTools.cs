@@ -57,6 +57,18 @@ public sealed partial class GameSession
         FollowCursor();
     }
 
+    public bool ResetSettlementPlacementCorner()
+    {
+        if (!SettlementToolActive || _settlementAnchor is null) return false;
+        _settlementAnchor = null;
+        Anchor = null;
+        Selection = null;
+        _selectionOrigin = null;
+        RefreshSettlementPlacement();
+        SelectionChanged?.Invoke();
+        return true;
+    }
+
     private void RefreshSettlementPlacement()
     {
         var bounds = CellRect.FromCorners(_settlementAnchor ?? Cursor, Cursor);
@@ -72,6 +84,9 @@ public sealed partial class GameSession
     {
         var definition = WallDefenses.Get(kind);
         if (Game.Settlement is null) return "Found a Motte and Bailey before mounting defenses.";
+        if (Game.Config.HallMaterialEconomy)
+            return Game.ProgressionGateError(definition.RequiredPopulation) ??
+                Game.CatalogFundingError(definition.Cost, definition.Name);
         if (Math.Max(Game.HighestPopulation, Game.HighestMilestone) < definition.RequiredPopulation)
             return $"{definition.Name} unlocks at {definition.RequiredPopulation:N0} souls.";
         return Game.Money < definition.Cost ? $"{definition.Name} costs {Fmt.Money(definition.Cost)}." : null;
@@ -148,7 +163,9 @@ public sealed partial class GameSession
             {
                 BeginSettlementPlacement();
                 if (SettlementToolActive) ClosePrompt();
-            }, ["Found", "Two corners; automatic walls, towers, gate, homes and jobs"]),
+            }, ["Found", Game.Config.HallMaterialEconomy ? "Two corners; keep the hall, gate and repair approaches clear." : Game.Config.StandardHousingPilot
+                ? "Two corners; 64x64 is comfortable. Smaller sites must fit starters, two full-size home plots and clear access."
+                : "Two corners; automatic walls, towers, gate, homes and jobs"]),
         };
         choices.Add(new("Extend walls", () => { BeginWallPlacement(); if (WallToolActive) ClosePrompt(); },
             ["Draw", "Connected straight runs at any angle; closed, connected districts can attract settlers"]));
@@ -159,27 +176,27 @@ public sealed partial class GameSession
         foreach (var kind in Enum.GetValues<WallDefenseKind>().Where(k => k != WallDefenseKind.None))
         {
             var definition = WallDefenses.Get(kind);
-            bool unlocked = Math.Max(Game.HighestMilestone, Game.HighestPopulation) >= definition.RequiredPopulation;
+            bool unlocked = Game.ProgressionGateError(definition.RequiredPopulation) is null;
             choices.Add(new(definition.Name, () =>
             {
                 PreviewWallDefense(kind);
                 if (WallDefenseToolActive) ClosePrompt();
-            }, [Fmt.Money(definition.Cost), unlocked
+            }, [Game.CatalogPrice(definition.Cost), unlocked
                 ? $"Damage {definition.Damage}; reload {definition.ReloadSeconds}s; maximum reach {definition.MinimumRange}-{definition.Range}"
-                : $"LOCKED: {definition.RequiredPopulation:N0} souls"],
+                : Game.ProgressionGateError(definition.RequiredPopulation)!],
                 ChoiceHelpContent.WallDefense(kind)));
         }
         choices.Add(new("Upgrade all walls", () => UpgradeWalls(),
-            ["Upgrade", "Wood -> stone (250) -> iron-reinforced stone (1,000 souls)"]));
+            ["Upgrade", Game.Config.HallMaterialEconomy ? "Stone at hall tier 3; reinforced stone at tier 5" : "Wood -> stone (250) -> iron-reinforced stone (1,000 souls)"]));
         choices.Add(new("Repair all walls", () => RepairWalls(),
-            ["Repair", "Restore damaged walls, towers and gate for gold"]));
+            ["Repair", Game.Config.HallMaterialEconomy ? "Restore walls, towers and gates with materials" : "Restore damaged walls, towers and gate for gold"]));
         foreach (var building in Game.Map.Content.Buildings.Where(b =>
             b.PlayerPlaceable && b.Service == ServiceKind.Defence && b.Name != "Motte and Bailey"))
             choices.Add(new(building.Name, () =>
             {
                 PreviewBuilding(building);
                 if (BuildingToolActive) ClosePrompt();
-            }, [Fmt.Money(building.Cost), SettlementState.RosterCapacity(building) > 0
+            }, [Game.CatalogPrice(building.Cost), Game.Config.HallMaterialEconomy ? CityProgression.BuildingLock(Game, building) : SettlementState.RosterCapacity(building) > 0
                 ? $"{SettlementState.RosterCapacity(building)} defenders; unlock {CityProgression.RequiredPopulation(building):N0} souls"
                 : $"Lord's seat; unlock {CityProgression.RequiredPopulation(building):N0} souls"]));
         choices.Add(new("Back", CancelPrompt, ["", "Return"]));
@@ -189,9 +206,13 @@ public sealed partial class GameSession
                 (settlement.UpgradeTargetMaterial is { } target ? $"Upgrading to {target}: {settlement.OverallUpgradeProgress:P0}. " : "") +
                 $"Wave {settlement.WaveNumber}; {settlement.Enemies.Count(g => g.Kind == SiegeEnemyKind.Goblin)} goblins, " +
                 $"{settlement.Enemies.Count(g => g.Kind == SiegeEnemyKind.Orc)} Orcs; {settlement.Defenders.Count} defenders; " +
-                $"next wave in {settlement.NextWaveSeconds:0}s.";
-        ShowPrompt("Garrison", status + "\nTowers and troops fight automatically. Repairs continue during combat; gold repairs are immediate. " +
-            "Recruit at 100 souls; Orcs appear from 250. Click/Shift-click defenders, right-click to command.",
+                $"{settlement.QueuedEnemyCount} still in the cave; next wave in {settlement.NextWaveSeconds:0}s." +
+                (settlement.Cave is { } cave ? $" Known cave at {cave.Mouth.X}, {cave.Mouth.Y}." : "") +
+                (settlement.CaveExitBlocked ? " Cave exit blocked: assault deferred, not relocated." : "");
+        ShowPrompt("Garrison", status + (Game.Config.HallMaterialEconomy
+            ? "\nRepairs spend materials. Hall upgrades unlock additional defenses."
+            : "\nTowers and troops fight automatically. Repairs continue during combat; gold repairs are immediate. " +
+              "Recruit at 100 souls; Orcs appear from 250. Click/Shift-click defenders, right-click to command."),
             choices, columns: ["COMPONENT", "COST / ACTION", "CAPABILITY"]);
     }
 

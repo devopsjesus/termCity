@@ -56,6 +56,10 @@ public partial class PerspectiveCity
 
     private void ClearTerrainRetention()
     {
+        _cachedRoadPreviewLayout = null;
+        _groundDependencyStamps.Clear();
+        _groundDependencyStamps.TrimExcess();
+        _groundDependencyStampEpoch = null;
         _terrainDestinations.Clear();
         _recentTerrainViews.Clear();
         _terrainPixels.Clear();

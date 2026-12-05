@@ -36,11 +36,13 @@ internal static class ScenarioSeeder
         PlaceUtility(game, ServiceKind.Water, PlannedDemand(game, ServiceKind.Water));
 
         double provision = Provision(game.Config.Scenario);
+        // Keep civic counts proportional to the number of full-size plots, not the number of logical cells.
+        int spacingScale = game.Map.Content.Buildings.ForZone(ZoneType.Residential)!.ModelScale;
         int offset = 0;
         foreach (var (name, spacing) in Network)
         {
             var type = game.Map.Content.Buildings.Get(name);
-            PlaceLattice(game, type, Math.Max(8, (int)Math.Round(spacing / provision)), offset += 7);
+            PlaceLattice(game, type, Math.Max(8, (int)Math.Round(spacing * spacingScale / provision)), offset += 7);
         }
 
         // The lord's seat and the town's grain store stand near the middle of the settlement.
@@ -54,16 +56,17 @@ internal static class ScenarioSeeder
 
     private static int PlannedDemand(CityGame game, ServiceKind kind)
     {
-        int demand = 0;
+        double demand = 0;
         foreach (var zone in Zones.Placeable)
         {
             var type = game.Map.Content.Buildings.ForZone(zone)
                 ?? throw new InvalidOperationException($"City scenarios require a growth building for {zone}.");
             foreach (int index in game.Map.ZoneCells(zone))
                 if (game.Network.IsServed(index) && CellHash.Pick(index % game.Map.Width, index / game.Map.Width, 10) < 8)
-                    demand += kind == ServiceKind.Power ? type.PowerUse : type.WaterUse;
+                    demand += (kind == ServiceKind.Power ? type.PowerUse : type.WaterUse) /
+                        (double)(type.Width * type.Height);
         }
-        return kind == ServiceKind.Power ? (int)Math.Round(demand * game.Profile.PowerDemand) : demand;
+        return (int)Math.Ceiling(kind == ServiceKind.Power ? demand * game.Profile.PowerDemand : demand);
     }
 
     private static void PlaceUtility(CityGame game, ServiceKind kind, int demand)

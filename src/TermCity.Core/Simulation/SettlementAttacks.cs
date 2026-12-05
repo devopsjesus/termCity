@@ -14,6 +14,18 @@ public sealed partial class SettlementState
     private static Vector2 Position(SiegeEnemy enemy) => new((float)enemy.X, (float)enemy.Y);
     private static float Ground(CityGame game, Vector2 p) => TerrainSprite.Elevation(game.Map,
         Math.Clamp((int)p.X, 0, game.Map.Width - 1), Math.Clamp((int)p.Y, 0, game.Map.Height - 1));
+    private static Vector2 GroundPoint(CityGame game, Vector2 p) =>
+        Vector2.Clamp(p, Vector2.Zero, new(MathF.BitDecrement(game.Map.Width), MathF.BitDecrement(game.Map.Height)));
+    private static float PhysicalGround(CityGame game, Vector2 p)
+    {
+        p = GroundPoint(game, p);
+        return TerrainSprite.GroundElevation(game.Map, p.X, p.Y);
+    }
+    private static float ActorGround(CityGame game, Vector2 p, float elevation, bool committedPose = false)
+    {
+        p = GroundPoint(game, p);
+        return TerrainSprite.ActorGroundElevation(game.Map, p.X, p.Y, elevation, committedPose);
+    }
 
     public bool DropTargetVisible(CityGame game, WallComponent wall, DropFootprint footprint, Vector2 point,
         WallDefenseKind? kind = null)
@@ -22,8 +34,8 @@ public sealed partial class SettlementState
             !game.Map.TerrainAt((int)point.X, (int)point.Y).Buildable ||
             Vector2.Distance(footprint.AcquisitionOrigin, point) > WallDefenses.Get(kind ?? wall.Defense).Range + WallNetwork.Tolerance) return false;
         var edge = footprint.Center - footprint.Forward * (footprint.Size / 2 - .03f);
-        return !Blocked(game, new(edge.X, Ground(game, edge) + .1f, edge.Y),
-            new(point.X, Ground(game, point) + .1f, point.Y), wall.Id);
+        return !Blocked(game, new(edge.X, PhysicalGround(game, edge) + .1f, edge.Y),
+            new(point.X, PhysicalGround(game, point) + .1f, point.Y), wall.Id);
     }
 
     internal bool ReleaseMountedAttack(CityGame game, WallComponent wall, WallDefenseKind kind)
@@ -47,7 +59,7 @@ public sealed partial class SettlementState
                 var origin = new Vector3(wall.Center.X + lip.X,
                     Ground(game, wall.Center) + WallDamageLayout.ActorWalkHeight(wall, game.Map) + lip.Y,
                     wall.Center.Y + lip.Z);
-                float endHeight = Ground(game, drop.Center) + .03f;
+                float endHeight = PhysicalGround(game, drop.Center) + .03f;
                 float fall = TowerDefenseArtwork.FallSeconds(origin.Y - endHeight);
                 AddAttack(new SiegeProjectile
                 {
@@ -120,18 +132,32 @@ public sealed partial class SettlementState
             Kind = kind, SourceWallId = wallId, SourceDefenderId = defenderId, TargetId = target.Id, Damage = damage,
             StartX = start.X, StartY = start.Z, WorldStartHeight = start.Y,
             EndX = end.X, EndY = end.Y,
-            WorldEndHeight = Ground(game, end) + (kind == WallDefenseKind.Trebuchet ? .03f : (float)target.BodyScale * .8f),
+            WorldEndHeight = ActorGround(game, end, target.Elevation, target.IsClimbing) + target.Elevation +
+                (kind == WallDefenseKind.Trebuchet ? .03f : (float)target.BodyScale * .8f),
             TravelSeconds = seconds, ArcHeight = kind == WallDefenseKind.Trebuchet ? Math.Max(3, Vector2.Distance(new(start.X, start.Z), end) * .22f) : 0,
             Windup = defenderId > 0 ? CombatProfiles.Archer.Windup : kind == WallDefenseKind.Ballista ? .25 : kind == WallDefenseKind.Trebuchet ? .6 : 0,
         };
         shot.StartHeight = shot.WorldStartHeight - Ground(game, new(start.X, start.Z));
         shot.EndHeight = shot.WorldEndHeight - Ground(game, end);
-        Vector3 previous = start;
-        for (int i = 1; i <= 24; i++)
+        bool PathClear()
         {
-            var point = AttackPoint(shot, i / 24f);
-            if (Blocked(game, previous, point, wallId) || AllyBlocks(game, previous, point, defenderId)) return false;
-            previous = point;
+            Vector3 previous = start;
+            for (int i = 1; i <= 24; i++)
+            {
+                var point = AttackPoint(shot, i / 24f);
+                if (Blocked(game, previous, point, wallId) || AllyBlocks(game, previous, point, defenderId)) return false;
+                previous = point;
+            }
+            return true;
+        }
+        if (!PathClear())
+        {
+            if (kind == WallDefenseKind.Trebuchet) return false;
+            // A terrace can screen the torso while leaving the upper body exposed.
+            shot.WorldEndHeight = ActorGround(game, end, target.Elevation, target.IsClimbing) + target.Elevation +
+                WorldScale.Feet((float)target.HeightFeet) * .9f;
+            shot.EndHeight = shot.WorldEndHeight - Ground(game, end);
+            if (!PathClear()) return false;
         }
         if (commit) AddAttack(shot);
         return true;
@@ -147,7 +173,7 @@ public sealed partial class SettlementState
 
     private bool AllyBlocks(CityGame game, Vector3 a, Vector3 b, int sourceId) => DefenderList.Any(unit =>
     {
-        float baseHeight = Ground(game, new((float)unit.X, (float)unit.Y)) + unit.Elevation;
+        float baseHeight = ActorGround(game, new((float)unit.X, (float)unit.Y), unit.Elevation) + unit.Elevation;
         return unit.Id != sourceId && unit.Health > 0 && RayBox(a, b,
             new((float)unit.X - WorldScale.HumanRadius, baseHeight, (float)unit.Y - WorldScale.HumanRadius),
             new((float)unit.X + WorldScale.HumanRadius, baseHeight + WorldScale.HumanHeight, (float)unit.Y + WorldScale.HumanRadius)) is not null;
@@ -155,12 +181,13 @@ public sealed partial class SettlementState
 
     private bool Blocked(CityGame game, Vector3 a, Vector3 b, int sourceWallId)
     {
+        if (CaveBlocksShot(a, b)) return true;
         int samples = Math.Max(1, (int)Math.Ceiling(Vector3.Distance(a, b) * 8));
         for (int step = 1; step <= samples; step++)
         {
             var p = Vector3.Lerp(a, b, step / (float)samples);
             if (!game.Map.InBounds((int)MathF.Floor(p.X), (int)MathF.Floor(p.Z))) return true;
-            if (p.Y < Ground(game, new(p.X, p.Z)) - .02f) return true;
+            if (p.Y < PhysicalGround(game, new(p.X, p.Z)) - .02f) return true;
             if (game.Map.BuildingAt((int)p.X, (int)p.Z) is { } building)
             {
                 var area = game.Map.BuildingFootprintAt((int)p.X, (int)p.Z);
@@ -190,7 +217,7 @@ public sealed partial class SettlementState
         return false;
     }
 
-    private static float? RayBox(Vector3 a, Vector3 b, Vector3 min, Vector3 max)
+    internal static float? RayBox(Vector3 a, Vector3 b, Vector3 min, Vector3 max)
     {
         var delta = b - a;
         float near = 0, far = 1;
@@ -227,12 +254,13 @@ public sealed partial class SettlementState
                 var unit = DefenderList.FirstOrDefault(d => d.Id == shot.SourceDefenderId && d.Health > 0);
                 var target = EnemyList.FirstOrDefault(e => e.Id == shot.TargetId && e.Health > 0);
                 if (unit is not null && target is not null && unit.Elevation < .3 &&
-                    Math.Abs(Ground(game, new((float)unit.X, (float)unit.Y)) + unit.Elevation -
-                        Ground(game, Position(target))) <= WorldScale.Feet(4) &&
+                    Math.Abs(ActorGround(game, new((float)unit.X, (float)unit.Y), unit.Elevation) + unit.Elevation -
+                        target.WorldFeet(game.Map).Y) <= WorldScale.Feet(4) &&
                     Vector2.Distance(new((float)unit.X, (float)unit.Y), Position(target)) <= MeleeDistance(target) &&
                     GroundFightVisible(game, unit.X, unit.Y, target.X, target.Y) &&
-                    !AllyBlocks(game, new((float)unit.X, Ground(game, new((float)unit.X, (float)unit.Y)) + .7f, (float)unit.Y),
-                        new((float)target.X, Ground(game, Position(target)) + .7f, (float)target.Y), unit.Id))
+                    !AllyBlocks(game, new((float)unit.X, ActorGround(game, new((float)unit.X, (float)unit.Y), unit.Elevation) +
+                        unit.Elevation + .7f, (float)unit.Y),
+                        target.WorldFeet(game.Map) + Vector3.UnitY * .7f, unit.Id))
                     DamageEnemy(target, shot.Damage, SiegeDeathCause.Blade, new((float)unit.X, (float)unit.Y));
                 continue;
             }
@@ -244,9 +272,9 @@ public sealed partial class SettlementState
                 var edge = footprint.Center - footprint.Forward * (footprint.Size / 2 - .03f);
                 foreach (var target in EnemyList.Where(e => e.Health > 0 && footprint.Contains(Position(e)) &&
                     Vector2.Distance(Position(e), shot.CoverageOrigin) <= WallDefenses.Get(shot.Kind).Range + WallNetwork.Tolerance).ToArray())
-                    if (Math.Abs(Ground(game, Position(target)) - shot.WorldEndHeight) < .3f &&
-                        !Blocked(game, new(edge.X, Ground(game, edge) + .1f, edge.Y),
-                            new((float)target.X, Ground(game, Position(target)) + .1f, (float)target.Y), shot.SourceWallId))
+                    if (Math.Abs(target.WorldFeet(game.Map).Y - shot.WorldEndHeight) < .3f &&
+                        !Blocked(game, new(edge.X, PhysicalGround(game, edge) + .1f, edge.Y),
+                            target.WorldFeet(game.Map) + Vector3.UnitY * .1f, shot.SourceWallId))
                         DamageEnemy(target, shot.Damage, shot.Kind == WallDefenseKind.OilCauldron ? SiegeDeathCause.Oil : SiegeDeathCause.Crushing,
                             new((float)shot.StartX, (float)shot.StartY));
                 continue;
@@ -263,13 +291,16 @@ public sealed partial class SettlementState
                 {
                     if (enemy.Health <= 0) continue;
                     float radius = (float)enemy.CollisionRadius;
-                    float ground = Ground(game, Position(enemy));
                     var previousPosition = enemy.MotionInitialized
-                        ? new Vector3((float)enemy.PreviousX, 0, (float)enemy.PreviousY)
-                        : new Vector3((float)enemy.X, 0, (float)enemy.Y);
-                    var currentPosition = new Vector3((float)enemy.X, 0, (float)enemy.Y);
+                        ? new Vector3((float)enemy.PreviousX,
+                            ActorGround(game, new((float)enemy.PreviousX, (float)enemy.PreviousY), enemy.PreviousElevation,
+                                enemy.IsClimbing) +
+                                enemy.PreviousElevation,
+                            (float)enemy.PreviousY)
+                        : enemy.WorldFeet(game.Map);
+                    var currentPosition = enemy.WorldFeet(game.Map);
                     var near = RayBox(a - previousPosition, b - currentPosition,
-                        new(-radius, ground, -radius), new(radius, ground + (float)enemy.BodyScale * 1.5f, radius));
+                        new(-radius, 0, -radius), new(radius, WorldScale.Feet((float)enemy.HeightFeet), radius));
                     if (near is null || near > fraction || near == fraction && nearest is not null && enemy.Id > nearest.Id) continue;
                     nearest = enemy; fraction = near.Value;
                 }
@@ -310,9 +341,10 @@ public sealed partial class SettlementState
         foreach (var enemy in EnemyList.Where(e => e.Health > 0))
         {
             float distance = Vector2.Distance(new(point.X, point.Z), Position(enemy));
-            if (distance > 2.5f || point.Y > Ground(game, Position(enemy)) + (float)enemy.BodyScale * 1.5f ||
+            if (distance > 2.5f || point.Y > enemy.WorldFeet(game.Map).Y + WorldScale.Feet((float)enemy.HeightFeet) ||
+                point.Y < enemy.WorldFeet(game.Map).Y - .3f ||
                 Blocked(game, point + Vector3.UnitY * .15f,
-                new((float)enemy.X, Ground(game, Position(enemy)) + .15f, (float)enemy.Y), 0)) continue;
+                enemy.WorldFeet(game.Map) + Vector3.UnitY * .15f, 0)) continue;
             DamageEnemy(enemy, shot.Damage - 270 * distance / 2.5, SiegeDeathCause.Crushing, new(point.X, point.Z));
         }
     }

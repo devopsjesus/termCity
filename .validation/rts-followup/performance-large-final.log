@@ -1,0 +1,67 @@
+Godot Engine v4.7.2.stable.mono.official.ed1daf0bf - https://godotengine.org
+OpenGL API 4.1 Metal - 91.7 - Compatibility - Using Device: Apple - Apple M2
+
+TERMCITY_BUILDING_RENDER_OK
+TERMCITY_DEFAULT_DEPTH_OK treatment=Combined shadows=true materials=stable
+TERMCITY_ACTUAL_SUBMENU_MODELS_OK
+TERMCITY_DISPLAY_BASELINE window=(960, 800) content=(0, 0) content-factor=1 canvas-scale=(1, 1) viewport=(960, 800) framebuffer=(960, 800) screen-scale=2
+TERMCITY_OBJECT_COLD zoom=0 elapsed=0.0ms work=0.0ms chunks=0 instances=0 nodes=91 active-nodes=91
+TERMCITY_PREPARATION_PROFILE experiment=PerformanceCold zoom=0 overview-lod=False ground=0.0ms borders=0.0ms textures=0.0ms objects=0.0ms buildings=0.0ms encoding=0.0ms object-uploads=0.0ms ground-native-bytes=0 snapshots=0 snapshot-host=0.0ms ground-stamps=0 ground-stamp-reuse=0
+TERMCITY_OBJECT_COLD zoom=-0.5 elapsed=26.2ms work=6.6ms chunks=0 instances=0 nodes=173 active-nodes=103
+TERMCITY_PREPARATION_PROFILE experiment=PerformanceCold zoom=-0.5 overview-lod=False ground=5.2ms borders=0.0ms textures=0.2ms objects=5.8ms buildings=0.0ms encoding=0.0ms object-uploads=0.0ms ground-native-bytes=0 snapshots=0 snapshot-host=0.0ms ground-stamps=2 ground-stamp-reuse=0
+TERMCITY_OBJECT_COLD zoom=-1 elapsed=74.9ms work=39.9ms chunks=6 instances=320 nodes=203 active-nodes=142
+TERMCITY_PREPARATION_PROFILE experiment=PerformanceCold zoom=-1 overview-lod=False ground=25.6ms borders=1.6ms textures=1.2ms objects=28.3ms buildings=0.3ms encoding=0.1ms object-uploads=1.7ms ground-native-bytes=1308072 snapshots=0 snapshot-host=0.0ms ground-stamps=10 ground-stamp-reuse=105
+TERMCITY_MAP_CACHE phase=progress prepared=128/1600 visited=31 objects-estimate=1451768 ground-estimate=23097492 buildings-estimate=0 shared-estimate=9721848 cpu-estimate=37248068 budget=268435456 pinned-overage=0 inflight-reserve=43234912 upload-backing=532480 gpu-estimate=14035772 driver-video=115501246 destination-gpu=9324660 destination-gpu-budget=134217728 destination-gpu-overage=0 retained-frame-gpu=1048576 ground-upload-bytes=8729932 terrain-cpu-target=134217728 terrain-gpu-target=67108864 terrain-priority=True terrain-recent-chunks=0 terrain-pressure-driven=True system-memory-pressure=False cpu-trim-target=268435456 native-trim-target=134217728 terrain-halo-chunks=140 terrain-retire-memory=0 terrain-retire-cpu-memory=0 terrain-retire-nodes=0 terrain-retire-policy=0 terrain-retire-invalidated=0 independent-terrain-pixels=0 recent-managed=0 recent-native-estimate=0 active-nodes=319 resident-nodes=335 managed-heap=284275624 process-working-set=480018432 process-peak-working-set=0 sampled-process-peak=0 sampled-driver-video-peak=0 suspended=False
+TERMCITY_OBJECT_COLD zoom=-2 elapsed=398.9ms work=71.5ms chunks=30 instances=2385 nodes=431 active-nodes=415
+TERMCITY_PREPARATION_PROFILE experiment=PerformanceCold zoom=-2 overview-lod=False ground=316.8ms borders=45.6ms textures=3.9ms objects=29.6ms buildings=0.5ms encoding=0.4ms object-uploads=11.1ms ground-native-bytes=6552112 snapshots=1 snapshot-host=55.0ms ground-stamps=35 ground-stamp-reuse=631
+TERMCITY_OBJECT_COLD zoom=1 elapsed=50.1ms work=30.0ms chunks=1 instances=0 nodes=513 active-nodes=79
+TERMCITY_PREPARATION_PROFILE experiment=PerformanceCold zoom=1 overview-lod=False ground=26.5ms borders=4.4ms textures=0.2ms objects=27.2ms buildings=0.0ms encoding=0.0ms object-uploads=0.0ms ground-native-bytes=0 snapshots=0 snapshot-host=0.0ms ground-stamps=2 ground-stamp-reuse=16
+TERMCITY_CONTINUOUS_SCROLL frames=90 rebuilds=2 sync-worst=4.3ms frame-p90=18.6ms frame-worst=20.9ms ground-worst=0.3ms objects-worst=3.3ms buildings-reused=0
+TERMCITY_MAP_CACHE phase=progress prepared=255/1600 visited=0 objects-estimate=2395256 ground-estimate=23655308 buildings-estimate=0 shared-estimate=15923408 cpu-estimate=52716292 budget=268435456 pinned-overage=0 inflight-reserve=16777216 upload-backing=989184 gpu-estimate=3703312 driver-video=117800323 destination-gpu=12242428 destination-gpu-budget=134217728 destination-gpu-overage=0 retained-frame-gpu=1048576 ground-upload-bytes=11187540 terrain-cpu-target=134217728 terrain-gpu-target=67108864 terrain-priority=True terrain-recent-chunks=0 terrain-pressure-driven=True system-memory-pressure=False cpu-trim-target=268435456 native-trim-target=134217728 terrain-halo-chunks=45 terrain-retire-memory=0 terrain-retire-cpu-memory=0 terrain-retire-nodes=0 terrain-retire-policy=0 terrain-retire-invalidated=0 independent-terrain-pixels=0 recent-managed=0 recent-native-estimate=0 active-nodes=97 resident-nodes=513 managed-heap=300396304 process-working-set=505806848 process-peak-working-set=0 sampled-process-peak=0 sampled-driver-video-peak=0 suspended=False
+TERMCITY_MAP_CACHE phase=performance prepared=255/1600 visited=0 objects-estimate=2395256 ground-estimate=23655308 buildings-estimate=0 shared-estimate=2199936 cpu-estimate=39130228 budget=268435456 pinned-overage=0 inflight-reserve=0 upload-backing=1124352 gpu-estimate=3838480 driver-video=117935491 destination-gpu=12377596 destination-gpu-budget=134217728 destination-gpu-overage=0 retained-frame-gpu=1048576 ground-upload-bytes=11187540 terrain-cpu-target=134217728 terrain-gpu-target=67108864 terrain-priority=True terrain-recent-chunks=0 terrain-pressure-driven=True system-memory-pressure=False cpu-trim-target=268435456 native-trim-target=134217728 terrain-halo-chunks=40 terrain-retire-memory=0 terrain-retire-cpu-memory=0 terrain-retire-nodes=0 terrain-retire-policy=0 terrain-retire-invalidated=0 independent-terrain-pixels=0 recent-managed=0 recent-native-estimate=0 active-nodes=97 resident-nodes=513 managed-heap=507067848 process-working-set=546062336 process-peak-working-set=0 sampled-process-peak=0 sampled-driver-video-peak=0 suspended=False
+TERMCITY_OBJECT_UPLOAD_PROFILE phase=performance whole-writes=2047 instance-writes=0 growths=302 compactions=0 capacity=23232 live=8398 holes=2004 slack=12830 resident-bytes=1124352 roof-upload-bytes=398592 path-upload-bytes=0 resident-object-pools=237 active-object-pools=48 resident-roof-pages=7 active-roof-pages=4
+TERMCITY_OBJECT_CACHE_OK out-and-back=retained local-edit=bounded chunks=255 encoded-bytes=834480 resident-buffer-bytes=1124352 instance-upload-bytes=10441728
+TERMCITY_BUILDING_CACHE_OK bounds=exact roofs=exact bulk-transforms=exact bulk-colors=validated
+TERMCITY_MINIMAP_SAMPLE target=128,128 cpu=7.8ms click-to-render=159.8ms ground=15.9ms ground-worker=104.4ms objects=3.9ms terrain-pixels=14.5ms road-pixels=1.5ms road-borders=12.5ms
+TERMCITY_PREPARATION_PROFILE experiment=PerformanceMinimap zoom=0 overview-lod=False ground=111.5ms borders=12.5ms textures=4.1ms objects=0.9ms buildings=0.0ms encoding=0.1ms object-uploads=3.4ms ground-native-bytes=2601932 snapshots=1 snapshot-host=3.5ms ground-stamps=36 ground-stamp-reuse=355
+TERMCITY_MINIMAP_SAMPLE target=512,512 cpu=5.3ms click-to-render=127.6ms ground=33.6ms ground-worker=29.7ms objects=5.0ms terrain-pixels=30.5ms road-pixels=1.3ms road-borders=7.7ms
+TERMCITY_PREPARATION_PROFILE experiment=PerformanceMinimap zoom=0 overview-lod=False ground=55.2ms borders=7.7ms textures=4.3ms objects=1.0ms buildings=0.0ms encoding=0.1ms object-uploads=3.1ms ground-native-bytes=1367636 snapshots=1 snapshot-host=2.9ms ground-stamps=36 ground-stamp-reuse=306
+TERMCITY_MINIMAP_SAMPLE target=128,512 cpu=6.1ms click-to-render=109.7ms ground=9.6ms ground-worker=49.2ms objects=6.9ms terrain-pixels=8.0ms road-pixels=0.8ms road-borders=0.9ms
+TERMCITY_PREPARATION_PROFILE experiment=PerformanceMinimap zoom=0 overview-lod=False ground=52.6ms borders=0.9ms textures=4.2ms objects=0.7ms buildings=0.0ms encoding=0.1ms object-uploads=3.1ms ground-native-bytes=1567400 snapshots=1 snapshot-host=3.3ms ground-stamps=36 ground-stamp-reuse=298
+TERMCITY_ROAD_PREVIEW_PERFORMANCE worst=13.2ms existing-city-rebuilds=0
+TERMCITY_PREPARATION_PROFILE experiment=PerformancePreview zoom=0 overview-lod=False ground=0.0ms borders=0.0ms textures=0.0ms objects=0.0ms buildings=0.0ms encoding=0.0ms object-uploads=0.0ms ground-native-bytes=0 snapshots=0 snapshot-host=0.0ms ground-stamps=0 ground-stamp-reuse=0
+TERMCITY_ROAD_PREVIEW_PROFILE extraction=10.8ms layout=0.1ms preparation=10.6ms upload=0.2ms layouts=4 layout-reuse=0 retained-bytes=2568
+TERMCITY_RENDER_QUALITY native=(550, 719) render=(1100, 1438) msaa=8x estimated-target-bytes=107562400 driver-video-bytes=122827375 driver-texture-bytes=106333781
+TERMCITY_PERSPECTIVE_PERFORMANCE_OVER_BUDGET nodes=513 cold=398.9ms selection=0.1ms pan=1.8ms pick=0.2ms frame-p90=19.8ms minimap-click-to-render=159.8ms
+ERROR: TermCity Godot smoke failed: TermCity.GodotApp.PerformanceBudgetExceededException: Perspective scene has 513 separate render nodes; geometry must be batched.
+   at TermCity.GodotApp.PerspectivePerformanceSmoke.Run(Main host) in /Users/jasonryberg/Documents/git/termCity/godot/PerspectivePerformanceSmoke.cs:line 187
+   at TermCity.GodotApp.Main.RunSmokeTest() in /Users/jasonryberg/Documents/git/termCity/godot/Main.cs:line 591
+   at: void TermCity.GodotApp.Main+<RunSmokeTest>d__133.MoveNext() (res://Main.cs:591)
+   C# backtrace (most recent call first):
+       [0] void Godot.GD.PushError(string) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/GD.cs:366)
+       [1] void TermCity.GodotApp.Main+<RunSmokeTest>d__133.MoveNext() (/Users/jasonryberg/Documents/git/termCity/godot/Main.cs:591)
+       [2] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [3] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext()
+       [4] void System.Threading.Tasks.AwaitTaskContinuation.RunCallback(System.Threading.ContextCallback, object, System.Threading.Tasks.Task&)
+       [5] void System.Threading.Tasks.Task.RunContinuations(object)
+       [6] void System.Threading.Tasks.Task.FinishSlow(bool)
+       [7] bool System.Threading.Tasks.Task.TrySetException(object)
+       [8] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1.SetException(System.Exception, System.Threading.Tasks.Task`1[TResult]&)
+       [9] void TermCity.GodotApp.PerspectivePerformanceSmoke+<Run>d__0.MoveNext() (/Users/jasonryberg/Documents/git/termCity/godot/PerspectivePerformanceSmoke.cs:187)
+       [10] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [11] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext()
+       [12] void System.Threading.Tasks.AwaitTaskContinuation.RunCallback(System.Threading.ContextCallback, object, System.Threading.Tasks.Task&)
+       [13] void System.Threading.Tasks.Task.RunContinuations(object)
+       [14] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder.SetResult()
+       [15] void TermCity.GodotApp.PerspectiveCity+<AwaitFootpathMesh>d__670.MoveNext() (/Users/jasonryberg/Documents/git/termCity/godot/PerspectiveCity.Footpaths.cs:365)
+       [16] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [17] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext()
+       [18] void System.Threading.Tasks.AwaitTaskContinuation.RunCallback(System.Threading.ContextCallback, object, System.Threading.Tasks.Task&)
+       [19] void System.Threading.Tasks.Task.RunContinuations(object)
+       [20] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder.SetResult()
+       [21] void TermCity.GodotApp.PerspectiveCity+<AwaitObjectStreaming>d__1107.MoveNext() (/Users/jasonryberg/Documents/git/termCity/godot/PerspectiveCity.ObjectChunks.cs:204)
+       [22] void System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, object)
+       [23] void System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1+AsyncStateMachineBox`1.MoveNext()
+       [24] void Godot.SignalAwaiter.SignalCallback(nint, Godot.NativeInterop.godot_variant**, int, Godot.NativeInterop.godot_bool*) (/root/godot/modules/mono/glue/GodotSharp/GodotSharp/Core/SignalAwaiter.cs:65)
+WARNING: 1 ObjectDB instance was leaked at exit (run with `--verbose` for details).
+   at: cleanup (core/object/object.cpp:2536)

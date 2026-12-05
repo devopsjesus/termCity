@@ -10,18 +10,29 @@ namespace TermCity.Core.World;
 /// <summary>The set of registries that define what exists in the game world.</summary>
 public sealed class GameContent
 {
-    public static GameContent ForScenario(Simulation.CityScenario scenario, GameContent? existing = null)
+    public static GameContent ForScenario(Simulation.CityScenario scenario, GameContent? existing = null, int layoutVersion = 0,
+        bool standardHousingPilot = false)
     {
-        bool legacy = scenario is not (Simulation.CityScenario.Random or Simulation.CityScenario.Top);
+        if (layoutVersion is < 0 or > 1) throw new ArgumentOutOfRangeException(nameof(layoutVersion));
+        if (standardHousingPilot && scenario != Simulation.CityScenario.Random)
+            throw new ArgumentException("The Standard housing pilot requires a new random settlement.", nameof(scenario));
+        bool legacy = layoutVersion == 0 && scenario is not (Simulation.CityScenario.Random or Simulation.CityScenario.Top);
         int scale = legacy ? 1 : WorldScale.ArchitectureScale;
         if (existing is null) return legacy ? new()
         {
             Buildings = BuildingRegistry.CreateDefault(retainLegacyLayout: true),
             Roads = RoadRegistry.CreateDefault(retainLegacyLayout: true),
-        } : new();
-        if (existing.Buildings.All(building => building.ModelScale == scale)) return existing;
+        } : new() { Buildings = BuildingRegistry.CreateDefault(standardHousingPilot: standardHousingPilot) };
+        if (existing.Buildings.All(building => building.ModelScale == scale &&
+            (building.Name != "Stone Home" || building.StandardHousePilot == standardHousingPilot))) return existing;
         var buildings = new BuildingRegistry();
-        foreach (var building in existing.Buildings) buildings.Register(building.WithModelScale(scale));
+        foreach (var building in existing.Buildings)
+        {
+            var copy = building.WithModelScale(scale);
+            if (copy.Name == "Stone Home" && copy.StandardHousePilot != standardHousingPilot)
+                copy = copy.WithStandardHousePilot(standardHousingPilot);
+            buildings.Register(copy);
+        }
         var roads = new RoadRegistry();
         foreach (var road in existing.Roads) roads.Register(road.WithLegacyLayout(legacy));
         return new()
@@ -63,6 +74,10 @@ public sealed partial class GameMap
     internal readonly byte[] PathLinkLayer;
     internal readonly Dictionary<int, double> BuildingEstablishedDays = [];
     internal readonly Dictionary<string, Simulation.TravelRoutes> TravelCache = [];
+    public int TravelCacheHits { get; internal set; }
+    public int TravelCacheMisses { get; internal set; }
+    public double TravelCacheBuildMilliseconds { get; internal set; }
+    public string LastTravelCacheInvalidation { get; private set; } = "new-map";
     internal double[]? TravelStepCosts;
     public int NavigationVersion { get; private set; }
     public int FootpathVersion { get; internal set; }
@@ -183,7 +198,7 @@ public sealed partial class GameMap
         if (Style(PathLayer[index]) != Style(wear)) FootpathVersion++;
         if ((PathLayer[index] >= 3) != (wear >= 3))
         {
-            TravelCache.Clear();
+            ClearTravelCache(nameof(SetPathWear));
             TravelStepCosts = null;
         }
         PathLayer[index] = (byte)wear;
@@ -426,10 +441,18 @@ public sealed partial class GameMap
         InvalidateTravel();
     }
 
-    internal void InvalidateTravel()
+    internal void ClearTravelCache(string reason)
+    {
+        LastTravelCacheInvalidation = reason;
+        TravelCache.Clear();
+    }
+
+    internal void InvalidateTravel() => InvalidateTravelCore();
+
+    private void InvalidateTravelCore([System.Runtime.CompilerServices.CallerMemberName] string caller = "")
     {
         NavigationVersion++;
-        TravelCache.Clear();
+        ClearTravelCache(caller);
         TravelStepCosts = null;
         PathRoutes = null;
         RoadAccessChanges.Clear();
@@ -614,10 +637,12 @@ public sealed partial class GameMap
                 _serviceCells.Remove(cell);
             }
             BuildingEstablishedDays.Remove(owner);
+            DoorStates.Remove(owner);
             BuildingRotations.Remove(owner);
             RemoveHouseYard(owner);
         }
         BuildingRotations.Remove(i);
+        DoorStates.Remove(i);
         RemoveHouseYard(i);
         BuildingLayer[i] = building?.Id ?? 0;
         ZoneRemovals.Remove(i);

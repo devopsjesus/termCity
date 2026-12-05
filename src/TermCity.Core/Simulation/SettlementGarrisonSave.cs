@@ -4,7 +4,8 @@ namespace TermCity.Core.Simulation;
 
 internal sealed record SavedDefender(int Id, Pos Home, DefenderKind Kind, double X, double Y,
     float Elevation, double Health, DefenderOrder Order, int? TargetEnemyId, Pos? Destination,
-    double AttackCooldown, List<Pos> Path, int PathIndex, Pos? PathTarget, int? PatrolWallId = null);
+    double AttackCooldown, List<Pos> Path, int PathIndex, Pos? PathTarget, int? PatrolWallId = null,
+    int? PathEnemyId = null, Pos? PatrolCell = null);
 internal sealed record SavedRoster(Pos Home, double Seconds);
 
 internal sealed class SavedGarrison
@@ -18,7 +19,7 @@ internal sealed class SavedGarrison
         NextId = state.NextDefenderId,
         Units = state.Defenders.Where(d => d.Health > 0 && state.GarrisonHomeExists(d.Home)).Select(d => new SavedDefender(d.Id, d.Home, d.Kind,
             d.X, d.Y, d.Elevation, d.Health, d.Order, d.TargetEnemyId, d.Destination, d.AttackCooldown,
-            new(d.Path), d.PathIndex, d.PathTarget, d.PatrolWallId)).ToList(),
+            new(d.Path), d.PathIndex, d.PathTarget, d.PatrolWallId, d.PathEnemyId, d.PatrolCell)).ToList(),
         Rosters = state.RosterTimers.Where(p => state.GarrisonHomeExists(p.Key)).OrderBy(p => p.Key.Y).ThenBy(p => p.Key.X)
             .Select(p => new SavedRoster(p.Key, p.Value)).ToList(),
     };
@@ -46,6 +47,8 @@ internal sealed class SavedGarrison
                 Range(unit.AttackCooldown, 0, CombatProfiles.Fighter(unit.Kind).Interval) &&
                 unit.Path is not null && unit.Path.Count <= game.Map.Width * game.Map.Height &&
                 unit.PathIndex >= 0 && unit.PathIndex <= unit.Path.Count &&
+                (unit.PathEnemyId is null || unit.PathEnemyId > 0 && unit.PathEnemyId < state.NextEnemyId) &&
+                (unit.PatrolCell is null || game.Map.InBounds(unit.PatrolCell.Value)) &&
                 (unit.PatrolWallId is null || state.Walls.Any(w => w.Id == unit.PatrolWallId)));
             var expectedKind = game.Map.BuildingAt(unit!.Home.X, unit.Home.Y)!.Name == "Archer Barracks"
                 ? DefenderKind.Archer : DefenderKind.Soldier;
@@ -67,6 +70,9 @@ internal sealed class SavedGarrison
                 AttackCooldown = unit.AttackCooldown, Path = new(unit.Path), PathIndex = unit.PathIndex,
                 PathTarget = unit.PathTarget,
                 PatrolWallId = unit.PatrolWallId,
+                PathEnemyId = stale ? null : unit.PathEnemyId ??
+                    (unit.PathIndex < unit.Path.Count ? unit.TargetEnemyId : null),
+                PatrolCell = unit.PatrolCell,
             });
         }
         foreach (var group in state.Defenders.GroupBy(d => d.Home))

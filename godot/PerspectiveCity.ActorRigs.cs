@@ -20,7 +20,9 @@ public partial class PerspectiveCity
         int signature, Vector3 position)
     {
         // A generous screen margin refreshes joints before any part enters the visible panel.
-        if (new Rect2(Vector2.Zero, DisplaySize).Grow(200).HasPoint(ScreenPoint(position + Vector3.Up)) ||
+        var probe = position + Vector3.Up;
+        if (!_camera.IsPositionBehind(probe) &&
+            new Rect2(Vector2.Zero, DisplaySize).Grow(200).HasPoint(ScreenPoint(probe)) ||
             !_actorRigs.TryGetValue((friendly, id), out var rig) || rig.Signature != signature) return false;
         var root = new Transform3D(rig.Facing, position);
         foreach (var part in rig.Parts)

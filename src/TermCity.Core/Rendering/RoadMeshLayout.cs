@@ -4,7 +4,7 @@ using TermCity.Core.World;
 
 namespace TermCity.Core.Rendering;
 
-public sealed class RoadMeshLayout
+public sealed partial class RoadMeshLayout
 {
     public const float HalfWidth = 0.5f;
     public const float ShoulderWidth = 0.12f;
@@ -140,11 +140,13 @@ public sealed class RoadMeshLayout
                 }
             }
             var terrainHeights = heights.ToArray();
+            foreach (var (index, height) in deckHeights) heights[index] = height;
             for (int pass = 0; pass < 4; pass++)
             {
                 var smoothed = heights.ToArray();
                 for (int i = 1; i < heights.Count - 1; i++)
-                    smoothed[i] = (heights[i - 1] + heights[i] * 2 + heights[i + 1]) / 4;
+                    if (!deckHeights.ContainsKey(i))
+                        smoothed[i] = (heights[i - 1] + heights[i] * 2 + heights[i + 1]) / 4;
                 for (int i = 0; i < heights.Count; i++) heights[i] = smoothed[i];
                 if (path.Closed) heights[0] = heights[^1] = (heights[0] + heights[^1]) / 2;
             }
@@ -330,6 +332,10 @@ public sealed class RoadMeshLayout
     public bool InGroundCorridor(Vector2 point) => Near(point)
         .Any(segment => !segment.Bridge && (ContainsRibbon(segment.Corridor, point) || ContainsRibbon(segment.Road, point)));
 
+    public bool InCellCorridor(Vector2 point, int x, int z, bool includeBridges) => AtCell(x, z)
+        .Any(segment => (includeBridges || !segment.Bridge) &&
+            (SupportPolygons.Contains(segment.Corridor, point) || SupportPolygons.Contains(segment.Road, point)));
+
     public bool InRoadInterior(Vector2 point) => RoadAt(point + new Vector2(0.001f, 0)) is not null &&
         RoadAt(point - new Vector2(0.001f, 0)) is not null &&
         RoadAt(point + new Vector2(0, 0.001f)) is not null &&
@@ -379,9 +385,26 @@ public sealed class RoadMeshLayout
         return height;
     }
 
-    public float SupportedShoulderHeight(Vector2 point, float terrainHeight)
+    public float GroundHeightAt(Vector2 point, float naturalHeight)
     {
-        float grade = HeightAt(point);
+        if (InRoadInterior(point)) return HeightAt(point);
+        var support = SupportCell(Math.Clamp((int)MathF.Floor(point.X), 0, _map.Width - 1),
+            Math.Clamp((int)MathF.Floor(point.Y), 0, _map.Height - 1));
+        if (support.TryHeightAt(point, out float height)) return height;
+        var nearby = Near(point);
+        if (nearby.Any(segment => SupportPolygons.Contains(segment.Road, point))) return HeightAt(point);
+        if (nearby.Any(segment => !segment.Bridge && SupportPolygons.Contains(segment.Corridor, point)))
+            throw new InvalidOperationException($"Road shoulder at {point} has no shared support facet.");
+        return naturalHeight;
+    }
+
+    public float SupportedShoulderHeight(Vector2 point, float terrainHeight)
+        => SupportedShoulderHeight(point, terrainHeight, true);
+
+    private float SupportedShoulderHeight(Vector2 point, float terrainHeight, bool cacheGrade)
+    {
+        if (!TryHeightAt(point, out float grade, cacheGrade))
+            throw new InvalidOperationException($"Road support point {point} must have a nearby centerline.");
         if (grade == terrainHeight) return grade;
         var nearby = Near(point);
         if (nearby.Any(segment => ContainsRibbon(segment.Road, point) ||
@@ -402,8 +425,11 @@ public sealed class RoadMeshLayout
     }
 
     public bool TryHeightAt(Vector2 point, out float height)
+        => TryHeightAt(point, out height, true);
+
+    private bool TryHeightAt(Vector2 point, out float height, bool cache)
     {
-        if (_heights.TryGetValue(point, out height)) return true;
+        if (cache && _heights.TryGetValue(point, out height)) return true;
         height = 0;
         float sum = 0, weight = 0;
         var nearby = Near(point);
@@ -412,7 +438,8 @@ public sealed class RoadMeshLayout
         bool uniform = true;
         foreach (var segment in nearby)
         {
-            if (bridge && !segment.Bridge) continue;
+            if (bridge && !segment.Bridge && !nearby.Any(deck => deck.Bridge &&
+                ReferenceEquals(deck.Path, segment.Path) && ContainsRibbon(deck.Corridor, point))) continue;
             var delta = segment.B - segment.A;
             float t = Math.Clamp(Vector2.Dot(point - segment.A, delta) / delta.LengthSquared(), 0, 1);
             float distance = Vector2.DistanceSquared(point, segment.A + delta * t);
@@ -428,7 +455,7 @@ public sealed class RoadMeshLayout
         if (weight == 0 || baseline is not { } level) return false;
         height = (uniform ? level : sum / weight) + SurfaceLift;
         if (_heights.Count > 200_000) _heights.Clear();
-        _heights[point] = height;
+        if (cache) _heights[point] = height;
         return true;
     }
 

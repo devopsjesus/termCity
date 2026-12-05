@@ -10,8 +10,9 @@ internal sealed class RoadSurfaceMeshes
 {
     internal sealed record MeshData(Vector3[] Points, Color[] Colors, Vector2[]? Uvs, Vector3[]? Normals)
     {
-        private readonly record struct Vertex(Vector3 Point, Color Color, Vector2 Uv, Vector3 Normal);
+        private readonly record struct Vertex(Vector3 Point, Color Color, Vector2 Uv, Vector3 Normal, Vector2 Owner);
         internal int[]? Indices { get; init; }
+        internal Vector2[]? OwnerCells { get; init; }
         internal static Vector3[] TrianglePoints(ArrayMesh mesh, int surface = 0)
         {
             using var arrays = mesh.SurfaceGetArrays(surface);
@@ -23,14 +24,16 @@ internal sealed class RoadSurfaceMeshes
         {
             if (Indices is not null || Points.Length == 0) return this;
             if (Points.Length % 3 != 0 || Colors.Length != Points.Length ||
-                Uvs is not null && Uvs.Length != Points.Length || Normals is not null && Normals.Length != Points.Length)
+                Uvs is not null && Uvs.Length != Points.Length || Normals is not null && Normals.Length != Points.Length ||
+                OwnerCells is not null && OwnerCells.Length != Points.Length)
                 throw new InvalidOperationException("Indexed surfaces require complete triangles and matching attributes.");
             var lookup = new Dictionary<Vertex, int>();
             var vertices = new List<Vertex>();
             var indices = new int[Points.Length];
             for (int i = 0; i < Points.Length; i++)
             {
-                var vertex = new Vertex(Points[i], Colors[i], Uvs?[i] ?? default, Normals?[i] ?? default);
+                var vertex = new Vertex(Points[i], Colors[i], Uvs?[i] ?? default, Normals?[i] ?? default,
+                    OwnerCells?[i] ?? default);
                 if (!lookup.TryGetValue(vertex, out int index))
                 {
                     index = vertices.Count;
@@ -39,15 +42,22 @@ internal sealed class RoadSurfaceMeshes
                 }
                 indices[i] = index;
             }
-            long stride = 28 + (Uvs is null ? 0 : 8) + (Normals is null ? 0 : 12);
+            long stride = 28 + (Uvs is null ? 0 : 8) + (Normals is null ? 0 : 12) + (OwnerCells is null ? 0 : 8);
             if (vertices.Count * stride + indices.LongLength * sizeof(int) >= Points.LongLength * stride) return this;
             return new(vertices.Select(vertex => vertex.Point).ToArray(), vertices.Select(vertex => vertex.Color).ToArray(),
                 Uvs is null ? null : vertices.Select(vertex => vertex.Uv).ToArray(),
-                Normals is null ? null : vertices.Select(vertex => vertex.Normal).ToArray()) { Indices = indices };
+                Normals is null ? null : vertices.Select(vertex => vertex.Normal).ToArray())
+                {
+                    Indices = indices,
+                    OwnerCells = OwnerCells is null ? null : vertices.Select(vertex => vertex.Owner).ToArray(),
+                };
         }
 
         internal static MeshData Combine(IReadOnlyList<MeshData> packets)
         {
+            bool owners = packets.Any(packet => packet.OwnerCells is not null);
+            if (owners && packets.Any(packet => packet.Points.Length > 0 && packet.OwnerCells is null))
+                throw new ArgumentException("Owned infrastructure cannot be combined with ownerless geometry.", nameof(packets));
             var points = packets.SelectMany(packet => packet.Points).ToArray();
             var indices = new List<int>();
             int offset = 0;
@@ -59,7 +69,10 @@ internal sealed class RoadSurfaceMeshes
             return new(points, packets.SelectMany(packet => packet.Colors).ToArray(),
                 packets.All(packet => packet.Uvs is not null) ? packets.SelectMany(packet => packet.Uvs!).ToArray() : null,
                 packets.All(packet => packet.Normals is not null) ? packets.SelectMany(packet => packet.Normals!).ToArray() : null)
-                { Indices = packets.Any(packet => packet.Indices is not null) ? indices.ToArray() : null };
+                {
+                    Indices = packets.Any(packet => packet.Indices is not null) ? indices.ToArray() : null,
+                    OwnerCells = owners ? packets.SelectMany(packet => packet.OwnerCells ?? []).ToArray() : null,
+                };
         }
 
         internal ArrayMesh Upload()
@@ -77,6 +90,7 @@ internal sealed class RoadSurfaceMeshes
             arrays[(int)Mesh.ArrayType.Vertex] = Points;
             arrays[(int)Mesh.ArrayType.Color] = Colors;
             if (Uvs is not null) arrays[(int)Mesh.ArrayType.TexUV] = Uvs;
+            if (OwnerCells is not null) arrays[(int)Mesh.ArrayType.TexUV2] = OwnerCells;
             if (Normals is not null) arrays[(int)Mesh.ArrayType.Normal] = Normals;
             if (Indices is not null) arrays[(int)Mesh.ArrayType.Index] = Indices;
             mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
@@ -97,10 +111,31 @@ internal sealed class RoadSurfaceMeshes
         internal IReadOnlyList<Vector2[]> PreviewFootprint { get; init; } = [];
         internal Dictionary<int, Vector3[]> LandFaces { get; init; } = [];
 
-        internal Chunk Upload(bool geometry = true) => new(geometry ? Ground.Upload() : new ArrayMesh(),
+        internal Chunk Upload(bool geometry = true) => CreateChunk(geometry ? Ground.Upload() : new ArrayMesh(),
             geometry ? Roads?.Upload() : null, geometry ? Banks?.Upload() : null,
-            Faces, CutEdges, CutCenters, WallSamples, ShoreSamples, BridgeSideSamples)
+            roadSurface: -1);
+
+        internal Chunk UploadCombined(Material ground, Material roads, Material banks)
         {
+            var mesh = new ArrayMesh();
+            int Append(MeshData? data, Material material)
+            {
+                if (data is not { Points.Length: > 0 }) return -1;
+                int surface = mesh.GetSurfaceCount();
+                data.AppendTo(mesh);
+                mesh.SurfaceSetMaterial(surface, material);
+                return surface;
+            }
+            Append(Ground, ground);
+            int roadSurface = Append(Roads, roads);
+            Append(Banks, banks);
+            return CreateChunk(mesh, null, null, roadSurface);
+        }
+
+        private Chunk CreateChunk(ArrayMesh ground, ArrayMesh? roads, ArrayMesh? banks, int roadSurface) =>
+            new(ground, roads, banks, Faces, CutEdges, CutCenters, WallSamples, ShoreSamples, BridgeSideSamples)
+        {
+            RoadSurface = roadSurface,
             RoadBorderTriangles = RoadBorderTriangles, RoadBorderMilliseconds = RoadBorderMilliseconds,
             PreviewTriangles = PreviewTriangles, PreviewFootprint = PreviewFootprint, LandFaces = LandFaces,
         };
@@ -111,6 +146,8 @@ internal sealed class RoadSurfaceMeshes
         List<Vector3> WallSamples, List<(Vector3 Top, Vector3 Bottom)> ShoreSamples,
         List<(Vector3 Top, Vector3 Bottom)> BridgeSideSamples)
     {
+        internal int RoadSurface { get; init; } = -1;
+        internal bool HasRoads => Roads is not null || RoadSurface >= 0;
         public int RoadBorderTriangles { get; init; }
         public double RoadBorderMilliseconds { get; init; }
         public IReadOnlyList<Vector3> PreviewTriangles { get; init; } = [];
@@ -131,6 +168,9 @@ internal sealed class RoadSurfaceMeshes
     private readonly Dictionary<(RoadMeshLayout.Segment Segment, bool Left), Vector2[]> _borderBands = [];
     private readonly Dictionary<NumericsVector2, RoadMeshLayout.Segment?> _roadSamples = [];
     private readonly Dictionary<(int Cell, byte Type), Vector2[][]> _cellBorderBands = [];
+    private readonly Dictionary<(int X, int Z), (ulong Stamp, PreparedChunk Packet)> _queryChunks = [];
+    private NaturalHillSurface? _naturalSource;
+    private readonly NaturalHillSurface? _naturalOverride;
     private static readonly List<Vector2[]> NoRemnants = [];
     private sealed class FlatBorder
     {
@@ -143,13 +183,25 @@ internal sealed class RoadSurfaceMeshes
     }
     internal int RoundedJoinCount { get; private set; }
     private long _memoryEstimate = -1;
-    internal long EstimatedManagedBytes => _memoryEstimate >= 0 ? _memoryEstimate : _memoryEstimate = _polygons.Values.Sum(value =>
+    internal long EstimatedManagedBytes => (_memoryEstimate >= 0 ? _memoryEstimate : _memoryEstimate = _polygons.Values.Sum(value =>
         128L + (value.Road.LongLength + value.Corridor.LongLength) * 8) +
         _remnants.Values.Sum(values => 64L + values.Sum(points => 24L + points.LongLength * 8)) +
         (_bridgeCuts.Count + _landLevels.Count + _beachCells.Count) * 48L +
         _shorelines.Sum(pair => 64L + pair.Value.Count * 128L) +
         _borderBands.Values.Sum(points => 64L + points.LongLength * 8) + _roadSamples.Count * 64L +
-        _cellBorderBands.Values.Sum(bands => 64L + bands.Sum(points => 24L + points.LongLength * 8));
+        _cellBorderBands.Values.Sum(bands => 64L + bands.Sum(points => 24L + points.LongLength * 8)) +
+        _queryChunks.Values.Sum(value => QueryBytes(value.Packet))) + _layout.SupportCacheBytes;
+
+    private static long QueryBytes(PreparedChunk packet)
+    {
+        static long MeshBytes(MeshData? mesh) => mesh is null ? 0 :
+            mesh.Points.LongLength * 12 + mesh.Colors.LongLength * 16 +
+            (mesh.Uvs?.LongLength ?? 0) * 8 + (mesh.Normals?.LongLength ?? 0) * 12 + (mesh.OwnerCells?.LongLength ?? 0) * 8 +
+            (mesh.Indices?.LongLength ?? 0) * 4;
+        return MeshBytes(packet.Ground) + MeshBytes(packet.Roads) + MeshBytes(packet.Banks) +
+            packet.Faces.Values.Sum(points => 24L + points.LongLength * 12) +
+            packet.LandFaces.Values.Sum(points => 24L + points.LongLength * 12);
+    }
 
     internal void ReleasePreparationCache()
     {
@@ -161,6 +213,7 @@ internal sealed class RoadSurfaceMeshes
         _borderBands.Clear();
         _roadSamples.Clear();
         _cellBorderBands.Clear();
+        _queryChunks.Clear();
         _memoryEstimate = -1;
     }
     internal int NarrowCutFacesClosed { get; private set; }
@@ -170,12 +223,13 @@ internal sealed class RoadSurfaceMeshes
         type.Rank >= 3 ? 0.1f : type.Rank == 2 ? 0.075f : 0.12f;
 
     public RoadSurfaceMeshes(RoadMeshLayout layout, bool litGround = false,
-        bool litInfrastructure = false, bool edgeRelief = false)
+        bool litInfrastructure = false, bool edgeRelief = false, NaturalHillSurface? naturalSurface = null)
     {
         _layout = layout;
         _litGround = litGround;
         _litInfrastructure = litInfrastructure;
         _edgeRelief = edgeRelief;
+        _naturalOverride = naturalSurface;
         foreach (var segment in layout.Segments)
         {
             var road = Convert(segment.Road); var corridor = Convert(segment.Corridor);
@@ -185,9 +239,26 @@ internal sealed class RoadSurfaceMeshes
         }
     }
 
-    internal RoadSurfaceMeshes Fork(RoadMeshLayout layout)
+    private RoadSurfaceMeshes(RoadSurfaceMeshes source, NaturalHillSurface surface)
     {
-        var fork = new RoadSurfaceMeshes(layout, _litGround, _litInfrastructure, _edgeRelief);
+        _layout = source._layout;
+        _polygons = source._polygons;
+        _litGround = source._litGround;
+        _litInfrastructure = source._litInfrastructure;
+        _edgeRelief = source._edgeRelief;
+        _naturalOverride = surface;
+    }
+
+    internal RoadSurfaceMeshes WithNaturalSurface(NaturalHillSurface surface)
+    {
+        ArgumentNullException.ThrowIfNull(surface);
+        return new(this, surface);
+    }
+
+    internal RoadSurfaceMeshes Fork(RoadMeshLayout layout, NaturalHillSurface? naturalSurface = null)
+    {
+        var fork = new RoadSurfaceMeshes(layout, _litGround, _litInfrastructure, _edgeRelief,
+            naturalSurface ?? _naturalOverride) { _naturalSource = _naturalSource };
         foreach (var pair in _remnants) fork._remnants.Add(pair.Key, pair.Value);
         foreach (var pair in _bridgeCuts) fork._bridgeCuts.Add(pair.Key, pair.Value);
         foreach (var pair in _landLevels) fork._landLevels.Add(pair.Key, pair.Value);
@@ -197,7 +268,7 @@ internal sealed class RoadSurfaceMeshes
         return fork;
     }
 
-    internal RoadSurfaceMeshes Fresh() => new(_layout, _litGround, _litInfrastructure, _edgeRelief);
+    internal RoadSurfaceMeshes Fresh() => new(_layout, _litGround, _litInfrastructure, _edgeRelief, _naturalOverride);
 
     internal void ReusePreparedDependencies(RoadSurfaceMeshes prepared)
     {
@@ -214,9 +285,66 @@ internal sealed class RoadSurfaceMeshes
         => Prepare(session, chunkX, chunkY, previewBaseline).Upload();
 
     internal PreparedChunk Prepare(GameSession session, int chunkX, int chunkY, RoadMeshLayout? previewBaseline = null)
+        => Prepare(session.Game.Map, chunkX, chunkY, session.Overlay == MapOverlay.Off ? null : (x, y) =>
+        {
+            return MapOverlays.Tint(session.Game, session.Overlay, x, y,
+                session.Game.Map.TerrainAt(x, y).Background) is { } overlay
+                ? new Color(overlay.R / 255f, overlay.G / 255f, overlay.B / 255f).Lightened(.3f) : Colors.White;
+        }, previewBaseline);
+
+    internal Vector3[] GroundFaces(GameMap map, int x, int z, bool land)
+    {
+        int cx = x / TerrainSprite.ChunkCells, cz = z / TerrainSprite.ChunkCells;
+        var area = new TermCity.Core.Util.CellRect(cx * TerrainSprite.ChunkCells, cz * TerrainSprite.ChunkCells,
+            Math.Min(TerrainSprite.ChunkCells, map.Width - cx * TerrainSprite.ChunkCells),
+            Math.Min(TerrainSprite.ChunkCells, map.Height - cz * TerrainSprite.ChunkCells));
+        ulong stamp = NaturalSurface(map).DependencyStamp(area);
+        if (!_queryChunks.TryGetValue((cx, cz), out var retained) || retained.Stamp != stamp)
+        {
+            if (_queryChunks.Count >= 64) _queryChunks.Clear();
+            retained = (stamp, Prepare(map, cx, cz, null, null));
+            _queryChunks[(cx, cz)] = retained;
+            _memoryEstimate = -1;
+        }
+        var faces = land ? retained.Packet.LandFaces : retained.Packet.Faces;
+        if (faces.TryGetValue(map.Index(x, z), out var cell)) return cell;
+        var mesh = retained.Packet.Ground;
+        if (mesh.Points.Length == 0 || mesh.Points.Any(point => point.Y != mesh.Points[0].Y))
+            throw new InvalidOperationException("Only a flat ground packet may omit per-cell support faces.");
+        float height = mesh.Points[0].Y;
+        cell = [new(x, height, z), new(x + 1, height, z), new(x + 1, height, z + 1),
+            new(x, height, z), new(x + 1, height, z + 1), new(x, height, z + 1)];
+        faces.Add(map.Index(x, z), cell);
+        _memoryEstimate = -1;
+        return cell;
+    }
+
+    internal PreparedChunk PrepareGround(GameMap map, int chunkX, int chunkZ) =>
+        Prepare(map, chunkX, chunkZ, null, null);
+
+    private NaturalHillSurface NaturalSurface(GameMap map)
+    {
+        var surface = _naturalOverride ?? TerrainSprite.CaptureNaturalSurface(map);
+        if (surface.Width != map.Width || surface.Height != map.Height)
+            throw new ArgumentException("Natural surface and map dimensions must match.", nameof(map));
+        return surface;
+    }
+
+    private PreparedChunk Prepare(GameMap map, int chunkX, int chunkY, Func<int, int, Color>? tintAt,
+        RoadMeshLayout? previewBaseline)
     {
         _memoryEstimate = -1;
-        var map = session.Game.Map;
+        var natural = NaturalSurface(map);
+        if (!ReferenceEquals(_naturalSource, natural))
+        {
+            _remnants.Clear();
+            _bridgeCuts.Clear();
+            _landLevels.Clear();
+            _beachCells.Clear();
+            _shorelines.Clear();
+            _naturalSource = natural;
+        }
+        var naturalChunk = natural.Chunk(chunkX, chunkY);
         if (_remnants.Count > 100_000) _remnants.Clear();
         if (_landLevels.Count > 100_000) _landLevels.Clear();
         if (_shorelines.Count > 100_000) _shorelines.Clear();
@@ -240,14 +368,14 @@ internal sealed class RoadSurfaceMeshes
         var bridgeSideSamples = new List<(Vector3 Top, Vector3 Bottom)>();
         var flatBorders = new List<FlatBorder>();
         var borderStarts = new Dictionary<(Vector2 Point, Vector2 Inward, float Height,
-            TermCity.Core.Roads.RoadType Type, bool Timber, Color Tint), FlatBorder>();
+            TermCity.Core.Roads.RoadType Type, bool Timber, Color Tint, int Cell), FlatBorder>();
         var borderEnds = new Dictionary<(Vector2 Point, Vector2 Inward, float Height,
-            TermCity.Core.Roads.RoadType Type, bool Timber, Color Tint), FlatBorder>();
-        if (previewBaseline is null && session.Overlay == MapOverlay.Off &&
-            FlatChunk(map, chunkX * span, chunkY * span, span))
+            TermCity.Core.Roads.RoadType Type, bool Timber, Color Tint, int Cell), FlatBorder>();
+        if (previewBaseline is null && tintAt is null &&
+            naturalChunk.IsFlat && FlatChunk(map, chunkX * span, chunkY * span, span))
         {
             float x = chunkX * span, y = chunkY * span;
-            float level = TerrainSprite.Elevation(map, (int)x, (int)y);
+            float level = naturalChunk.FlatHeight;
             foreach (var point in new[] { new Vector2(x, y), new Vector2(x, y + span), new Vector2(x + span, y + span),
                 new Vector2(x, y), new Vector2(x + span, y + span), new Vector2(x + span, y) })
             {
@@ -291,11 +419,8 @@ internal sealed class RoadSurfaceMeshes
         }
         float LandSurface(int x, int y, Vector2 point)
         {
-            float level = LandHeight(x, y);
-            if (level > 0) return level;
-            if (!BeachCell(map, x, y)) return level;
-            float amount = BankAmount(point) * BeachAmount(point);
-            return amount == 0 ? level : Mathf.Lerp(level, WaterHeight(x, y, point), amount);
+            return natural.BoundarySample(Math.Clamp(point.X, 0, map.Width),
+                Math.Clamp(point.Y, 0, map.Height)).Height;
         }
         float WaterHeight(int x, int y, Vector2 point)
         {
@@ -324,9 +449,7 @@ internal sealed class RoadSurfaceMeshes
         float ShoulderHeight(Vector2 point)
         {
             if (shoulderHeights.TryGetValue(point, out float height)) return height;
-            int cellX = Math.Clamp((int)Math.Floor(point.X), 0, map.Width - 1);
-            int cellY = Math.Clamp((int)Math.Floor(point.Y), 0, map.Height - 1);
-            height = _layout.SupportedShoulderHeight(ToNumerics(point), LandSurface(cellX, cellY, point));
+            height = _layout.SupportHeightAt(ToNumerics(point), natural);
             shoulderHeights.Add(point, height);
             return height;
         }
@@ -339,16 +462,18 @@ internal sealed class RoadSurfaceMeshes
         }
         bool CutForCell(int x, int y, Vector2 point)
         {
-            var inside = new Vector2(Math.Clamp(point.X, x + 0.001f, x + 0.999f),
-                Math.Clamp(point.Y, y + 0.001f, y + 0.999f));
-            return _layout.InGroundCorridor(ToNumerics(inside)) ||
-                _layout.InCorridor(ToNumerics(inside)) && BridgeCuts(map, x, y) ||
-                Remnants(map, x, y).Any(polygon => ContainsPolygon(polygon, inside));
+            var inside = new Vector2(Math.Clamp(point.X, MathF.BitIncrement(x), MathF.BitDecrement(x + 1)),
+                Math.Clamp(point.Y, MathF.BitIncrement(y), MathF.BitDecrement(y + 1)));
+            return _layout.InCellCorridor(ToNumerics(inside), x, y, includeBridges: false) ||
+                BridgeCuts(map, x, y) && _layout.InCellCorridor(ToNumerics(inside), x, y, includeBridges: true) ||
+                Remnants(map, x, y).Any(polygon => ContainsPolygon(polygon, inside, 0));
         }
         for (int y = chunkY * span; y < Math.Min(map.Height, (chunkY + 1) * span); y++)
             for (int x = chunkX * span; x < Math.Min(map.Width, (chunkX + 1) * span); x++)
             {
                 if (previewFootprint is not null && !previewFootprint.ContainsKey(map.Index(x, y))) continue;
+                roads.SetOwnerCell(x, y);
+                banks.SetOwnerCell(x, y);
                 var terrain = map.TerrainAt(x, y);
                 var cellBounds = new Rect2(x, y, 1, 1);
                 var nearby = _layout.AtCell(x, y).Where(segment => _polygons[segment].Bounds.Intersects(cellBounds))
@@ -362,7 +487,8 @@ internal sealed class RoadSurfaceMeshes
                     ShorelineLayout.BankAmount(map, x + 1, y) > 0 || ShorelineLayout.BankAmount(map, x, y + 1) > 0 ||
                     ShorelineLayout.BankAmount(map, x + 1, y + 1) > 0 ||
                     ShorelineLayout.BankAmount(map, x + 0.5f, y + 0.5f) > 0);
-                bool conformEdges = nearby.Length > 0 && (nearby.Any(s => s.Bridge ||
+                bool naturalLand = terrain.Buildable && !naturalChunk.IsFlatCell(x, y);
+                bool conformEdges = naturalLand || nearby.Length > 0 && (nearby.Any(s => s.Bridge ||
                     s.HeightA != terrainLevel || s.HeightB != terrainLevel) ||
                     Remnants(map, x, y).Count > 0 || TerrainSprite.WaterSurface(map, x + 0.5, y + 0.5) > 0) ||
                     slopedBank;
@@ -379,16 +505,15 @@ internal sealed class RoadSurfaceMeshes
                 var splitEdges = new Dictionary<(Vector2 A, Vector2 B), Vector2[]>();
                 float coveredArea = 0;
                 float expectedCellArea = 1;
-                var tint = session.Overlay == MapOverlay.Off ? Colors.White :
-                    MapOverlays.Tint(session.Game, session.Overlay, x, y, terrain.Background) is { } overlay
-                        ? new Color(overlay.R / 255f, overlay.G / 255f, overlay.B / 255f).Lightened(0.3f) : Colors.White;
+                var tint = tintAt?.Invoke(x, y) ?? Colors.White;
                 var shoreline = Shoreline(map, x, y);
+                conformEdges |= shoreline.Count > 1;
                 {
                     if (nearby.Length == 0)
                     {
                         foreach (var patch in shoreline)
                             Emit(Convert(patch.Polygon), ground,
-                                p => patch.Water ? WaterHeight(x, y, p) : beach ? LandSurface(x, y, p) : landLevel,
+                                p => patch.Water ? WaterHeight(x, y, p) : LandSurface(x, y, p),
                                 _ => tint, true, patch.Water);
                     }
                     else
@@ -437,28 +562,39 @@ internal sealed class RoadSurfaceMeshes
                                 }
                             unpaved = Difference(unpaved, _polygons[segment].Road);
                         }
-                        var shoulders = new List<Vector2[]>();
-                        foreach (var corridor in corridors)
-                            foreach (var polygon in unpaved)
-                                shoulders.AddRange(Geometry2D.IntersectPolygons(corridor, polygon));
                         foreach (var remnant in Remnants(map, x, y))
                         {
-                            shoulders.AddRange(Geometry2D.IntersectPolygons(tile, remnant));
                             remaining = Difference(remaining, remnant);
                         }
                         if (nearby.Any(s => s.Bridge) || shoreline.Any(patch => patch.Water))
                             foreach (var corridor in corridors)
                                 foreach (var piece in remaining)
                                     expectedCellArea += Geometry2D.IntersectPolygons(corridor, piece).Sum(Area);
-                        foreach (var piece in shoulders)
+                        var support = _layout.SupportCell(x, y, natural).Triangles;
+                        for (int face = 0; face < support.Count; face += 3)
                         {
-                            if (terrainLevel > 0 || nearby.Any(segment => segment.HeightA != segment.HeightB) ||
-                                piece.Any(p => Math.Abs(GradedHeight(p) - GroundHeight(x, y, p)) >= 0.12f))
+                            var a = support[face]; var b = support[face + 1]; var c = support[face + 2];
+                            double area = Math.Abs(((double)b.X - a.X) * ((double)c.Z - a.Z) -
+                                ((double)b.Z - a.Z) * ((double)c.X - a.X)) / 2;
+                            if (area == 0) continue;
+                            bool infrastructure = terrainLevel > 0 || nearby.Any(segment => segment.HeightA != segment.HeightB) ||
+                                new[] { a, b, c }.Any(point => Math.Abs(GradedHeight(new(point.X, point.Z)) -
+                                    GroundHeight(x, y, new(point.X, point.Z))) >= .12f);
+                            var tool = infrastructure ? roads : ground;
+                            coveredArea += (float)area;
+                            foreach (var point in new[] { a, b, c })
                             {
-                                Emit(piece, roads, ShoulderHeight, _ => new Color("#71634b") * tint, false);
-                                roadVertices++;
+                                var vertex = new Vector3(point.X, point.Y, point.Z);
+                                var horizontal = new Vector2(point.X, point.Z);
+                                tool.SetColor(infrastructure ? new Color("#71634b") * tint :
+                                    new Color(tint, SurfaceMarker(horizontal, point.Y, null)));
+                                tool.SetUV(infrastructure ? new(point.X * RoadCurves.CellWidth / 32, point.Z * RoadCurves.CellHeight / 32) :
+                                    new((point.X - chunkX * span) / span, (point.Z - chunkY * span) / span));
+                                tool.AddVertex(vertex);
+                                cellFaces.Add(vertex);
+                                if (!infrastructure) cellLandFaces?.Add(vertex);
                             }
-                            else Emit(piece, ground, ShoulderHeight, _ => tint, true);
+                            if (infrastructure) roadVertices += 3;
                         }
                         foreach (var piece in remaining)
                             foreach (var patch in shoreline)
@@ -466,7 +602,7 @@ internal sealed class RoadSurfaceMeshes
                                     Geometry2D.IntersectPolygons(piece, Convert(patch.Polygon)).AsEnumerable())
                                 {
                                     Emit(polygon, ground, p => patch.Water ? WaterHeight(x, y, p) :
-                                        beach ? LandSurface(x, y, p) : landLevel,
+                                        LandSurface(x, y, p),
                                         _ => tint, true, patch.Water);
                                     if (!patch.Water) cutPolygons.Add(polygon);
                                 }
@@ -496,6 +632,9 @@ internal sealed class RoadSurfaceMeshes
                 }
                 if (conformEdges)
                 {
+                    if (nearby.Length > 0)
+                        foreach (var vertex in _layout.SupportCell(x, y, natural).Triangles)
+                            edgePoints.Add(new(vertex.X, vertex.Z));
                     if (beach)
                     {
                         edgePoints.Add(new(x + 0.5f, y));
@@ -505,6 +644,16 @@ internal sealed class RoadSurfaceMeshes
                     }
                     foreach (var surface in surfaces)
                         foreach (var point in surface.Polygon) edgePoints.Add(point);
+                    foreach (var shore in shoreEdges)
+                        foreach (var polygon in nearby.SelectMany(segment =>
+                            new[] { _polygons[segment].Corridor, _polygons[segment].Road })
+                            .Concat(Remnants(map, x, y)))
+                            for (int edge = 0; edge < polygon.Length; edge++)
+                            {
+                                var hit = Geometry2D.SegmentIntersectsSegment(shore.A, shore.B,
+                                    polygon[edge], polygon[(edge + 1) % polygon.Length]);
+                                if (hit.VariantType == Variant.Type.Vector2) edgePoints.Add((Vector2)hit);
+                            }
                     foreach (var cell in new[] { (x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1) })
                     {
                         foreach (var polygon in Remnants(map, cell.Item1, cell.Item2))
@@ -562,6 +711,8 @@ internal sealed class RoadSurfaceMeshes
                     float length = delta.LengthSquared();
                     if (length < 0.00000001f) return [a, b];
                     var points = new List<(float T, Vector2 Point)> { (0, a), (1, b) };
+                    foreach (float t in NaturalHillSurface.EdgeSplits(ToNumerics(a), ToNumerics(b)))
+                        if (t > 0 && t < 1) points.Add((t, a.Lerp(b, t)));
                     foreach (var point in edgePoints)
                     {
                         float t = (point - a).Dot(delta) / length;
@@ -583,7 +734,30 @@ internal sealed class RoadSurfaceMeshes
                 void EmitPrepared(Vector2[] polygon, TriangleBuffer tool, Func<Vector2, float> height,
                     Func<Vector2, Color> color, bool terrainTexture, bool? waterSurface)
                 {
-                    if (terrainTexture && nearby.Length == 0 && shoreline.Count == 1 && !slopedBank)
+                    if (naturalLand && terrainTexture && waterSurface == false && nearby.Length == 0 &&
+                        shoreline.Count == 1 && !slopedBank)
+                    {
+                        coveredArea += 1;
+                        for (int face = 0; face < NaturalHillSurface.TrianglesPerCell; face++)
+                        {
+                            var triangle = naturalChunk.Triangle(x, y, face);
+                            Add(triangle.A); Add(triangle.B); Add(triangle.C);
+                        }
+                        return;
+
+                        void Add(NaturalTerrainVertex sample)
+                        {
+                            var vertex = new Vector3(sample.Position.X, sample.Position.Y, sample.Position.Z);
+                            var point = new Vector2(vertex.X, vertex.Z);
+                            tool.SetColor(new Color(tint, SurfaceMarker(point, vertex.Y, false)));
+                            tool.SetUV(new((point.X - chunkX * span) / span, (point.Y - chunkY * span) / span));
+                            tool.AddVertex(vertex);
+                            cellFaces.Add(vertex);
+                            cellLandFaces?.Add(vertex);
+                        }
+                    }
+                    if (terrainTexture && nearby.Length == 0 && shoreline.Count == 1 && !slopedBank &&
+                        (!naturalLand || waterSurface == true))
                     {
                         coveredArea += 1;
                         foreach (int index in new[] { 0, 3, 2, 0, 2, 1 })
@@ -664,6 +838,16 @@ internal sealed class RoadSurfaceMeshes
                     Func<Vector2, Color> color, bool terrainTexture, bool? waterSurface)
                 {
                     if (Math.Abs((b - a).Cross(c - a)) < 0.00000001f) return;
+                    if (terrainTexture && waterSurface == false && naturalLand)
+                    {
+                        foreach (var face in natural.ConformTriangle(x, y, ToNumerics(a), ToNumerics(b), ToNumerics(c)))
+                        {
+                            Vertex(new(face.A.Position.X, face.A.Position.Z));
+                            Vertex(new(face.B.Position.X, face.B.Position.Z));
+                            Vertex(new(face.C.Position.X, face.C.Position.Z));
+                        }
+                        return;
+                    }
                     if (!conformEdges)
                     {
                         Vertex(a); Vertex(b); Vertex(c);
@@ -959,6 +1143,11 @@ internal sealed class RoadSurfaceMeshes
                     {
                         var delta = end - start;
                         if (delta.LengthSquared() < 0.000001f || OnCellBoundary(start, end, x, y)) continue;
+                        // Shore clipping adds coast edges; their closing faces are not road cuts.
+                        if (shoreEdges.Any(edge =>
+                            Geometry2D.GetClosestPointToSegment(start, edge.A, edge.B).DistanceSquaredTo(start) < 0.00000001f &&
+                            Geometry2D.GetClosestPointToSegment(end, edge.A, edge.B).DistanceSquaredTo(end) < 0.00000001f))
+                            continue;
                         var midpoint = (start + end) / 2;
                         float landA = LandSurface(x, y, start), landB = LandSurface(x, y, end);
                         float shoulderA = ShoulderHeight(start), shoulderB = ShoulderHeight(end);
@@ -978,29 +1167,10 @@ internal sealed class RoadSurfaceMeshes
                 {
                     var delta = b - a;
                     if (delta.LengthSquared() < 0.00000001f) return;
-                    if (nearby.Length == 0)
+                    var points = SplitEdge(a, b);
+                    for (int i = 1; i < points.Length; i++)
                     {
-                        AddWall(a, b, LandSurface(x, y, a), LandSurface(x, y, b),
-                            WaterHeight(x, y, a), WaterHeight(x, y, b), "shore");
-                        return;
-                    }
-                    var cuts = new List<float> { 0, 1 };
-                    foreach (var point in SplitEdge(a, b))
-                        cuts.Add(Math.Clamp((point - a).Dot(delta) / delta.LengthSquared(), 0, 1));
-                    foreach (var polygon in nearby.SelectMany(s => new[] { _polygons[s].Corridor, _polygons[s].Road })
-                        .Concat(Remnants(map, x, y)))
-                        for (int i = 0; i < polygon.Length; i++)
-                        {
-                            var hit = Geometry2D.SegmentIntersectsSegment(a, b, polygon[i], polygon[(i + 1) % polygon.Length]);
-                            if (hit.VariantType != Variant.Type.Vector2) continue;
-                            var point = (Vector2)hit;
-                            cuts.Add(Math.Clamp((point - a).Dot(delta) / delta.LengthSquared(), 0, 1));
-                        }
-                    cuts.Sort();
-                    for (int i = 1; i < cuts.Count; i++)
-                    {
-                        if (cuts[i] - cuts[i - 1] < 0.00001f) continue;
-                        var start = a.Lerp(b, cuts[i - 1]); var end = a.Lerp(b, cuts[i]);
+                        var start = points[i - 1]; var end = points[i];
                         bool excavated = CutForCell(x, y, (start + end) / 2);
                         float topA = LandSurface(x, y, start);
                         float topB = LandSurface(x, y, end);
@@ -1009,19 +1179,23 @@ internal sealed class RoadSurfaceMeshes
                             topA = ShoulderHeight(start);
                             topB = ShoulderHeight(end);
                         }
+                        if (_layout.RoadAt(ToNumerics((start + end) / 2)) is { Bridge: false })
+                        {
+                            topA = GradedHeight(start);
+                            topB = GradedHeight(end);
+                        }
                         AddWall(start, end, topA, topB, WaterHeight(x, y, start), WaterHeight(x, y, end), "shore");
                     }
                 }
 
                 void AddTerraceSide(Vector2 a, Vector2 b, int nx, int ny)
                 {
-                    bool currentWater = shoreline[0].Water;
+                    bool currentWater = shoreline.Count == 1 && shoreline[0].Water;
                     bool neighborWater = map.InBounds(nx, ny) && !map.TerrainAt(nx, ny).Buildable;
                     if (currentWater) return;
-                    if (!beach && map.InBounds(nx, ny) && LandHeight(x, y) == LandHeight(nx, ny) &&
+                    if (!beach && map.InBounds(nx, ny) &&
                         !neighborWater && Remnants(map, x, y).Count == 0 && Remnants(map, nx, ny).Count == 0 &&
-                        nearby.Concat(_layout.AtCell(nx, ny)).All(s => !s.Bridge &&
-                            s.HeightA == landLevel && s.HeightB == landLevel))
+                        nearby.Length == 0 && _layout.AtCell(nx, ny).Count == 0)
                         return;
                     var cuts = new List<float> { 0, 1 };
                     var neighborShoreline = map.InBounds(nx, ny) &&
@@ -1064,16 +1238,25 @@ internal sealed class RoadSurfaceMeshes
                         if (cuts[i] - cuts[i - 1] < 0.00001f) continue;
                         var start = a.Lerp(b, cuts[i - 1]); var end = a.Lerp(b, cuts[i]);
                         var midpoint = (start + end) / 2;
+                        var inward = new Vector2(-(b - a).Y, (b - a).X) * 0.0001f;
+                        var inside = midpoint + inward;
+                        if (shoreline.Count > 1 &&
+                            TerrainSprite.WaterSurface(map, inside.X, inside.Y) >= ShorelineLayout.WaterThreshold)
+                            continue;
+                        var outside = midpoint - inward;
+                        bool outsideWater = neighborShoreline.Count == 1 ? neighborShoreline[0].Water :
+                            neighborShoreline.Count > 1 &&
+                            TerrainSprite.WaterSurface(map, outside.X, outside.Y) >= ShorelineLayout.WaterThreshold;
                         bool currentCut = CutForCell(x, y, midpoint);
                         bool neighborCut = map.InBounds(nx, ny) && CutForCell(nx, ny, midpoint);
                         float ta = currentCut ? ShoulderHeight(start) : LandSurface(x, y, start);
                         float tb = currentCut ? ShoulderHeight(end) : LandSurface(x, y, end);
-                        float ba = !map.InBounds(nx, ny) ? -0.04f : neighborWater ? WaterHeight(nx, ny, start) :
+                        float ba = !map.InBounds(nx, ny) ? -0.04f : outsideWater ? WaterHeight(nx, ny, start) :
                             neighborCut ? ShoulderHeight(start) : LandSurface(nx, ny, start);
-                        float bb = !map.InBounds(nx, ny) ? -0.04f : neighborWater ? WaterHeight(nx, ny, end) :
+                        float bb = !map.InBounds(nx, ny) ? -0.04f : outsideWater ? WaterHeight(nx, ny, end) :
                             neighborCut ? ShoulderHeight(end) : LandSurface(nx, ny, end);
                         if (ta <= ba + 0.00001f && tb <= bb + 0.00001f) continue;
-                        AddWall(start, end, ta, tb, ba, bb, neighborWater ? "shore" : "terrace");
+                        AddWall(start, end, ta, tb, ba, bb, outsideWater ? "shore" : "terrace");
                     }
                 }
 
@@ -1110,50 +1293,9 @@ internal sealed class RoadSurfaceMeshes
                     }
                     var normal = (topB - topA).Cross(lowA - topA).Normalized();
                     float shade = _litInfrastructure || normal.X + normal.Z < 0 ? 1 : 0.78f;
-                    float bottom = Math.Min(lowA.Y, lowB.Y), top = Math.Max(topA.Y, topB.Y);
-                    for (int band = (int)Math.Floor(bottom / 0.24f); band * 0.24f < top; band++)
-                    {
-                        float lower = band * 0.24f, upper = lower + 0.24f;
-                        var aLow = new Vector3(a.X, Math.Clamp(lower, lowA.Y, topA.Y), a.Y);
-                        var aHigh = new Vector3(a.X, Math.Clamp(upper, lowA.Y, topA.Y), a.Y);
-                        var bLow = new Vector3(b.X, Math.Clamp(lower, lowB.Y, topB.Y), b.Y);
-                        var bHigh = new Vector3(b.X, Math.Clamp(upper, lowB.Y, topB.Y), b.Y);
-                        if (aHigh.Y - aLow.Y < 0.00001f && bHigh.Y - bLow.Y < 0.00001f) continue;
-                        float stratum = band % 2 == 0 ? 1 : 0.94f;
-                        var color = new Color(0x72 / 255f * shade * stratum,
-                            0x5b / 255f * shade * stratum, 0x40 / 255f * shade * stratum);
-                        if (_edgeRelief && kind != "cut" && map.TerrainAt(x, y).Buildable)
-                        {
-                            float cap = .07f * (int)map.ElevationProfile;
-                            var aTurf = new Vector3(a.X,
-                                Math.Clamp(topA.Y - Math.Min(cap, (topA.Y - lowA.Y) * .24f), aLow.Y, aHigh.Y), a.Y);
-                            var bTurf = new Vector3(b.X,
-                                Math.Clamp(topB.Y - Math.Min(cap, (topB.Y - lowB.Y) * .24f), bLow.Y, bHigh.Y), b.Y);
-                            if (aHigh.Y > aTurf.Y + .00001f || bHigh.Y > bTurf.Y + .00001f)
-                                Face(aHigh, bHigh, bTurf, aTurf, new Color("#4a6d37"));
-                            aHigh = aTurf;
-                            bHigh = bTurf;
-                            if (aHigh.Y - aLow.Y < .00001f && bHigh.Y - bLow.Y < .00001f) continue;
-                        }
-                        bool inset = _edgeRelief && kind != "cut" && band % 3 == 1 &&
-                            lower > bottom + .01f && upper < top - .01f;
-                        if (inset)
-                        {
-                            var along = (b - a).Normalized();
-                            var inwardUnit = new Vector2(-along.Y, along.X);
-                            if (inwardUnit.Dot(new Vector2(x + .5f, y + .5f) - (a + b) / 2) < 0)
-                                inwardUnit = -inwardUnit;
-                            var inward = inwardUnit * .045f;
-                            var shift = new Vector3(inward.X, 0, inward.Y);
-                            Face(aHigh + shift, bHigh + shift, bLow + shift, aLow + shift, color);
-                            Face(aHigh, bHigh, bHigh + shift, aHigh + shift, color);
-                            Face(aLow + shift, bLow + shift, bLow, aLow, color);
-                            // Equal-height neighbors can turn or lack this recess; keep each band closed.
-                            Face(aHigh, aHigh + shift, aLow + shift, aLow, color);
-                            Face(bHigh + shift, bHigh, bLow, bLow + shift, color);
-                        }
-                        else Face(aHigh, bHigh, bLow, aLow, color);
-                    }
+                    var color = new Color(0x72 / 255f * shade, 0x5b / 255f * shade, 0x40 / 255f * shade,
+                        kind == "shore" ? 0 : 1);
+                    Face(topA, topB, lowB, lowA, color);
                     if (!belowRoad && kind != "shore") cutEdges.Add((a, b));
                     if (kind == "cut") cutCenters.Add((topA + topB + lowA + lowB) / 4);
 
@@ -1175,6 +1317,10 @@ internal sealed class RoadSurfaceMeshes
         foreach (var strip in flatBorders)
         {
             if (strip.Merged) continue;
+            int owner = strip.Cells[0];
+            if (strip.Cells.Any(cell => cell != owner))
+                throw new InvalidOperationException("Flat border triangles must retain one emitting owner cell.");
+            roads.SetOwnerCell(owner % map.Width, owner / map.Width);
             var a = strip.Start; var b = strip.End;
             var c = b + strip.Inward * strip.Width; var d = a + strip.Inward * strip.Width;
             var stripFaces = new List<Vector3>(30);
@@ -1194,9 +1340,7 @@ internal sealed class RoadSurfaceMeshes
                 if (strip.CloseStart) Side(a, d);
                 if (strip.CloseEnd) Side(c, b);
             }
-            // Each touched bucket references the actual long triangles, never a
-            // replacement cell rectangle, so frontmost ray picking stays exact.
-            foreach (int cell in strip.Cells)
+            foreach (int cell in strip.Cells.Distinct())
                 faceBuffers[cell].AddRange(stripFaces);
             void Triangle(Vector2 first, Vector2 second, Vector2 third, float rise, Color color)
             {
@@ -1220,7 +1364,7 @@ internal sealed class RoadSurfaceMeshes
         borderMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(flatBorderStarted).TotalMilliseconds;
         emittedBorderVertices += roads.Vertices.Count - beforeFlatBorders;
         foreach (var (cell, buffer) in faceBuffers) faces.Add(cell, buffer.ToArray());
-        return new(ground.Prepare(_litGround), roads.Vertices.Count > 0 ? roads.Prepare(_litInfrastructure, upwardOnly: false) : null,
+        return new(ground.Prepare(_litGround, normalsAt: SmoothGroundNormal), roads.Vertices.Count > 0 ? roads.Prepare(_litInfrastructure, upwardOnly: false) : null,
             bankVertices > 0 ? banks.Prepare(_litInfrastructure, upwardOnly: false) : null, faces, cutEdges, cutCenters, wallSamples, shoreSamples, bridgeSideSamples)
             {
                 RoadBorderTriangles = (previewFootprint is null ? borderVertices : emittedBorderVertices) / 3,
@@ -1230,14 +1374,21 @@ internal sealed class RoadSurfaceMeshes
                 LandFaces = landFaces,
             };
 
+        Vector3? SmoothGroundNormal(Vector3 point)
+        {
+            var sample = natural.BoundarySample(point.X, point.Z);
+            return Math.Abs(sample.Height - point.Y) < .00001f ?
+                new Vector3(sample.Normal.X, sample.Normal.Y, sample.Normal.Z) : null;
+        }
+
         void AddFlatBorder(Vector2 a, Vector2 b, Vector2 inward, float height, float width, float lift,
             TermCity.Core.Roads.RoadType type, bool timber, Color top, Color side, Color tint, int cell)
         {
             if (a.X > b.X || a.X == b.X && a.Y > b.Y) (a, b) = (b, a);
             var forward = (b - a).Normalized() * 0.01f;
             bool closeStart = NeedsCap(a, -forward), closeEnd = NeedsCap(b, forward);
-            var startKey = (a, inward, height, type, timber, tint);
-            var endKey = (b, inward, height, type, timber, tint);
+            var startKey = (a, inward, height, type, timber, tint, cell);
+            var endKey = (b, inward, height, type, timber, tint, cell);
             FlatBorder? strip = null;
             if (closeStart || !borderEnds.Remove(startKey, out strip))
             {
@@ -1254,13 +1405,13 @@ internal sealed class RoadSurfaceMeshes
             // remain owned by their original strip endpoints.
             if (!closeEnd && borderStarts.Remove(endKey, out var next))
             {
-                borderEnds.Remove((next.End, inward, height, type, timber, tint));
+                borderEnds.Remove((next.End, inward, height, type, timber, tint, cell));
                 strip.End = next.End;
                 strip.CloseEnd = next.CloseEnd;
                 strip.Cells.AddRange(next.Cells);
                 next.Merged = true;
             }
-            if (!strip.CloseEnd) borderEnds.Add((strip.End, inward, height, type, timber, tint), strip);
+            if (!strip.CloseEnd) borderEnds.Add((strip.End, inward, height, type, timber, tint, cell), strip);
             bool NeedsCap(Vector2 point, Vector2 direction)
             {
                 var middle = point + inward * (width / 2);
@@ -1289,86 +1440,32 @@ internal sealed class RoadSurfaceMeshes
 
     private List<Vector2[]> Remnants(GameMap map, int x, int y)
     {
-        if (!map.InBounds(x, y) || TerrainSprite.Elevation(map, x, y) <= 0 || map.BuildingAt(x, y) is not null)
+        if (!map.InBounds(x, y) || TerrainSprite.Elevation(map, x, y) <= 0 || NaturalSurface(map).HasFoundationAt(x, y))
             return NoRemnants;
         int index = map.Index(x, y);
         if (_remnants.TryGetValue(index, out var cached)) return cached;
-        var bounds = new Rect2(x, y, 1, 1);
-        var nearby = _layout.AtCell(x, y).Where(s => _polygons[s].Bounds.Intersects(bounds)).ToArray();
-        if (!nearby.Any(s => !s.Bridge))
-        {
-            _remnants.Add(index, NoRemnants);
-            return _remnants[index];
-        }
-        float terrainHeight = TerrainSprite.Elevation(map, x, y);
-        if (nearby.All(s => !s.Bridge && s.HeightA == terrainHeight && s.HeightB == terrainHeight) &&
-            TerrainSprite.WaterSurface(map, x + 0.5, y + 0.5) == 0)
-        {
-            _remnants.Add(index, NoRemnants);
-            return NoRemnants;
-        }
-        var pieces = Shoreline(map, x, y).Where(patch => !patch.Water).Select(patch => Convert(patch.Polygon)).ToList();
-        foreach (var segment in nearby) pieces = Difference(pieces, _polygons[segment].Corridor);
-        var remnants = new List<Vector2[]>();
-        foreach (var raw in pieces)
-        {
-            var piece = Clean(raw);
-            if (piece.Length < 3 || Area(piece) < 0.000001f) continue;
-            if (RoadMeshLayout.IsThinRemnant(piece.Select(ToNumerics).ToArray()) &&
-                piece.All(p => _layout.TryHeightAt(ToNumerics(p), out _)))
-            {
-                remnants.Add(piece);
-                continue;
-            }
-            bool clockwise = Geometry2D.IsPolygonClockwise(piece);
-            for (int i = 0; i < piece.Length; i++)
-            {
-                var before = piece[(i + piece.Length - 1) % piece.Length];
-                var corner = piece[i];
-                var after = piece[(i + 1) % piece.Length];
-                if (corner.DistanceSquaredTo(before) < 0.000001f ||
-                    corner.DistanceSquaredTo(after) < 0.000001f) continue;
-                float turn = (corner - before).Cross(after - corner);
-                if (clockwise ? turn >= -0.000001f : turn <= 0.000001f) continue;
-                bool incomingBoundary = OnCellBoundary(before, corner, x, y);
-                bool outgoingBoundary = OnCellBoundary(corner, after, x, y);
-                if (incomingBoundary == outgoingBoundary) continue;
-                var boundaryPoint = (corner + (incomingBoundary ? before : after)) / 2;
-                int nx = x, ny = y;
-                if (Math.Abs(boundaryPoint.X - x) < 0.0001f) nx--;
-                else if (Math.Abs(boundaryPoint.X - x - 1) < 0.0001f) nx++;
-                else if (Math.Abs(boundaryPoint.Y - y) < 0.0001f) ny--;
-                else ny++;
-                if (!map.InBounds(nx, ny) || TerrainSprite.Elevation(map, nx, ny) >= terrainHeight) continue;
-                var tip = RoadMeshLayout.UnsupportedTerraceTip(
-                    ToNumerics(incomingBoundary ? after : before), ToNumerics(corner),
-                    ToNumerics(incomingBoundary ? before : after));
-                var clearance = Convert(tip.Length > 0 ? tip :
-                    RoadMeshLayout.RoundedTerraceCorner(ToNumerics(before), ToNumerics(corner), ToNumerics(after)));
-                if (!clearance.All(p => _layout.TryHeightAt(ToNumerics(p), out _))) continue;
-                foreach (var rounded in Geometry2D.IntersectPolygons(piece, clearance))
-                    foreach (var disjoint in remnants.Aggregate(new List<Vector2[]> { rounded },
-                        (remaining, existing) => Difference(remaining, existing)))
-                        if (Area(disjoint) >= 0.000001f)
-                        {
-                            remnants.Add(disjoint);
-                            RoundedJoinCount++;
-                        }
-            }
-        }
+        var support = _layout.SupportCell(x, y, NaturalSurface(map));
+        var remnants = support.Remnants
+            .Select(polygon => polygon.Select(point => new Vector2(point.X, point.Y)).ToArray()).ToList();
+        RoundedJoinCount += support.RoundedJoins;
         _remnants.Add(index, remnants);
         return remnants;
     }
 
     private bool BridgeCuts(GameMap map, int x, int y)
     {
-        if (!map.InBounds(x, y) || LandLevel(map, x, y) <= 0) return false;
+        if (!map.InBounds(x, y)) return false;
         int index = map.Index(x, y);
         if (_bridgeCuts.TryGetValue(index, out bool cached)) return cached;
-        float terrain = LandLevel(map, x, y);
         var bounds = new Rect2(x, y, 1, 1);
         var nearby = _layout.AtCell(x, y);
         if (!nearby.Any(s => s.Bridge && _polygons[s].Bounds.Intersects(bounds)))
+        {
+            _bridgeCuts.Add(index, false);
+            return false;
+        }
+        var natural = NaturalSurface(map);
+        if (natural.HeightRange(new(x, y, 1, 1)).Max <= 0)
         {
             _bridgeCuts.Add(index, false);
             return false;
@@ -1380,24 +1477,37 @@ internal sealed class RoadSurfaceMeshes
         {
             if (!segment.Bridge || !_polygons[segment].Bounds.Intersects(bounds)) continue;
             foreach (var polygon in Geometry2D.IntersectPolygons(tile, _polygons[segment].Corridor))
+            {
                 for (int i = 0; i < polygon.Length; i++)
-                    if (_layout.HeightAt(ToNumerics(polygon[i])) < terrain + bankMargin ||
-                        _layout.HeightAt(ToNumerics((polygon[i] + polygon[(i + 1) % polygon.Length]) / 2)) < terrain + bankMargin)
+                    foreach (float t in NaturalHillSurface.EdgeSplits(ToNumerics(polygon[i]),
+                        ToNumerics(polygon[(i + 1) % polygon.Length])))
                     {
-                        cut = true;
-                        break;
+                        var point = polygon[i].Lerp(polygon[(i + 1) % polygon.Length], t);
+                        if (Blocked(point)) cut = true;
                     }
+                for (int dz = 0; dz <= NaturalHillSurface.DivisionsPerCell && !cut; dz++)
+                    for (int dx = 0; dx <= NaturalHillSurface.DivisionsPerCell && !cut; dx++)
+                    {
+                        var point = new Vector2(x + dx / (float)NaturalHillSurface.DivisionsPerCell,
+                            y + dz / (float)NaturalHillSurface.DivisionsPerCell);
+                        if (Geometry2D.IsPointInPolygon(point, polygon) && Blocked(point)) cut = true;
+                    }
+            }
             if (cut) break;
         }
         _bridgeCuts.Add(index, cut);
         return cut;
+
+        bool Blocked(Vector2 point) => _layout.HeightAt(ToNumerics(point)) <
+            natural.BoundarySample(Math.Clamp(point.X, 0, map.Width),
+                Math.Clamp(point.Y, 0, map.Height)).Height + bankMargin;
     }
 
     private IReadOnlyList<ShorelineLayout.Patch> Shoreline(GameMap map, int x, int y)
     {
         int index = map.Index(x, y);
         if (_shorelines.TryGetValue(index, out var cached)) return cached;
-        var patches = ShorelineLayout.BlockyCell(map, x, y);
+        var patches = ShorelineLayout.Cell(map, x, y);
         _shorelines.Add(index, patches);
         return patches;
     }
@@ -1527,7 +1637,7 @@ internal sealed class RoadSurfaceMeshes
         return count >= 3 ? new[] { input[..count].ToArray() } : [];
     }
 
-    private static bool ContainsPolygon(Vector2[] polygon, Vector2 point)
+    private static bool ContainsPolygon(Vector2[] polygon, Vector2 point, float edgeTolerance = 0.0002f)
     {
         bool inside = false;
         for (int i = 0, j = polygon.Length - 1; i < polygon.Length; j = i++)
@@ -1536,7 +1646,7 @@ internal sealed class RoadSurfaceMeshes
             if (edge.LengthSquared() > 0)
             {
                 float t = Math.Clamp((point - a).Dot(edge) / edge.LengthSquared(), 0, 1);
-                if (point.DistanceSquaredTo(a + edge * t) < 0.00000004f) return true;
+                if (point.DistanceSquaredTo(a + edge * t) < edgeTolerance * edgeTolerance) return true;
             }
             if ((a.Y > point.Y) != (b.Y > point.Y) &&
                 point.X < (b.X - a.X) * (point.Y - a.Y) / (b.Y - a.Y) + a.X)
@@ -1618,12 +1728,14 @@ internal sealed class RoadSurfaceMeshes
         private readonly List<Vector3> _vertices = [];
         private readonly List<Color> _colors = [];
         private readonly List<Vector2> _uvs = [];
+        private readonly List<Vector2> _owners = [];
         private Color _color = Colors.White;
         private Vector2 _uv;
         private bool _hasUv;
+        private Vector2? _owner;
         private readonly Dictionary<(int X, int Y), List<(Vector2[] Polygon, Rect2 Bounds)>>? _previewMasks;
-        private readonly List<(Vector3 Position, Color Color, Vector2 UV)> _pending = [];
-        private readonly HashSet<(Vector3 A, Vector3 B, Vector3 C)> _previewFaces = [];
+        private readonly List<(Vector3 Position, Color Color, Vector2 UV, Vector2? Owner)> _pending = [];
+        private readonly HashSet<(Vector3 A, Vector3 B, Vector3 C, Vector2? Owner)> _previewFaces = [];
         public IReadOnlyList<Vector3> Vertices => _vertices;
 
         public TriangleBuffer(Dictionary<int, List<Vector2[]>>? previewFootprint = null)
@@ -1647,13 +1759,21 @@ internal sealed class RoadSurfaceMeshes
 
         public void SetColor(Color color) => _color = color;
         public void SetUV(Vector2 uv) { _uv = uv; _hasUv = true; }
+        public void SetOwnerCell(int x, int z)
+        {
+            if (_owner is null && _vertices.Count > 0)
+                throw new InvalidOperationException("Owner attributes must be enabled before emitting infrastructure.");
+            _owner = new(x + .5f, z + .5f);
+        }
 
         public void AddVertex(Vector3 vertex)
         {
             if (_previewMasks is not null)
             {
-                _pending.Add((vertex, _color, _uv));
+                _pending.Add((vertex, _color, _uv, _owner));
                 if (_pending.Count != 3) return;
+                if (_pending.Any(point => point.Owner != _pending[0].Owner))
+                    throw new InvalidOperationException("A triangle cannot span emitting owner cells.");
                 var a = _pending[0].Position; var b = _pending[1].Position; var c = _pending[2].Position;
                 float left = Math.Min(a.X, Math.Min(b.X, c.X)), top = Math.Min(a.Z, Math.Min(b.Z, c.Z));
                 var bounds = new Rect2(left, top, Math.Max(a.X, Math.Max(b.X, c.X)) - left,
@@ -1685,7 +1805,7 @@ internal sealed class RoadSurfaceMeshes
                                     {
                                         float t = previousDistance / (previousDistance - distance);
                                         clipped.Add((previous.Position.Lerp(current.Position, t),
-                                            previous.Color.Lerp(current.Color, t), previous.UV.Lerp(current.UV, t)));
+                                            previous.Color.Lerp(current.Color, t), previous.UV.Lerp(current.UV, t), previous.Owner));
                                     }
                                     if (distance >= 0) clipped.Add(current);
                                     previous = current;
@@ -1697,30 +1817,36 @@ internal sealed class RoadSurfaceMeshes
                                 var first = clipped[0]; var second = clipped[i]; var third = clipped[i + 1];
                                 if ((second.Position - first.Position).Cross(third.Position - first.Position).LengthSquared() <
                                     0.000000000001f ||
-                                    !_previewFaces.Add((first.Position, second.Position, third.Position))) continue;
-                                Append(first.Position, first.Color, first.UV);
-                                Append(second.Position, second.Color, second.UV);
-                                Append(third.Position, third.Color, third.UV);
+                                    !_previewFaces.Add((first.Position, second.Position, third.Position, first.Owner))) continue;
+                                Append(first.Position, first.Color, first.UV, first.Owner);
+                                Append(second.Position, second.Color, second.UV, second.Owner);
+                                Append(third.Position, third.Color, third.UV, third.Owner);
                             }
                         }
                     }
                 _pending.Clear();
                 return;
             }
-            Append(vertex, _color, _uv);
+            Append(vertex, _color, _uv, _owner);
         }
 
-        private void Append(Vector3 vertex, Color color, Vector2 uv)
+        private void Append(Vector3 vertex, Color color, Vector2 uv, Vector2? owner)
         {
             _vertices.Add(vertex);
             _colors.Add(color);
             if (_hasUv) _uvs.Add(uv);
+            if (owner is { } cell) _owners.Add(cell);
         }
 
-        public MeshData Prepare(bool normals = false, bool upwardOnly = true)
+        public MeshData Prepare(bool normals = false, bool upwardOnly = true,
+            Func<Vector3, Vector3?>? normalsAt = null)
         {
-            if (_vertices.Count % 3 != 0 || _hasUv && _uvs.Count != _vertices.Count)
+            if (_vertices.Count % 3 != 0 || _hasUv && _uvs.Count != _vertices.Count ||
+                _owner is not null && _owners.Count != _vertices.Count)
                 throw new InvalidOperationException("Terrain meshes require complete triangles with matching vertex attributes.");
+            for (int i = 0; i < _owners.Count; i += 3)
+                if (_owners[i] != _owners[i + 1] || _owners[i] != _owners[i + 2])
+                    throw new InvalidOperationException("Infrastructure triangles require constant emitting owner cells.");
             Vector3[]? values = null;
             if (normals)
             {
@@ -1735,12 +1861,15 @@ internal sealed class RoadSurfaceMeshes
                         (_vertices[i + 1], _vertices[i + 2]) = (_vertices[i + 2], _vertices[i + 1]);
                         (_colors[i + 1], _colors[i + 2]) = (_colors[i + 2], _colors[i + 1]);
                         if (_hasUv) (_uvs[i + 1], _uvs[i + 2]) = (_uvs[i + 2], _uvs[i + 1]);
+                        if (_owner is not null) (_owners[i + 1], _owners[i + 2]) = (_owners[i + 2], _owners[i + 1]);
                     }
                     else normal = -normal;
-                    values[i] = values[i + 1] = values[i + 2] = normal;
+                    for (int vertex = i; vertex < i + 3; vertex++)
+                        values[vertex] = normalsAt?.Invoke(_vertices[vertex]) ?? normal;
                 }
             }
-            return new MeshData(_vertices.ToArray(), _colors.ToArray(), _hasUv ? _uvs.ToArray() : null, values).Indexed();
+            return new MeshData(_vertices.ToArray(), _colors.ToArray(), _hasUv ? _uvs.ToArray() : null, values)
+                { OwnerCells = _owner is null ? null : _owners.ToArray() }.Indexed();
         }
     }
 }

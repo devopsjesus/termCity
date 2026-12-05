@@ -12,6 +12,7 @@ public partial class CityMinimap : Control
     public Func<(float Azimuth, float Elevation)?> CameraOrientation { get; set; } = () => null;
     public Func<Vector2[]?> CameraFootprint { get; set; } = () => null;
     public Func<Vector2[]?> PendingCameraFootprint { get; set; } = () => null;
+    public Func<float> HeroLookYaw { get; set; } = () => 0;
     public Action<Pos>? JumpRequested { get; set; }
     private readonly MinimapImage _image = new();
     private ImageTexture? _texture;
@@ -19,7 +20,9 @@ public partial class CityMinimap : Control
     private int _version = -1;
     private bool _areaOverlaysVisible;
     private TermCity.Core.Simulation.CityGame? _game;
+    private (float Azimuth, float Elevation)? _drawnOrientation;
     internal int TextureBuilds { get; private set; }
+    internal Vector2? CaveMarkerPoint { get; private set; }
     private bool _dragging;
     private MinimapProjection Projection
     {
@@ -79,8 +82,20 @@ public partial class CityMinimap : Control
         QueueRedraw();
     }
 
+    public override void _Process(double delta)
+    {
+        if (_drawnOrientation != CameraOrientation()) QueueRedraw();
+    }
+
     public override void _Draw()
     {
+        _drawnOrientation = CameraOrientation();
+        CaveMarkerPoint = null;
+        if (HeroChartActive)
+        {
+            DrawHeroChart();
+            return;
+        }
         var game = Session.Game;
         int width = ImageWidth;
         int height = ImageHeight;
@@ -121,6 +136,13 @@ public partial class CityMinimap : Control
             [Colors.White], [Vector2.Zero, Vector2.Right, Vector2.One, Vector2.Down], _texture);
         if (game.Settlement is { } settlement)
         {
+            if (settlement.Cave is { } cave)
+            {
+                var mouth = MapPointToScreen(new(cave.Mouth.X + .5f, cave.Mouth.Y + .5f));
+                DrawCircle(mouth, 3.5f, Colors.Black);
+                DrawArc(mouth, 3.5f, Mathf.Pi, Mathf.Tau, 12, new Color("#d2bea0"), 2);
+                CaveMarkerPoint = mouth;
+            }
             foreach (var group in settlement.NetworkSpans().Where(s => s.Intact).GroupBy(s => s.IsGate))
                 DrawMultiline(group.SelectMany(span => new[] { MapPointToScreen(new(span.A.X, span.A.Y)),
                     MapPointToScreen(new(span.B.X, span.B.Y)) }).ToArray(),
@@ -164,7 +186,7 @@ public partial class CityMinimap : Control
 
     private void HandlePointer(InputEvent input)
     {
-        if (!Session.MapNavigationAllowed)
+        if (HeroChartActive || !Session.MapNavigationAllowed)
         {
             _dragging = false;
             return;
@@ -193,7 +215,11 @@ public partial class CityMinimap : Control
         return picture.Position + new Vector2(fraction.X, fraction.Y) * picture.Size;
     }
 
-    public override void _ExitTree() => _texture?.Dispose();
+    public override void _ExitTree()
+    {
+        _texture?.Dispose();
+        _chartTexture?.Dispose();
+    }
 
     private void Jump(Vector2 position)
     {

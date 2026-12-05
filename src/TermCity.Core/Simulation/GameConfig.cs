@@ -20,6 +20,33 @@ public enum CityRules
 /// <summary>All tunable rules and starting values. Serialized into save files so a loaded game keeps its rules.</summary>
 public sealed record GameConfig
 {
+    public bool HeroPrototype { get; init; }
+    public bool HeroPracticeCourse { get; init; }
+    public bool StandardHousingPilot { get; init; }
+    public bool PersistentEnemyCave { get; init; }
+    public bool CaveScouting { get; init; }
+    public bool GenerateRoads { get; init; } = true;
+    public bool ManualStarterUtilities { get; init; }
+    public bool HallMaterialEconomy { get; init; }
+    public bool HallAssaults { get; init; }
+    public bool RoadsAtFinalMilestone { get; init; }
+
+    public GameConfig WithLateRoads() => this with { GenerateRoads = false, RoadsAtFinalMilestone = true };
+
+    public GameConfig WithHallEconomy(bool hero = true) => Scenario != CityScenario.Random || HeroPracticeCourse ? this :
+        WithSettlementDefaults(hero).WithLateRoads() with { HallMaterialEconomy = true, HallAssaults = true };
+
+    /// <summary>Apply interactive defaults without changing missing-field semantics for saved configurations.</summary>
+    public GameConfig WithSettlementDefaults(bool hero = true, bool fullSizeHousing = true)
+    {
+        if (Scenario != CityScenario.Random || HeroPracticeCourse) return this;
+        return this with
+        {
+            HeroPrototype = hero, StandardHousingPilot = fullSizeHousing, PersistentEnemyCave = true,
+            CaveScouting = true, GenerateRoads = false, ManualStarterUtilities = true,
+        };
+    }
+
     /// <summary>The default map is 320x320 logical cells.</summary>
     public int MapWidth { get; init; } = 320;
 
@@ -28,6 +55,9 @@ public sealed record GameConfig
     public int Seed { get; init; } = 1;
     [System.Text.Json.Serialization.JsonRequired]
     public CityScenario Scenario { get; init; }
+
+    /// <summary>Zero preserves miniature city saves; new geographic scenarios use current world-scale layout version one.</summary>
+    public int ScenarioLayoutVersion { get; init; }
 
     [System.Text.Json.Serialization.JsonRequired]
     public int? StartingYear { get; init; }

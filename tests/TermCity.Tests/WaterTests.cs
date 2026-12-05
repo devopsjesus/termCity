@@ -38,6 +38,7 @@ public class WaterTests
     }
 
     [Fact]
+    [Trait("TestTier", "Extended")]
     public void EveryKindOfMapAppearsAndNotEveryMapHasASea()
     {
         var types = new Dictionary<WaterMapType, int>();
@@ -59,10 +60,22 @@ public class WaterTests
     }
 
     [Fact]
-    public void ASeaCoversAtMostThirtyPercentOfItsEdgeAndReachesAtMostTenCellsIn()
+    public void RepresentativeSeaLakeAndConfluenceKeepTheirShape()
+    {
+        AssertSeaLimits([(2, 160, 96)], minimumSeas: 1);
+        AssertLargeLakes([(8, 160, 96)], minimumLakes: 1);
+        AssertConfluenceSources([(4, 160, 96)], minimumConfluences: 1);
+    }
+
+    [Fact]
+    [Trait("TestTier", "Extended")]
+    public void ASeaCoversAtMostThirtyPercentOfItsEdgeAndReachesAtMostTenCellsIn() =>
+        AssertSeaLimits(Maps(), minimumSeas: 41);
+
+    private static void AssertSeaLimits(IEnumerable<(int Seed, int W, int H)> maps, int minimumSeas)
     {
         int seas = 0;
-        foreach (var (seed, w, h) in Maps())
+        foreach (var (seed, w, h) in maps)
         {
             var (map, plan) = Build(seed, w, h);
             foreach (var sea in plan.Bodies.Where(b => b.Kind == WaterKind.Sea))
@@ -103,10 +116,11 @@ public class WaterTests
             }
         }
 
-        Assert.True(seas > 40, $"only {seas} seas");
+        Assert.True(seas >= minimumSeas, $"only {seas} seas");
     }
 
     [Fact]
+    [Trait("TestTier", "Extended")]
     public void WaterThatTouchesAnEdgeNeverReachesMoreThanTenCellsFromIt()
     {
         foreach (var (seed, w, h) in Maps())
@@ -130,6 +144,7 @@ public class WaterTests
     }
 
     [Fact]
+    [Trait("TestTier", "Extended")]
     public void RiversNeverTouchOtherWaterExceptTheBodyTheyFeedAndMeetOnlyInAConfluence()
     {
         foreach (var (seed, w, h) in Maps())
@@ -176,10 +191,14 @@ public class WaterTests
     }
 
     [Fact]
-    public void ConfluenceMapsReallyHaveTwoRiversJoiningIntoOne()
+    [Trait("TestTier", "Extended")]
+    public void ConfluenceMapsReallyHaveTwoRiversJoiningIntoOne() =>
+        AssertConfluenceSources(Maps().Where(m => m.W == 160), minimumConfluences: 8);
+
+    private static void AssertConfluenceSources(IEnumerable<(int Seed, int W, int H)> maps, int minimumConfluences)
     {
         int confluences = 0;
-        foreach (var (seed, w, h) in Maps().Where(m => m.W == 160))
+        foreach (var (seed, w, h) in maps)
         {
             var (map, plan) = Build(seed, w, h);
             if (plan.Type != WaterMapType.RiverConfluence)
@@ -212,10 +231,11 @@ public class WaterTests
             confluences++;
         }
 
-        Assert.True(confluences >= 8, $"only {confluences} confluences");
+        Assert.True(confluences >= minimumConfluences, $"only {confluences} confluences");
     }
 
     [Fact]
+    [Trait("TestTier", "Extended")]
     public void RiversStartAtTheMapEdgeAndFlowIntoTheirBody()
     {
         int rivers = 0;
@@ -253,6 +273,7 @@ public class WaterTests
     }
 
     [Fact]
+    [Trait("TestTier", "Extended")]
     public void MostBodiesAreFedByARiverButNotAll()
     {
         int fed = 0, unfed = 0, unfedEdge = 0;
@@ -278,6 +299,7 @@ public class WaterTests
     }
 
     [Fact]
+    [Trait("TestTier", "Extended")]
     public void BodiesOfWaterAreSeparateFromOneAnother()
     {
         foreach (var (seed, w, h) in Maps().Where(m => m.W <= 320))
@@ -289,6 +311,7 @@ public class WaterTests
     }
 
     [Fact]
+    [Trait("TestTier", "Extended")]
     public void TotalWaterIsAModestShareOfTheMap()
     {
         foreach (var (seed, w, h) in Maps())
@@ -306,6 +329,7 @@ public class WaterTests
     }
 
     [Fact]
+    [Trait("TestTier", "Extended")]
     public void EachEdgeIsMostlyLand()
     {
         foreach (var (seed, w, h) in Maps())
@@ -321,10 +345,14 @@ public class WaterTests
     }
 
     [Fact]
-    public void LargeLakeMapsHaveABigLakeInsideTheMap()
+    [Trait("TestTier", "Extended")]
+    public void LargeLakeMapsHaveABigLakeInsideTheMap() =>
+        AssertLargeLakes(Maps().Where(m => m.W == 160), minimumLakes: 10);
+
+    private static void AssertLargeLakes(IEnumerable<(int Seed, int W, int H)> maps, int minimumLakes)
     {
         int large = 0;
-        foreach (var (seed, w, h) in Maps().Where(m => m.W == 160))
+        foreach (var (seed, w, h) in maps)
         {
             var plan = Build(seed, w, h).Plan;
             if (plan.Type != WaterMapType.LargeLake)
@@ -338,7 +366,7 @@ public class WaterTests
             large++;
         }
 
-        Assert.True(large >= 10);
+        Assert.True(large >= minimumLakes, $"only {large} large lakes");
     }
 
     [Fact]

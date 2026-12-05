@@ -9,6 +9,31 @@ namespace TermCity.Tests;
 public class SiegeMotionTests
 {
     [Fact]
+    public void StationaryCaveScoutFacesItsMissionWaypointWithoutInventingAWallAttack()
+    {
+        var game = TestCity.Flat();
+        Assert.True(game.FoundSettlement(new(15, 25, 32, 32)).Success);
+        var siege = game.Settlement!;
+        var scout = new SiegeEnemy
+        {
+            Id = 1, Kind = SiegeEnemyKind.Goblin, Tier = 1, Health = 96, MaxHealth = 96,
+            X = 25.5, Y = 24.5, PreviousX = 25.5, PreviousY = 24.5,
+            MotionInitialized = true, Route = [new(24, 24), new(15, 35)], AttackCooldown = 1,
+        };
+        siege.EnemyList.Add(scout);
+        siege.ScoutMissions.Add(new() { CaveId = 1, ScoutId = scout.Id });
+
+        var pose = SiegeMotion.Enemy(siege, scout);
+
+        Assert.Equal(-Vector2.UnitX, pose.Forward);
+        Assert.Equal(0, pose.Attack);
+        Assert.Equal(0, pose.Stride);
+        Assert.Equal(0, pose.Bob);
+        Assert.Equal(new Vector2(25.5f, 24.5f), pose.Position);
+        Assert.Equal(96, scout.Health);
+    }
+
+    [Fact]
     public void MovementAndGaitContinueBetweenCombatTicksWithoutChangingSavedState()
     {
         if (!CityGame.DebugToolsAvailable) return;

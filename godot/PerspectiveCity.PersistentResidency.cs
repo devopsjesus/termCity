@@ -33,7 +33,10 @@ public partial class PerspectiveCity
         var wantedPages = _wantedObjectChunks.Select(key => new Pos(key.X / _objectMaterialPageSpan,
             key.Y / _objectMaterialPageSpan)).ToHashSet();
         foreach (var (key, pool) in _objectPools)
-            pool.Node.Visible = wantedPages.Contains(key.Page);
+        {
+            if (wantedPages.Contains(key.Page) && pool.HasInstances) MountObjectPoolNode(key, pool).Visible = true;
+            else if (pool.Node is { } node) node.Visible = false;
+        }
         var roofPages = _wantedObjectChunks.Select(key => new Pos(key.X / 2, key.Y / 2)).ToHashSet();
         foreach (var (key, node) in _objectRoofPages) node.Visible = roofPages.Contains(key);
     }

@@ -36,16 +36,19 @@ public partial class PerspectiveCity
         _ownedYards.Values.Sum(yards => 64L + yards.Capacity * 48L) +
         _houseYards.Count * 160L + (_roadLayout?.Segments.Count ?? 0) * 512L +
         (_roadSurfaces?.EstimatedManagedBytes ?? 0);
-    internal long CpuCacheBytes => ObjectManagedBytes + GroundManagedBytes + BuildingManagedBytes +
-        SharedDependencyBytes + ObjectResidentBufferBytes + IndependentTerrainPixelBytes + GroundPageManagedBytes +
-        NativeGroundMetadataBytes + ObjectPoolMetadataBytes + PathManagedBytes;
+    internal long CpuCacheBytes => ObjectManagedBytes + GroundManagedBytes + BuildingManagedBytes + BuildingMeshManagedBytes +
+        SharedDependencyBytes + _naturalModels.Values.Sum(model => 192L + model.Geometry.Vertices.Count * 32L) +
+        ObjectResidentBufferBytes + IndependentTerrainPixelBytes + GroundPageManagedBytes +
+        NativeGroundMetadataBytes + ObjectPoolMetadataBytes + PathManagedBytes + GroundDependencyStampBytes + RoadPreviewManagedBytes;
     internal long CpuCacheOverageBytes => Math.Max(0, CpuCacheBytes - CpuCacheBudgetBytes);
     private static bool CacheMemoryPressure => GC.GetGCMemoryInfo() is { HighMemoryLoadThresholdBytes: > 0 } memory &&
         memory.MemoryLoadBytes > memory.HighMemoryLoadThresholdBytes * .85;
     private long CpuRetentionTargetBytes => CacheMemoryPressure ? CpuCacheBudgetBytes * 3 / 4 : CpuCacheBudgetBytes;
     private long GpuRetentionTargetBytes => CacheMemoryPressure ? GpuCacheBudgetBytes * 3 / 4 : GpuCacheBudgetBytes;
     internal bool WarmingSuspended => CpuCacheBytes + PreparationReserve >= CpuRetentionTargetBytes || CacheMemoryPressure;
-    internal long EstimatedGpuBytes => ObjectResidentBufferBytes + PathNativeBytes +
+    internal long EstimatedGpuBytes => ObjectResidentBufferBytes + BuildingMeshBytes + _quaterniusTextureBytes + PathNativeBytes +
+        _naturalModels.Values.Sum(model => model.Geometry.Vertices.Count * 48L) +
+        _environmentMaps.Count * ((4L * EnvironmentSurfaceArtwork.Size * EnvironmentSurfaceArtwork.Size - 1) / 3 * 8) +
         (_terrainAtlas is null ? 0 : WorldTerrainTexture.AtlasWidth * WorldTerrainTexture.AtlasHeight * 4) +
         _visibleObjectChunks.Values.Sum(chunk => chunk.RoofBuffers.Values.Sum(buffer => (long)buffer.Points.Length * 32) +
             chunk.Geometry.Zones.Values.Sum(vertices => (long)vertices.Count * 32)) +
@@ -83,7 +86,8 @@ public partial class PerspectiveCity
             geometry.Foundations.Capacity * 32L + geometry.Faces.Capacity * 44L +
             geometry.Highlights.Capacity * 56L + geometry.Entrances.Capacity * 20L +
             geometry.ZoneFaces.Capacity * 44L +
-            geometry.Natural.Values.Concat(geometry.Structures.Values).Sum(group => 96L + group.Boxes.Capacity * 24L);
+            geometry.Natural.Values.Concat(geometry.Structures.Values).Sum(group =>
+                128L + group.Boxes.Capacity * 24L + group.Triangles.Capacity * 36L);
     }
 
     private static long GroundBytes(RoadSurfaceMeshes.PreparedChunk chunk)
@@ -91,6 +95,7 @@ public partial class PerspectiveCity
         static long MeshBytes(RoadSurfaceMeshes.MeshData? mesh) => mesh is null ? 0 : 128 +
             mesh.Points.LongLength * 12 + mesh.Colors.LongLength * 16 +
             (mesh.Uvs?.LongLength ?? 0) * 8 + (mesh.Normals?.LongLength ?? 0) * 12 +
+            (mesh.OwnerCells?.LongLength ?? 0) * 8 +
             (mesh.Indices?.LongLength ?? 0) * sizeof(int);
         return 512 + (chunk.Textures?.Bytes ?? 0) + MeshBytes(chunk.Ground) + MeshBytes(chunk.Roads) + MeshBytes(chunk.Banks) +
             chunk.Faces.Values.Concat(chunk.LandFaces.Values).Distinct()
@@ -126,8 +131,10 @@ public partial class PerspectiveCity
         // Preparation must sample its CPU dependency, never unrelated published/stale terrain.
         if (_objectCapture is not null &&
             _preparedGround.TryGetValue((x / TerrainSprite.ChunkCells, y / TerrainSprite.ChunkCells), out var packet))
-            return (land ? packet.LandFaces : packet.Faces).GetValueOrDefault(map.Index(x, y));
-        return (land ? _zoneGroundFaces : _groundFaces).GetValueOrDefault(map.Index(x, y));
+            return (land ? packet.LandFaces : packet.Faces).GetValueOrDefault(map.Index(x, y)) ??
+                NaturalGroundFaces(map, x, y, land);
+        return (land ? _zoneGroundFaces : _groundFaces).GetValueOrDefault(map.Index(x, y)) ??
+            NaturalGroundFaces(map, x, y, land);
     }
 
     private void AdvanceWholeMapWarming(GameSession session)
@@ -155,6 +162,8 @@ public partial class PerspectiveCity
         long bytes = CpuCacheBytes;
         long target = CpuRetentionTargetBytes;
         if (bytes <= target) return;
+        _cachedRoadPreviewLayout = null;
+        bytes = CpuCacheBytes;
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         foreach (var pair in _alternateLodChunks.OrderBy(pair => pair.Value.Used).ToArray())
         {

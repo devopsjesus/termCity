@@ -1,6 +1,7 @@
 using System.Numerics;
 using TermCity.Core.Rendering;
 using TermCity.Core.Simulation;
+using TermCity.Core.World;
 using TermCity.GodotApp;
 
 namespace TermCity.Tests;
@@ -117,6 +118,130 @@ public class DepthStudyTests
                 }
             }
         }
+    }
+
+    [Theory]
+    [InlineData(HouseStyle.ThatchCottage, false)]
+    [InlineData(HouseStyle.TimberGable, true)]
+    [InlineData(HouseStyle.StoneCroft, false)]
+    [InlineData(HouseStyle.Shanty, true)]
+    public void ModularRoofExactlyPartitionsCollisionCoursesWithoutPixelPerBoxGeometry(HouseStyle style, bool crosswise)
+    {
+        var appearance = HouseAppearance.At(4, 8, 2) with { Style = style };
+        var block = new HouseBlock(0, 0, 2.8f, 1.8f, .96f, .32f, 2, crosswise);
+        var parts = DepthStudyArtwork.HouseParts(appearance, block, true);
+        var roof = parts.Where(part => part.Roof).ToArray();
+        Assert.True(roof.Length < appearance.Parts(block).Count(part => part.Roof) / 4);
+        for (int step = 0; step < block.RoofSteps; step++)
+        {
+            var course = block.RoofCourse(step);
+            var size = course.Size * new Vector3(DepthStudyArtwork.RoofReliefScale, 1,
+                DepthStudyArtwork.RoofReliefScale);
+            var slabs = roof.Where(part => Math.Abs(part.Center.Y - course.Center.Y) < course.Size.Y / 2).ToArray();
+            Assert.NotEmpty(slabs);
+            Assert.Equal(size.X * size.Y * size.Z,
+                slabs.Sum(part => part.Size.X * part.Size.Y * part.Size.Z), 5);
+            foreach (var slab in slabs)
+            {
+                var extent = Vector3.Abs(slab.Center - course.Center) + slab.Size / 2;
+                Assert.True(extent.X <= size.X / 2 + .00001f);
+                Assert.True(extent.Y <= size.Y / 2 + .00001f);
+                Assert.True(extent.Z <= size.Z / 2 + .00001f);
+            }
+            for (int a = 0; a < slabs.Length; a++)
+                for (int b = a + 1; b < slabs.Length; b++)
+                    Assert.False(Overlap(slabs[a], slabs[b]));
+        }
+    }
+
+    [Fact]
+    public void KitHasRecessedGlazingProjectingShuttersAndSeparateConstructionModules()
+    {
+        var appearance = HouseAppearance.At(4, 8, 2) with { Style = HouseStyle.TimberGable };
+        var block = new HouseBlock(0, 0, 1.4f, 1.2f, .96f, .32f, 2, false);
+        var modules = ResidenceArtwork.Modules(appearance, block, true);
+        Assert.Equal(DepthStudyArtwork.HouseParts(appearance, block, true), modules.Select(module => module.Part));
+        var walls = modules.Where(module => module.Kind == ResidenceModuleKind.Wall).Select(module => module.Part);
+        foreach (var opening in modules.Where(module => module.Part.Color is
+            ResidenceArtwork.WindowColor or ResidenceArtwork.DoorColor && module.Part.Size.Y > .1f))
+            Assert.DoesNotContain(walls, wall => Overlap(opening.Part, wall));
+        Assert.Contains(modules, module => module.Kind == ResidenceModuleKind.Finish &&
+            module.Part.Color == ResidenceArtwork.DoorColor &&
+            module.Part.Center.Z > block.Depth / 2);
+        Assert.Contains(modules, module => module.Kind == ResidenceModuleKind.Frame &&
+            module.Part.Center.Y + module.Part.Size.Y / 2 == block.Height);
+        Assert.DoesNotContain(modules.Where(module => module.Kind == ResidenceModuleKind.Frame),
+            module => module.Part.Size.X > block.Width / 2 && module.Part.Size.Z > block.Depth / 2);
+        Assert.All(modules, module => Assert.Equal(module.Kind == ResidenceModuleKind.Roof, module.Part.Roof));
+    }
+
+    [Fact]
+    public void StoneAndBoardedKitsUseTheirOwnInfillAndServiceFacadesStayOnTheExistingKit()
+    {
+        var appearance = HouseAppearance.At(4, 8, 2);
+        var block = new HouseBlock(0, 0, 1.4f, 1.2f, .96f, .32f, 2, false);
+        foreach (var style in new[] { HouseStyle.StoneCroft, HouseStyle.Shanty })
+        {
+            var look = appearance with { Style = style,
+                WallColor = style == HouseStyle.StoneCroft ? HouseAppearance.StoneColor : HouseAppearance.TimberColor };
+            var modules = ResidenceArtwork.Modules(look, block, true);
+            Assert.All(modules.Where(module => module.Kind == ResidenceModuleKind.Wall),
+                module => Assert.Contains(module.Part.Color, new[] { look.WallColor, HouseAppearance.SillColor }));
+            var facade = DepthStudyArtwork.HouseParts(look, block, true, includeRoof: false);
+            Assert.DoesNotContain(facade, part => part.Roof);
+            Assert.Single(facade, part => part.Color == ResidenceArtwork.DoorColor);
+            Assert.Contains(facade, part => part.Color == HouseAppearance.FrameColor);
+        }
+    }
+
+    [Fact]
+    public void RenderedInfillAndRoofCoveringResolveToSharedCoarseMaterials()
+    {
+        for (int seed = 0; seed < 32; seed++)
+        {
+            var look = HouseAppearance.At(seed, seed + 7, 1);
+            var block = look.BlocksOnPlot(1, 1, 1)[0];
+            var parts = DepthStudyArtwork.HouseParts(look, block, true);
+            foreach (int color in new[] {
+                look.Style == HouseStyle.StoneCroft ? HouseAppearance.StoneColor : look.PlasterColor,
+                look.RoofBlockColor })
+            {
+                Assert.Contains(parts, part => part.Color == color);
+                Assert.True(HouseAppearance.IsTexturedColor(color));
+                var texture = HouseAppearance.MaterialTexture(color);
+                Assert.True(Enumerable.Range(0, texture.Length / 4)
+                    .Select(index => (texture[index * 4], texture[index * 4 + 1], texture[index * 4 + 2]))
+                    .Distinct().Count() >= 3);
+            }
+        }
+    }
+
+    [Fact]
+    public void EveryResidenceKitFitsLegacyWingsAndKeepsItsEntrancesClear()
+    {
+        foreach (var type in new GameContent().Buildings.Where(type => type.Zone == ZoneType.Residential))
+            foreach (var plot in new[] { (1, 1), (2, 2), (2, 4) })
+            {
+                var look = HouseAppearance.At(type, 4, 8);
+                var blocks = look.BlocksOnPlot(plot.Item1, plot.Item2, type.Level);
+                for (int index = 0; index < blocks.Count; index++)
+                {
+                    var modules = ResidenceArtwork.Modules(look, blocks[index], index == 0);
+                    Assert.All(modules, module =>
+                    {
+                        Assert.True(module.Part.Size.X > 0 && module.Part.Size.Y > 0 && module.Part.Size.Z > 0);
+                        Assert.True(float.IsFinite(module.Part.Center.X + module.Part.Center.Y + module.Part.Center.Z));
+                    });
+                    var walls = modules.Where(module => module.Kind == ResidenceModuleKind.Wall).Select(module => module.Part);
+                    foreach (var pane in modules.Where(module =>
+                        module.Part.Color is ResidenceArtwork.WindowColor or ResidenceArtwork.DoorColor))
+                        Assert.DoesNotContain(walls, wall => Overlap(pane.Part, wall));
+                    Assert.Equal(index == 0 ? 1 : 0, modules.Count(module =>
+                        module.Part.Color == ResidenceArtwork.DoorColor &&
+                        module.Part.Size.X >= BuildingDetailLayout.DoorWidth - .00001f &&
+                        module.Part.Size.Y > .2f));
+                }
+            }
     }
 
     private static bool Overlap(HouseModelPart a, HouseModelPart b)

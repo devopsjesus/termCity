@@ -3,14 +3,23 @@ using TermCity.Core.Util;
 
 namespace TermCity.Core.Rendering;
 
-public enum TreeShape { Oak, Rounded, Tall, Spreading, Pine, TallPine }
+public enum TreeShape { Oak, Rounded, Tall, Spreading, Pine, TallPine, Spruce, Fir, OpenPine }
 
 public readonly record struct TreePart(Vector3 Center, Vector3 Size, int Color);
 
 public readonly record struct TreeAppearance(TreeShape Shape, float WidthScale, float HeightScale, int Palette)
 {
     public const int TrunkColor = PalisadeArtwork.BarkColor;
-    public bool IsPine => Shape is TreeShape.Pine or TreeShape.TallPine;
+    public bool IsPine => Shape is TreeShape.Pine or TreeShape.TallPine or TreeShape.Spruce or TreeShape.Fir or TreeShape.OpenPine;
+
+    public static TreeAppearance AmbientAt(int x, int y)
+    {
+        var appearance = At(x, y);
+        return appearance.IsPine ? appearance with
+        {
+            Shape = (TreeShape)((int)TreeShape.Spruce + CellHash.Pick(x - 151, y + 197, 3)),
+        } : appearance;
+    }
 
     public static TreeAppearance At(int x, int y) => new(
         (TreeShape)CellHash.Pick(x, y, 6),
@@ -41,6 +50,32 @@ public readonly record struct TreeAppearance(TreeShape Shape, float WidthScale, 
         Piece(0, 0.32f, 0, Shape == TreeShape.Spreading ? 0.15f : 0.11f, 0.64f, 0.11f, TrunkColor);
         switch (Shape)
         {
+            case TreeShape.Spruce:
+            case TreeShape.Fir:
+                bool spruce = Shape == TreeShape.Spruce;
+                for (int tier = 0; tier < 4; tier++)
+                {
+                    float width = (spruce ? .59f : .89f) * (1 - tier * .2f);
+                    for (int branch = 0; branch < 3; branch++)
+                    {
+                        float angle = tier * 2.4f + branch * MathF.Tau / 3;
+                        Piece(MathF.Cos(angle) * width * .23f, (spruce ? .4f : .43f) + tier * .21f,
+                            MathF.Sin(angle) * width * .23f, width * .58f, spruce ? .38f : .26f,
+                            width * .58f, tier == 0 ? colors.Dark : colors.Mid);
+                    }
+                }
+                Piece(0, spruce ? 1.2f : 1.16f, 0, .19f, .32f, .19f, colors.Light);
+                break;
+            case TreeShape.OpenPine:
+                for (int branch = 0; branch < 6; branch++)
+                {
+                    float angle = branch * 2.4f;
+                    float reach = branch < 3 ? .25f : .19f;
+                    Piece(MathF.Cos(angle) * reach, .72f + branch * .065f, MathF.Sin(angle) * reach,
+                        branch < 3 ? .43f : .36f, .24f, .38f, branch < 2 ? colors.Dark : colors.Mid);
+                }
+                Piece(.025f, 1.13f, -.02f, .36f, .25f, .34f, colors.Light);
+                break;
             case TreeShape.Pine:
             case TreeShape.TallPine:
                 int tiers = Shape == TreeShape.TallPine ? 5 : 4;

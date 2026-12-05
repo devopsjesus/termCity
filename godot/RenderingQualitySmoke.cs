@@ -12,7 +12,7 @@ internal static class RenderingQualitySmoke
         var renderer = host.Map.Perspective!;
         Require(host.Map.TextureFilter == CanvasItem.TextureFilterEnum.Nearest &&
             host.Map.SmoothPerspectiveComposite && renderer.StablePixelMaterials,
-            "The 3D scene must use smooth compositing and linear mipmapped anisotropic materials.");
+            "The 3D scene must use smooth compositing and stable mipmapped anisotropic materials.");
         Require(PerspectiveCity.NativePixelSize(new(101.25f, 79.5f), new(1.5f, 2)) == new Vector2I(152, 159),
             "Fractional physical-pixel extents must round up before supersampling.");
         var originalScale = host.Map.Scale;

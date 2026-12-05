@@ -37,7 +37,14 @@ public partial class Main
 
     public override void _Input(InputEvent input)
     {
+        if (_started && _options.QuaterniusHouseTrial && !_options.SmokeTest && !_quaterniusPreviewMouseMoved &&
+            input is InputEventMouseMotion trialMotion && trialMotion.Relative.LengthSquared() > 0)
+        {
+            _quaterniusPreviewMouseMoved = true;
+            GD.Print("TERMCITY_QUATERNIUS_PREVIEW_MOUSE_MOVED");
+        }
         if (!_started) return;
+        if (HandleHeroInput(input)) return;
         if (_defenderLasso)
         {
             if (input is InputEventKey { Pressed: true, Keycode: Key.Escape })
@@ -167,6 +174,7 @@ public partial class Main
 
     public override void _UnhandledInput(InputEvent input)
     {
+        if (_started && Session.HeroControlled) return;
         if (_started && input is InputEventKey pauseKey && HandlePauseKey(pauseKey)) return;
         if (!_started || _editingName || DebugSiegeControlHasFocus || input is not InputEventKey { Pressed: true } key)
         {
@@ -269,7 +277,9 @@ public partial class Main
             }
             else if (code is Key.Escape or Key.N or Key.A)
             {
-                Session.CancelPreview();
+                if (code == Key.Escape) StopPointerGesture();
+                if (code != Key.Escape || !Session.ResetSettlementPlacementCorner())
+                    Session.CancelPreview();
             }
             else if (Session.RoadToolActive && code is Key.Left or Key.Right or Key.Up or Key.Down)
             {
@@ -321,7 +331,7 @@ public partial class Main
             case Key.Key1: Session.SetSpeed(GameSpeed.Slow); break;
             case Key.Key2: Session.SetSpeed(GameSpeed.Medium); break;
             case Key.Key3: Session.SetSpeed(GameSpeed.Fast); break;
-            case Key.R: Session.Zone(ZoneType.Residential); break;
+            case Key.R when !Session.Game.Config.HallMaterialEconomy: Session.Zone(ZoneType.Residential); break;
             case Key.C: Session.Zone(ZoneType.Commercial); break;
             case Key.I: Session.Zone(ZoneType.Industrial); break;
             case Key.B: Session.PreviewRoad(); break;
@@ -567,11 +577,14 @@ public partial class Main
             }
             bool pendingObject = Map.PerspectiveEnabled && Map.Perspective is { } objectView &&
                 !objectView.IsMapObjectPresented(position);
-            if (pendingObject && button.ButtonIndex is MouseButton.Left or MouseButton.Right &&
+            bool harvestTile = Session.Preview is null && button.ButtonIndex == MouseButton.Right &&
+                (Session.Game.CanHarvest(position, false) || Session.Game.CanHarvest(position, true));
+            if (pendingObject && !harvestTile && button.ButtonIndex is MouseButton.Left or MouseButton.Right &&
                 !(button.ButtonIndex == MouseButton.Right && Session.FixedPlacementToolActive) &&
                 (Session.Preview is not null || button.ButtonIndex == MouseButton.Right))
             {
-                Session.SetMessage("This plot's objects are updating; try again when the view is ready.", MessageKind.Info);
+                if (button.ButtonIndex != MouseButton.Right)
+                    Session.SetMessage("This plot's objects are updating; try again when the view is ready.", MessageKind.Info);
                 Map.AcceptEvent();
                 return;
             }
@@ -636,27 +649,24 @@ public partial class Main
                         Session.CancelPreview();
                         break;
                     }
-                    Session.PrepareContextMenuAt(position);
-                    _constructionContextCell = position;
-                    _constructionContextGame = Session.Game;
-                    if (Session.WallStatus(position) is not null)
-                        Session.ShowWallStatus(position);
-                    else if (Session.Game.Map.BuildingAt(position.X, position.Y) is not null)
-                        Session.ShowBuildingStatus(position);
-                    else Session.ShowAreaMenu();
+                    bool wallContext = Session.WallStatus(position) is not null;
+                    if (wallContext || Session.Game.Map.BuildingAt(position.X, position.Y) is not null)
+                    {
+                        Session.PrepareContextMenuAt(position);
+                        _constructionContextCell = position;
+                        _constructionContextGame = Session.Game;
+                        if (wallContext) Session.ShowWallStatus(position);
+                        else Session.ShowBuildingStatus(position);
+                    }
+                    else Session.TryShowHarvestContext(position);
                     break;
                 case MouseButton.WheelUp:
                 case MouseButton.WheelDown:
                     int direction = button.ButtonIndex == MouseButton.WheelUp ? -1 : 1;
-                    if (button.CtrlPressed || button.MetaPressed)
-                    {
-                        Map.ZoomBy(-direction, button.Position);
-                    }
+                    if ((button.ShiftPressed || button.AltPressed) && !button.CtrlPressed && !button.MetaPressed)
+                        Session.ScrollChars(direction * ScrollStep, 0);
                     else
-                    {
-                        bool horizontal = button.ShiftPressed || button.AltPressed;
-                        Session.ScrollChars(horizontal ? direction * ScrollStep : 0, horizontal ? 0 : direction * ScrollStep);
-                    }
+                        Map.ZoomBy(-direction, button.Position);
                     break;
                 case MouseButton.WheelLeft: Session.ScrollChars(-ScrollStep, 0); break;
                 case MouseButton.WheelRight: Session.ScrollChars(ScrollStep, 0); break;

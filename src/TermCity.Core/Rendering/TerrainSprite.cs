@@ -5,11 +5,20 @@ using TermCity.Core.World;
 using TermCity.Core.Simulation;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 
 namespace TermCity.Core.Rendering;
 
 public sealed record TerrainSprite(int Width, int Height, int Lift, byte[] Pixels)
 {
+    private sealed class NaturalSurfaceCache
+    {
+        internal NaturalHillSurface? Surface;
+        internal TerrainElevationField? Elevations;
+        internal int Navigation = -1;
+        internal SettlementCave[] Caves = [];
+    }
+    private static readonly ConditionalWeakTable<GameMap, NaturalSurfaceCache> NaturalSurfaces = new();
     public const int ChunkCells = 16;
     public const float HillBaseHeight = 0.3f;
     public const float HillStepHeight = 0.35f;
@@ -39,12 +48,92 @@ public sealed record TerrainSprite(int Width, int Height, int Lift, byte[] Pixel
     {
         if (map.TerrainSamples is { } cached && map.TerrainSamplesVersion == map.TerrainVersion) return cached;
         var values = new float[map.Width * map.Height];
+        var land = new bool[values.Length];
         for (int y = 0; y < map.Height; y++)
             for (int x = 0; x < map.Width; x++)
+            {
                 values[map.Index(x, y)] = Elevation(map, x, y);
+                land[map.Index(x, y)] = map.TerrainAt(x, y).Buildable;
+            }
+        var beaches = new Dictionary<(int X, int Z), float>();
+        var visited = new HashSet<(int X, int Z)>();
+        const int divisions = NaturalHillSurface.DivisionsPerCell;
+        for (int y = 0; y < map.Height; y++)
+            for (int x = 0; x < map.Width; x++)
+            {
+                if (!land[map.Index(x, y)] || values[map.Index(x, y)] != 0 ||
+                    ShorelineLayout.CoastalCellDistance(map, x, y) > 4) continue;
+                for (int row = 0; row <= divisions; row++)
+                    for (int column = 0; column <= divisions; column++)
+                    {
+                        var node = (X: x * divisions + column, Z: y * divisions + row);
+                        if (!visited.Add(node)) continue;
+                        float px = node.X / (float)divisions, pz = node.Z / (float)divisions;
+                        bool raisedNeighbor = false;
+                        for (int cz = Math.Max(0, (int)MathF.Ceiling(pz) - 1); cz <= Math.Min(map.Height - 1, (int)pz); cz++)
+                            for (int cx = Math.Max(0, (int)MathF.Ceiling(px) - 1); cx <= Math.Min(map.Width - 1, (int)px); cx++)
+                                raisedNeighbor |= land[map.Index(cx, cz)] && values[map.Index(cx, cz)] > 0;
+                        if (raisedNeighbor) continue;
+                        float amount = ShorelineLayout.BankAmount(map, px, pz) * ShorelineLayout.BeachAmount(map, px, pz);
+                        if (amount <= 0) continue;
+                        int left = Math.Min((int)px, map.Width - 1), back = Math.Min((int)pz, map.Height - 1);
+                        float tx = px - left, tz = pz - back;
+                        float a = WaterCornerLevel(map, left, back), b = WaterCornerLevel(map, left + 1, back);
+                        float c = WaterCornerLevel(map, left, back + 1), d = WaterCornerLevel(map, left + 1, back + 1);
+                        float height = (a + (b - a) * tx) * (1 - tz) + (c + (d - c) * tx) * tz;
+                        beaches.Add(node, height * amount);
+                    }
+            }
         map.TerrainSamplesVersion = map.TerrainVersion;
-        return map.TerrainSamples = new(map.Width, map.Height, values);
+        return map.TerrainSamples = new(map.Width, map.Height, values, land, beaches);
     }
+
+    /// <summary>
+    /// Captures natural geometry without changing saved/logical cell datums. Consumers must
+    /// switch rendering, collision, picking and grounding together, not just draw this surface.
+    /// </summary>
+    public static NaturalHillSurface CaptureNaturalSurface(GameMap map)
+    {
+        var cache = NaturalSurfaces.GetValue(map, _ => new());
+        lock (cache)
+        {
+            var elevations = CaptureElevations(map);
+            IReadOnlyList<SettlementCave> caves = map.Caves.Count > 0 ? map.Caves :
+                map.Fortifications?.Cave is { } legacy ? new[] { legacy } : Array.Empty<SettlementCave>();
+            if (cache.Surface is { } retained && ReferenceEquals(cache.Elevations, elevations) &&
+                cache.Navigation == map.NavigationVersion && cache.Caves.SequenceEqual(caves)) return retained;
+
+            var datums = caves.Select(cave => new NaturalTerrainDatum(cave.Reservation, cave.GroundHeight)).ToArray();
+            var plots = new HashSet<CellRect>(map.BuildingFootprints.Values);
+            for (int i = 0; i < map.BuildingLayer.Length; i++)
+                if (map.BuildingLayer[i] != 0) plots.Add(map.BuildingFootprintAt(i % map.Width, i / map.Width));
+            var foundations = plots.OrderBy(area => area.Y).ThenBy(area => area.X).ToArray();
+            if (cache.Surface is null || !cache.Surface.Matches(elevations, datums, foundations))
+                cache.Surface = new(elevations, datums, foundations);
+            cache.Elevations = elevations;
+            cache.Navigation = map.NavigationVersion;
+            cache.Caves = caves.ToArray();
+            return cache.Surface;
+        }
+    }
+
+    public static float GroundElevation(GameMap map, float x, float z)
+    {
+        if (!float.IsFinite(x) || !float.IsFinite(z) || x < 0 || z < 0 || x >= map.Width || z >= map.Height)
+            throw new ArgumentOutOfRangeException(nameof(x), "Ground positions must be finite in-map points.");
+        int cx = (int)MathF.Floor(x), cz = (int)MathF.Floor(z);
+        if (!map.TerrainAt(cx, cz).Buildable) return Elevation(map, cx, cz);
+        float height = CaptureNaturalSurface(map).Sample(x, z).Height;
+        if (map.RoadCount == 0) return height;
+        var roads = map.JunctionRoadLayout ??= new RoadMeshLayout(map,
+            map.TravelRoadPaths ??= RoadCurves.Extract(map, (_, _) => false));
+        return roads.GroundHeightAt(new(x, z), height);
+    }
+
+    public static float ActorGroundElevation(GameMap map, float x, float z, float committedElevation,
+        bool committedPose = false) =>
+        committedElevation == 0 && !committedPose ? GroundElevation(map, x, z) :
+            Elevation(map, (int)MathF.Floor(x), (int)MathF.Floor(z));
 
     public static float Elevation(GameMap map, int x, int y)
     {
@@ -176,9 +265,12 @@ public sealed record TerrainSprite(int Width, int Height, int Lift, byte[] Pixel
                     broadWater++;
                 }
             }
-        if (nearbyWater <= 3 && broadWater <= 5)
-            return map.WaterDensities[index] = narrowDensity;
-        return map.WaterDensities[index] = sum / 256;
+        // The broad filter rounds banks but must not pinch off a real channel.
+        // Two adjacent wet centers then leave a wet interval across their shared edge.
+        double density = nearbyWater <= 3 && broadWater <= 5 ? narrowDensity : sum / 256;
+        if (map.TerrainLayer[map.Index(Math.Clamp(x, 0, map.Width - 1), Math.Clamp(y, 0, map.Height - 1))] == waterId)
+            density = Math.Max(density, 0.5);
+        return map.WaterDensities[index] = density;
     }
 
     public static float SurfaceElevation(GameMap map, int x, int y)

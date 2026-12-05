@@ -132,7 +132,8 @@ public sealed class CityServices
 
     public static CityServices Compute(
         GameMap map, RoadNetwork network, GameConfig config, Func<ServiceKind, double> funding, double waterFactor = 1,
-        double powerDemandFactor = 1, double elapsedDays = double.PositiveInfinity, CityServices? previous = null)
+        double powerDemandFactor = 1, double elapsedDays = double.PositiveInfinity, CityServices? previous = null,
+        IReadOnlyDictionary<Pos, ResidentialConstruction>? residentialConstruction = null)
     {
         int count = map.Width * map.Height;
         var pollutionSources = new List<(int Cell, BuildingType Type)>();
@@ -220,7 +221,8 @@ public sealed class CityServices
         {
             foreach (int index in map.ZoneCells(zone))
             {
-                if (map.BuildingLayer[index] == 0 || !map.IsBuildingAnchor(index) || !network.IsServed(index))
+                if (map.BuildingLayer[index] == 0 || !map.IsBuildingAnchor(index) || !network.IsServed(index) ||
+                    residentialConstruction?.ContainsKey(map.PosOf(index)) == true)
                 {
                     continue;
                 }

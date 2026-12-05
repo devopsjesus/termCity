@@ -1,5 +1,149 @@
 # City Grew! progression playtest report
 
+## Random-map caves and scouting
+
+- Fresh normal random cities generate cave sites before the bailey is chosen.
+  Small maps aim near one site, medium near two or three, and large near four
+  or more; terrain suitability and dry reachability determine actual activity,
+  not a hard active-cave quota. Founding must leave 28 cells between the bailey
+  and the cave's full reserved outcrop.
+- Scouts are ordinary goblins in a scouting role, moving at 1.5 times normal
+  goblin speed. They must physically emerge from the hollow cave, explore dry
+  routes, and acquire visible fortification or building surfaces within 40 map
+  cells through real line of sight, respecting terrain, caves, rocks and trees.
+  They then physically follow a dry route back to their own cave. Killing a
+  scout before arrival prevents its report; a replacement waits 45 simulation
+  seconds. Obstructed scouts wait rather than reporting or teleporting.
+- Knowledge is permanent per cave only after a live scout returns. Preparation
+  lasts 15 simulation seconds. The first raid additionally requires the existing
+  permanent 100-soul milestone. Reported caves share the existing finite global
+  wave budget and population bands; cave count never multiplies that budget.
+  New scouting-mode raids may include Orcs and armored goblins from that first
+  reported 100-soul raid. Legacy waves retain the 250-soul Orc gate.
+  Seeing the settlement across water can establish a report without making a
+  raid route possible. Before committing a queue, consider other reported,
+  prepared caves with viable routes; a committed queue retains its own origin.
+- Fresh normal maps do not generate roads. Manually built roads and their speed
+  bonuses remain available. Missing configuration fields retain generated roads,
+  legacy cave behavior, and diagnostic/geographic fixture defaults; loading
+  never deletes roads or houses.
+- Run the focused `CaveScoutingTests` and existing `SettlementCaveTests` after
+  obtaining the shared validation slot. The `CavePlaytest` category evaluates
+  small/medium/large random maps at seeds 1, 7 and 42, reporting seeded,
+  dry-reachable and isolated cave counts plus actual simulation-clock discovery
+  and report times at a 600-second observation checkpoint, not a gameplay
+  deadline. Keep missing discoveries/reports visible as measurements; a known
+  physical route or geometric lower bound does not include unaware exploration
+  and cannot establish a report deadline. An observation run passing its
+  physical invariants is not proof every cave has discovered or reported.
+  `MediumSeedOneExtendedScoutingObservation` separately records later discovery,
+  physical return, coverage and planning waits, stopping after the reachable
+  caves report or a bounded 2,400-second observation. Neither observation limit
+  changes game rules. Planner-latency optimization is a separate task.
+  The controlled-route cases retain strict checks for scout
+  speed, death/replacement, return-before-report, preparation, raid counts,
+  routes exceeding 64 steps, pause, snapshots, undo and save/load.
+- Check native cave geometry, shots, picking and placement separately after the
+  art integration is ready. Headless logic checks do not establish artwork or
+  large-map frame/interaction performance.
+
+## Residence construction checklist
+
+- Inspect cottage, timber, stone, courtyard and dense residences at hero eye
+  height, then from four RTS angles. Check deep openings, shutters, supported
+  eaves, broad material patches, roof joins and readable doors.
+- Allow normal growth to commission a site: foundation, frame, walls, rafters,
+  covering and finishing must appear before move-in. No whole completed home
+  should scale/fade up from the ground.
+- Check nearby civilians carrying timber and working with tools. Pause and speed
+  changes must affect their motion and progress together; leave the area and
+  return without replaying earlier stages. Large bursts must respect the visible
+  eight-worker limit without freezing offscreen construction.
+- Save/load during every stage. Pending homes must not contribute completed
+  capacity, residential tax, utility demand or population. Check ordinary zoned
+  growth as well as an unzoned bailey and a settlement below the first siege gate.
+- Stand inside a worksite before a new solid stage. Inspect the blocked notice,
+  move clear, and check construction resumes without trapping/launching the hero.
+  Roofs and overhangs should pick their owning site/building, not a nearby object.
+- Demolish/dezone a pending site; reservations and workers must disappear and the
+  old site must not complete later. Existing loaded homes should stay complete.
+- Run `--residence-smoke-test --capture /tmp/residences.png`, plus the existing
+  graphical hero and perspective performance diagnostics. Measure actual large-map
+  minimap response and a populated city, not only local panning. Inspect Building
+  Status at a narrow window width.
+
+## Founder prototype checklist
+
+This is separate from the historical progression runs below. Start
+`--hero-playground`, then also check a newly founded `--hero-prototype` city.
+
+- F2 selects the founder; right-click orders move through reachable dry ground.
+  Occupied/unreachable destinations explain the failure. Elevated positions
+  without a ground route require direct possession.
+- F4 prepares the nearby scene, then enables first-person controls. Check
+  movement, sprint, jump, roll, sword, directional shield and stamina exhaustion.
+  Confirm rolls do not prevent an otherwise valid incoming hit.
+- Switch with 1/2/3 and both mouse-wheel directions. Hold/release the bow, try a
+  short uncharged click, cancel a draw by switching, and pause/load while drawing.
+  No stale release or load may fire an arrow. Finish committed sword swings.
+- Check the edge HUD: exact health/stamina bars, contextual fire-bolt mana,
+  numeric values, draw readiness, cooldown remaining and insufficient mana.
+  Pause/load values must remain correct; RTS uses a compact summary. Test narrow
+  windows, resized sidebars and scaled fonts for nonoverlapping readable groups.
+  Critical ladder, preparation, blocked geometry and recovery status must remain
+  visible without flashing or intercepting controls.
+- Aim arrows and fire bolts above/below the hero. Check nearest-target hits,
+  thin walls, roofs, bridges and friendly defenders blocking without damage.
+  Fire bolt costs 25 mana, has a 0.65-second cooldown, regenerates mana and never
+  causes blast damage or persistent fires. Check low mana and sustained firing.
+- Jump up the practice steps and onto a physically reachable cottage roof.
+  Check low ceilings, wall/bridge collision, landing, falls and water.
+- Walk toward a real ladder and verify automatic attachment, W/S climbing,
+  top/bottom landings and Space jump-off without immediate reattachment.
+  At the top, hold W toward the opening: the hero should approach without
+  overshooting/backtracking, mount and descend with the same held input.
+  Release to stop; a fresh W climbs up and S climbs down. Check blocked lanes,
+  side ladders, pause/load and command-mode switches without stale input reversal.
+  Attack one-handed while attached: movement pauses during the swing and the
+  shield stays stowed. Save/load mid-climb and check the same support/progress.
+  Bow use must be refused; a one-handed fire bolt must cast and briefly pause climbing.
+- Lead an orc or goblin up and down compatible ladders. Check occupied landings,
+  multiple pursuers, removed supports and oversized trolls choosing another
+  route. Jump during each orc swing: target awareness must persist, while real
+  weapon/body clearance determines misses and hits.
+- Fight the orc face to face, return to command view during an action, and
+  verify the same enemy, damage and founder position remain. No reset exploit.
+- While stationary and moving, reverse horizontal mouse look slowly and quickly
+  with the shield raised/lowered. The shield should remain stable relative to
+  immediate look, including after pause/load and bow/spell switches. The
+  non-climbing sword and its visible arm should also remain steady and connected.
+  Shield/sword pictures may briefly lead the committed block cone/damage sweep;
+  damage, world sword rendering and ladder grips remain authoritative/world-anchored.
+- Inspect the green-cloth founder from all four RTS angles and close zoom; the
+  head, hood, boots and shield must remain clickable. Check leather gloves and
+  cuffs while drawing/firing, holding the shield, swinging and climbing. Sword
+  tips/grips, fixed arm lengths and rung contact must not drift with the new art.
+  Fire-bolt trails should stay short and coarse, without a new light/shadow pass.
+- Pause, change application focus, save midair/mid-attack, and load. Confirm
+  mouse release, no held-input replay, restored command speed and one founder.
+- Become incapacitated, wait for safe recovery, and obstruct the rally point.
+  Recovery must wait rather than overlap a building/enemy or charge gold.
+- Restore the RTS view and check rotation, zoom, minimap jumps, picking and
+  construction previews. Repeat at a narrow window width.
+- Look across all sky directions and walk sideways: nearby dimensional clouds
+  should shift more than the smaller, hazier distant groups. No cloud should
+  spin with camera yaw, wrap visibly at screen edges or change scene lighting.
+  Returning to RTS hides the cloud geometry.
+- Measure `--hero-performance-test` in populated combat and existing perspective
+  large-map diagnostics. Distinguish frame rates from actual action latency;
+  record failures and preparation costs without weakening thresholds.
+- Run `--hero-ladder-smoke-test` for real input-driven climbing, climbing-sword
+  pause, frontend save/rebind, pursuing orc rigs and physical roof traversal.
+  Diagnostic files use isolated smoke save slots, not the playground's user save.
+- Run `--hero-ranged-smoke-test` for actual input switching, bow/fire contacts and
+  frontend resource saves. Add `--hero-ranged-loadouts` to a hero performance run
+  to measure all three weapons in populated combat at unchanged quality/budgets.
+
 ## Method and measured play time
 
 Played the actual default **Full** simulation through paid player actions on small (160x96),

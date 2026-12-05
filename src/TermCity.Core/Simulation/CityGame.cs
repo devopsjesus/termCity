@@ -16,7 +16,10 @@ public sealed record ActionResult(bool Success, string Message, int Cost = 0, in
 }
 
 /// <summary>What a placement would do: how many cells it affects, what it costs, and how many were skipped as invalid.</summary>
-public sealed record Quote(int Cells, int Cost, int Skipped);
+public sealed record Quote(int Cells, int Cost, int Skipped)
+{
+    public Materials MaterialCost { get; init; }
+}
 
 public sealed record WeekReport(
     int Week,
@@ -41,6 +44,12 @@ public sealed record WeeklyFinance(int Income, int ServiceUpkeep, int RoadUpkeep
 }
 
 public sealed record GrowthState(bool Planned, int Homes, int Shops, int Factories, int WeekHomes, int WeekShops, int WeekFactories);
+
+public sealed record PendingHomePressure(Pos Anchor, int Capacity, double Progress, double RemainingSeconds, bool Blocked);
+public sealed record ResidentialHousingPressure(int Residents, int CompletedHomes, int CompletedCapacity,
+    int CompletedSpareCapacity, int UsableSpareCapacity, int PendingHomes, int PendingCapacity,
+    int BlockedPendingHomes, int PlannedFamiliesThisWeek, double ExpectedFamiliesPerWeek,
+    IReadOnlyList<PendingHomePressure> Pending);
 
 public sealed class TaxRates
 {
@@ -110,7 +119,8 @@ public sealed partial class CityGame
         Config = config;
         Map = map;
         Rng = rng;
-        Money = config.StartingMoney;
+        Money = config.HallMaterialEconomy ? 0 : config.StartingMoney;
+        Stockpile = config.HallMaterialEconomy ? new(450, 180) : default;
         Taxes = new TaxRates
         {
             Residential = config.DefaultTaxRate,
@@ -121,14 +131,32 @@ public sealed partial class CityGame
 
     public static CityGame New(GameConfig config, GameContent? content = null, DateTime? startingDate = null)
     {
+        if (config.StandardHousingPilot && config.Scenario != CityScenario.Random)
+            throw new ArgumentException("The Standard housing pilot requires a new random settlement.", nameof(config));
         config = config with { StartingYear = config.StartingYear ?? DateTime.Now.Year - 800 };
         if (config.Scenario == CityScenario.Top)
-            return TopSettlementScenario.Create(config, content, startingDate);
+        {
+            var top = TopSettlementScenario.Create(config, content, startingDate);
+            top.RemoveStarterRoads();
+            return top;
+        }
         if (config.Scenario != CityScenario.Random)
-            config = config with { MapWidth = MapSize.ScenarioWidth, MapHeight = MapSize.ScenarioHeight };
-        content ??= GameContent.ForScenario(config.Scenario);
+        {
+            if (config.ScenarioLayoutVersion is < 0 or > 1)
+                throw new ArgumentOutOfRangeException(nameof(config), "Unsupported city scenario layout.");
+            config = config with
+            {
+                MapWidth = MapSize.ScenarioWidth, MapHeight = MapSize.ScenarioHeight,
+                ScenarioLayoutVersion = 1,
+                RoadServiceReach = config.ScenarioLayoutVersion == 0
+                    ? checked(config.RoadServiceReach * WorldScale.ArchitectureScale) : config.RoadServiceReach,
+            };
+        }
+        content = GameContent.ForScenario(config.Scenario, content, config.ScenarioLayoutVersion, config.StandardHousingPilot);
         var map = config.Scenario != CityScenario.Random ? CityScenarioMap.Generate(config, content)
-            : MapGenerator.Generate(config.MapWidth, config.MapHeight, config.Seed, content);
+            : MapGenerator.Generate(config.MapWidth, config.MapHeight, config.Seed, content,
+                config.GenerateRoads && !config.RoadsAtFinalMilestone, config.CaveScouting && config.PersistentEnemyCave,
+                quarryOutcrops: config.HallMaterialEconomy);
         if (config.Scenario == CityScenario.Random) map.SetElevationProfile(TerrainElevationProfile.Triple);
         RoadSeparation.Apply(map);
         var names = GameRandom.ForStage(config.Seed, "city-name");
@@ -148,9 +176,21 @@ public sealed partial class CityGame
                 CityScenarioMap.Populate(map, config);
                 game.Touch();
             }
+            game.RemoveStarterRoads();
         }
 
         return game;
+    }
+
+    private void RemoveStarterRoads()
+    {
+        if (!Config.RoadsAtFinalMilestone || Map.RoadCount == 0) return;
+        foreach (int i in Map.RoadCells.ToArray())
+        {
+            var cell = Map.PosOf(i);
+            Map.SetRoad(cell.X, cell.Y, false);
+        }
+        Notify(roadsChanged: true, servicesChanged: true);
     }
 
     public GameConfig Config { get; }
@@ -198,6 +238,13 @@ public sealed partial class CityGame
     public bool Paused { get; set; }
     public bool ProfileUpdates { get; set; }
     public double LastSiegeUpdateMilliseconds { get; private set; }
+    public double LastHeroControllerMilliseconds { get; internal set; }
+    public double LastGarrisonUpdateMilliseconds { get; internal set; }
+    public double LastDefenderTargetingMilliseconds { get; internal set; }
+    public double LastMountedAttackMilliseconds { get; internal set; }
+    public double LastCommittedAttackMilliseconds { get; internal set; }
+    public double LastEnemyMovementMilliseconds { get; internal set; }
+    public double LastSiegeRepairMilliseconds { get; internal set; }
     public double LastDayUpdateMilliseconds { get; private set; }
     public double LastPatrolAssignmentMilliseconds { get; internal set; }
     public double LastPathWearMilliseconds { get; private set; }
@@ -254,6 +301,33 @@ public sealed partial class CityGame
     public double ExpectedGrowthArrivals(ZoneType zone) => zone == ZoneType.Residential
         ? WeeklyArrivalRate(zone)
         : Math.Min(WeeklyArrivalRate(zone), Math.Max(0, SupportedCells(zone) - Stats.For(zone).Occupied));
+
+    public ResidentialHousingPressure HousingPressure()
+    {
+        int residents = 0, homes = 0, capacity = 0, spare = 0, usable = 0;
+        foreach (int cell in Map.ZoneCells(ZoneType.Residential).Where(Map.IsBuildingAnchor))
+        {
+            var point = Map.PosOf(cell);
+            if (Map.BuildingAt(point.X, point.Y) is not { } type) continue;
+            int population = Map.HouseholdLayer[cell].Total;
+            residents += population;
+            if (ConstructionAt(point) is not null) continue;
+            homes++; capacity += type.Capacity;
+            int room = Math.Max(0, type.Capacity - population);
+            spare += room;
+            if (room >= 3 && CityAnalysis.Operating(this, cell) &&
+                (Settlement is null || Map.BuildingFootprintAt(point.X, point.Y).Cells()
+                    .All(p => Settlement.AcceptsArrivals(this, p))))
+                usable += room;
+        }
+        var pending = ResidentialConstruction.Values.Select(site => new PendingHomePressure(site.Anchor,
+            Map.Content.Buildings[site.BuildingId].Capacity, site.Progress,
+            Math.Max(0, site.Duration - site.Seconds), site.Blocked)).OrderBy(site => site.Anchor.Y)
+            .ThenBy(site => site.Anchor.X).ToArray();
+        return new(residents, homes, capacity, spare, usable, pending.Length, pending.Sum(site => site.Capacity),
+            pending.Count(site => site.Blocked), _planned ? _planHomes : 0,
+            ExpectedGrowthArrivals(ZoneType.Residential), Array.AsReadOnly(pending));
+    }
 
     /// <summary>Fraction (0-1) of the current week that has elapsed.</summary>
     public double WeekProgress => Math.Clamp((Day + Math.Clamp(_dayProgress / SecondsPerDay, 0, 1)) / Config.DaysPerWeek, 0, 1);
@@ -325,8 +399,9 @@ public sealed partial class CityGame
         internal set => _hunger = value;
     }
     private double _hunger;
-    public bool GrainRequired => Config.FullRules &&
-        Math.Max(HighestMilestone, Stats.Population) >= CityProgression.GrainUnlockPopulation;
+    public bool GrainRequired => Config.FullRules && (Config.HallMaterialEconomy
+        ? HallTier >= TierForPopulationGate(CityProgression.GrainUnlockPopulation)
+        : Math.Max(HighestMilestone, Stats.Population) >= CityProgression.GrainUnlockPopulation);
 
     internal bool BuyingGrain { get; set; }
 
@@ -351,7 +426,7 @@ public sealed partial class CityGame
             {
                 long started = System.Diagnostics.Stopwatch.GetTimestamp();
                 _services = CityServices.Compute(Map, Network, Config, k => Budget.Effective(k, insolvent),
-                    Profile.WaterSupply, Profile.PowerDemand, ElapsedDays, _services);
+                    Profile.WaterSupply, Profile.PowerDemand, ElapsedDays, _services, _residentialConstruction);
                 ServiceComputeMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 _servicesKey = _serviceVersion;
                 _servicesInsolvent = insolvent;
@@ -430,6 +505,7 @@ public sealed partial class CityGame
 
     private WeeklyFinance ComputeFinance()
     {
+        if (Config.HallMaterialEconomy) return new(0, 0, 0, 0);
         var stats = Stats;
         if (!Config.FullRules)
         {
@@ -467,6 +543,7 @@ public sealed partial class CityGame
 
     public void SetTax(ZoneType zone, double rate)
     {
+        if (Config.HallMaterialEconomy) return;
         Taxes.Set(zone, Math.Clamp(double.IsFinite(rate) ? rate : 0.09, 0, 0.3));
         NotifyStateChanged();
     }
@@ -474,6 +551,7 @@ public sealed partial class CityGame
     /// <summary>Sets how much of its full cost a service is funded (0-1). Lower funding saves money and weakens the service.</summary>
     public void SetFunding(ServiceKind kind, double level)
     {
+        if (Config.HallMaterialEconomy) return;
         if (kind.IsUtility())
         {
             return;
@@ -495,6 +573,7 @@ public sealed partial class CityGame
 
     public ActionResult TakeLoan(int amount)
     {
+        if (Config.HallMaterialEconomy) return ActionResult.Fail("There are no loans in the hall economy.");
         if (!Config.FullRules)
         {
             return ActionResult.Fail("Loans are not available in this game.");
@@ -569,6 +648,7 @@ public sealed partial class CityGame
 
     private void UpdateMilestones()
     {
+        if (Config.HallMaterialEconomy) return;
         int population = Map.ZoneCells(ZoneType.Residential)
             .Where(i => Map.BuildingLayer[i] != 0).Sum(i => Map.HouseholdLayer[i].Total) +
             Map.ZoneRemovals.Where(r => r.Value.Zone == ZoneType.Residential).Sum(r => Map.HouseholdLayer[r.Key].Total);
@@ -589,20 +669,28 @@ public sealed partial class CityGame
     /// <summary>Advances real time. Days complete according to the current speed; does nothing while paused.</summary>
     public void Update(double elapsedSeconds)
     {
-        if (Paused || !double.IsFinite(elapsedSeconds) || elapsedSeconds <= 0)
+        if (Paused || Settlement?.HallDestroyed == true || !double.IsFinite(elapsedSeconds) || elapsedSeconds <= 0)
         {
             return;
         }
 
         double seconds = Math.Min(elapsedSeconds, MaxSecondsPerUpdate);
         SimulationStarted = true;
+        AdvanceResidentialConstruction(seconds * Config.SlowSecondsPerWeek / Config.SecondsPerWeek(Speed));
         long started = ProfileUpdates ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         if (ProfileUpdates)
+        {
             LastPatrolAssignmentMilliseconds = LastDayUpdateMilliseconds = LastPathWearMilliseconds =
                 LastPopulationWeekMilliseconds = LastWeekFinishMilliseconds = 0;
-        AdvanceSiege(seconds * Config.MediumSecondsPerWeek / Config.SecondsPerWeek(Speed));
+            LastHeroControllerMilliseconds = LastGarrisonUpdateMilliseconds = LastDefenderTargetingMilliseconds =
+                LastMountedAttackMilliseconds = LastCommittedAttackMilliseconds = LastEnemyMovementMilliseconds =
+                LastSiegeRepairMilliseconds = 0;
+        }
+        if (Hero is not null) AdvanceHeroWorld(seconds);
+        else AdvanceSiege(seconds * Config.MediumSecondsPerWeek / Config.SecondsPerWeek(Speed));
         if (ProfileUpdates)
             LastSiegeUpdateMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        if (Settlement?.HallDestroyed == true) return;
         _dayProgress += seconds;
         double length = SecondsPerDay;
         while (_dayProgress >= length)
@@ -628,7 +716,7 @@ public sealed partial class CityGame
         {
             AdvanceDay();
         }
-        while (Day != 0);
+        while (Day != 0 && Settlement?.HallDestroyed != true);
 
         return LastReport!;
     }
@@ -639,8 +727,10 @@ public sealed partial class CityGame
     /// </summary>
     public void AdvanceDay()
     {
+        if (Settlement?.HallDestroyed == true) return;
+        AdvanceResidentialConstruction(Config.SlowSecondsPerWeek / Config.DaysPerWeek);
         AdvanceSiege(Config.MediumSecondsPerWeek / Config.DaysPerWeek);
-        AdvanceDayCore();
+        if (Settlement?.HallDestroyed != true) AdvanceDayCore();
     }
 
     private void AdvanceDayCore()
@@ -654,7 +744,8 @@ public sealed partial class CityGame
         }
 
         int day = Day;
-        int homes = Config.FullRules ? MoveIn(Share(_planHomes, day)) : Grow(ZoneType.Residential, Share(_planHomes, day), int.MaxValue);
+        if (Config.HallMaterialEconomy) AdvanceHallEconomy();
+        int homes = Config.HallMaterialEconomy ? 0 : MoveIn(Share(_planHomes, day));
         if (homes > 0) Invalidate();
 
         int allowedC = SupportedCells(ZoneType.Commercial);
@@ -692,11 +783,12 @@ public sealed partial class CityGame
         if (Config.FullRules)
         {
             long populationStarted = ProfileUpdates ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-            PopulationEngine.RunWeek(this, Tally);
+            if (!Config.HallMaterialEconomy) PopulationEngine.RunWeek(this, Tally);
+            else Harvest.RunWeek(this, Tally);
             if (ProfileUpdates)
                 LastPopulationWeekMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(populationStarted).TotalMilliseconds;
             Invalidate(servicesChanged: true);
-            Simulation.Settlement.RunWeek(this);
+            if (!Config.HallMaterialEconomy) Simulation.Settlement.RunWeek(this);
         }
 
         long weekFinishStarted = ProfileUpdates ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -784,6 +876,7 @@ public sealed partial class CityGame
         {
             byte id = Map.BuildingLayer[i];
             if (id != 0 && Map.IsBuildingAnchor(i) &&
+                (Config.FullRules || Map.HouseholdLayer[i].IsEmpty) &&
                 (Settlement is null || Map.BuildingFootprintAt(i % Map.Width, i / Map.Width).Cells()
                     .All(p => Settlement.AcceptsArrivals(this, p))) &&
                 Map.Content.Buildings[id].Capacity - Map.HouseholdLayer[i].Total >= 3 && CityAnalysis.Operating(this, i))
@@ -810,7 +903,7 @@ public sealed partial class CityGame
 
                 var home = Map.HouseholdLayer[cell];
                 int room = Map.Content.Buildings[Map.BuildingLayer[cell]].Capacity - home.Total;
-                var family = Household.Migrant(Rng);
+                var family = Config.FullRules ? Household.Migrant(Rng) : Household.Random(Rng);
                 if (family.Total > room)
                 {
                     family = family.Scaled((double)room / family.Total);
@@ -861,7 +954,7 @@ public sealed partial class CityGame
     {
         int count = Math.Min(limit, room);
         if (Settlement is not null) return GrowSettlement(zone, count);
-        var building = Map.Content.Buildings.ForZone(zone);
+        var building = GrowthBuildingType(zone);
         if (count <= 0 || building is null)
         {
             return 0;
@@ -904,9 +997,7 @@ public sealed partial class CityGame
                 Map.SetBuildingFootprint(building, footprint);
                 if (zone == ZoneType.Residential)
                 {
-                    var family = Config.FullRules ? Household.Migrant(Rng) : Household.Random(Rng);
-                    Map.SetHousehold(p.X, p.Y, family);
-                    Tally.MovedIn += family.Total;
+                    BeginResidentialConstruction(footprint);
                 }
 
                 filled++;
@@ -914,7 +1005,7 @@ public sealed partial class CityGame
         }
 
         if (filled > 0) _serviceVersion++;
-        return filled;
+        return zone == ZoneType.Residential ? 0 : filled;
 
         bool TryPlot(Pos p, out CellRect footprint)
         {
@@ -951,18 +1042,20 @@ public sealed partial class CityGame
     }
 
     public int BuildingCostAt(BuildingType type, int x, int y, int rotation = 0) =>
+        Config.HallMaterialEconomy && IsSupplyBuilding(type.Name) ? type.Cost :
         (int)Math.Round(type.Cost * type.FootprintAt(x, y, rotation).Cells()
             .Average(p => Map.TerrainAt(p.X, p.Y).BuildCostModifier));
 
     public bool CanBuildOn(int x, int y) =>
         Map.InBounds(x, y) && !IsSettlementWall(x, y) && Map.TerrainAt(x, y).Buildable &&
+        !Map.CaveReserved(CellRect.Single(new(x, y))) && Settlement?.CaveReserved(CellRect.Single(new(x, y))) != true &&
         !Map.Footbridges.Any(bridge => bridge.Cells().Contains(new Pos(x, y))) && !Map.HasRoad(x, y) &&
         Map.ZoneAt(x, y) == ZoneType.None && Map.BuildingAt(x, y) is null &&
         !Network.RoadOverlapsCell(Map.Index(x, y));
 
     public IReadOnlyList<CellRect> VacantPlots(ZoneType zone)
     {
-        var type = Map.Content.Buildings.ForZone(zone);
+        var type = GrowthBuildingType(zone);
         if (type is null) return [];
         if (Settlement is { } settlement) return SettlementSites(settlement.GrowthBounds(this), type);
         var claimed = new HashSet<int>();
@@ -983,12 +1076,23 @@ public sealed partial class CityGame
 
     internal (int Width, int Height) MinimumGrowthSize(ZoneType zone)
     {
-        var type = Map.Content.Buildings.ForZone(zone);
+        var type = GrowthBuildingType(zone);
         return (type?.Width ?? 1, type?.Height ?? 1);
     }
 
+    private BuildingType? GrowthBuildingType(ZoneType zone) =>
+        zone == ZoneType.Residential && Config.StandardHousingPilot
+            ? Map.Content.Buildings.Single(type => type.StandardHousePilot)
+            : Map.Content.Buildings.ForZone(zone);
+
     /// <summary>A road can go on open, unbuilt ground, or replace a smaller road type (an upgrade); see <see cref="RoadRules"/>.</summary>
     public bool CanPlaceRoad(int x, int y, RoadType? type = null) => PlanRoad([new Pos(x, y)], type).Count == 1;
+
+    public string? RoadUnlockError => !Config.RoadsAtFinalMilestone ? null : Config.HallMaterialEconomy
+        ? HallTier < FinalHallTier ? $"Roads unlock at hall tier {FinalHallTier}." : null
+        : HighestMilestone < CityProgression.Milestones[^1].Population
+            ? $"Roads unlock at {CityProgression.Milestones[^1].Name} ({CityProgression.Milestones[^1].Population:N0} souls)."
+            : null;
 
     /// <summary>The cells of a road stroke that can actually be laid, in order, under the rules of <see cref="RoadRules"/>.</summary>
     public List<Pos> PlanRoad(IEnumerable<Pos> cells, RoadType? type = null)
@@ -996,7 +1100,8 @@ public sealed partial class CityGame
 
     public List<Pos> PlanRoad(IEnumerable<Pos> cells, RoadType? type, out string? error)
     {
-        error = null;
+        error = RoadUnlockError;
+        if (error is not null) return [];
         type ??= DefaultRoad;
         var stroke = cells as IReadOnlyList<Pos> ?? cells.ToList();
         var plan = RoadRules.Plan(Map, stroke, type.Rank,
@@ -1036,13 +1141,45 @@ public sealed partial class CityGame
                 for (int x = Math.Max(0, p.X - reach); x <= Math.Min(Map.Width - 1, p.X + reach); x++)
                     if (IsSettlementWall(x, y) || Map.BuildingAt(x, y) is not null || Map.ZoneAt(x, y) != ZoneType.None)
                         obstacles.Add(new(x, y));
-        if (obstacles.Count == 0) return plan;
-
         var planned = plan.ToDictionary(p => Map.Index(p.X, p.Y), _ => type);
-        var bounds = obstacles.Aggregate(CellRect.Single(obstacles.First()),
+        var bounds = plan.Aggregate(CellRect.Single(plan[0]),
             (area, p) => area.Union(CellRect.Single(p)));
+        int left = Math.Max(0, bounds.X - reach), top = Math.Max(0, bounds.Y - reach);
+        int right = Math.Min(Map.Width, bounds.X + bounds.Width + reach);
+        int bottom = Math.Min(Map.Height, bounds.Y + bounds.Height + reach);
+        bool checkGrade = new CellRect(left, top, right - left, bottom - top).Cells().Any(p =>
+            !Map.TerrainAt(p.X, p.Y).Buildable || TerrainSprite.Elevation(Map, p.X, p.Y) != 0);
+        if (!checkGrade && obstacles.Count == 0) return plan;
         var paths = RoadCurves.Extract(Map, (_, _) => false, planned)
             .Where(path => RoadCurves.Intersects(path, bounds, reach)).ToArray();
+        if (checkGrade)
+        {
+            var surface = new RoadMeshLayout(Map, paths);
+            foreach (var segment in plan.SelectMany(p => surface.AtCell(p.X, p.Y)).Distinct())
+            {
+                float length = System.Numerics.Vector2.Distance(segment.A, segment.B);
+                int steps = Math.Max(1, (int)Math.Ceiling(length / .25f));
+                var previous = segment.A;
+                float previousHeight = surface.HeightAt(previous);
+                for (int step = 1; step <= steps; step++)
+                {
+                    var point = System.Numerics.Vector2.Lerp(segment.A, segment.B, step / (float)steps);
+                    float height = surface.HeightAt(point);
+                    if (Math.Abs(height - previousHeight) >
+                        RoadRules.MaximumGrade * System.Numerics.Vector2.Distance(previous, point) + .00001f)
+                    {
+                        float grade = Math.Abs(height - previousHeight) /
+                            System.Numerics.Vector2.Distance(previous, point);
+                        error = $"Road grade exceeds {RoadRules.MaximumGrade * 100:0}% " +
+                            $"({grade * 100:0}% near {point.X:0.#},{point.Y:0.#}). Choose a gentler route.";
+                        return [];
+                    }
+                    previous = point;
+                    previousHeight = height;
+                }
+            }
+        }
+        if (obstacles.Count == 0) return plan;
         var geometry = new RoadGeometry(Map, paths);
         // Do not disturb legacy overlaps, but a new road or widening must not consume an occupied plot.
         return obstacles.Any(p => geometry.OverlapsCell(p.X, p.Y) &&
@@ -1067,14 +1204,17 @@ public sealed partial class CityGame
         }
 
         int inBounds = area.Count(Map.InBounds);
-        return new Quote(plan.Count, total, inBounds - plan.Count);
+        return PricePlacement(plan.Count, total, inBounds - plan.Count, stoneHeavy: type is { Rank: > 1 });
     }
 
     /// <summary>Open ground, and for a pump, the shore.</summary>
     public bool CanPlaceBuilding(BuildingType type, int x, int y, int rotation = 0)
     {
         var footprint = type.FootprintAt(x, y, rotation);
-        return CityProgression.IsUnlocked(this, type) &&
+        return (!Config.HallMaterialEconomy || type.Zone != ZoneType.Residential) &&
+            (!Config.HallMaterialEconomy || type.Name != "Quarry" || QuarrySiteValid(footprint)) &&
+            CityProgression.IsUnlocked(this, type) &&
+            !HeroOccupies(footprint) && !HallStepsReserved(footprint) &&
             (SettlementState.RosterCapacity(type) == 0 || Settlement?.GarrisonPlacementError(this, type, footprint) is null && Settlement is not null) &&
             footprint.Cells().All(p => CanBuildOn(p.X, p.Y)) &&
             (!type.RequiresWaterNearby || footprint.Cells().Any(p => Map.NearWater(p.X, p.Y, 1)));
@@ -1087,12 +1227,18 @@ public sealed partial class CityGame
             return $"{type.Name} cannot be placed by the player.";
         }
         if (type.DebugOnly && !DebugToolsAvailable) return $"{type.Name} is available only in Debug builds.";
+        if (Config.HallMaterialEconomy && type.Zone == ZoneType.Residential)
+            return "The hall supports the workforce; homes cannot be built.";
         if (!CityProgression.IsUnlocked(this, type))
         {
-            return $"{type.Name} is locked until City Grew! at {CityProgression.RequiredPopulation(type):N0} souls.";
+            return $"{type.Name}: {CityProgression.BuildingLock(this, type)}";
         }
 
         var footprint = type.FootprintAt(x, y, rotation);
+        if (HeroOccupies(footprint)) return "Move the founder clear of this building plot first.";
+        if (HallStepsReserved(footprint)) return "Keep the hall steps and founder's rally approach clear.";
+        if (Map.CaveReserved(footprint) || Settlement?.CaveReserved(footprint) == true)
+            return "Keep the cave mouth and its approach corridor clear of buildings.";
         if (footprint.Cells().Any(p => !Map.InBounds(p)))
         {
             return $"Move the {type.Name} fully inside the map.";
@@ -1126,6 +1272,10 @@ public sealed partial class CityGame
         {
             return $"{type.Name} must be placed beside water.";
         }
+        if (Config.HallMaterialEconomy && type.Name == "Quarry" && !QuarrySiteValid(footprint))
+            return "A Quarry needs mineable hills within 24 cells.";
+        if (Config.HallMaterialEconomy)
+            return CheckSpend(QuoteBuilding(type, footprint, rotation), type.Name)?.Message;
         if (Money <= 0)
         {
             return Config.FullRules
@@ -1171,7 +1321,7 @@ public sealed partial class CityGame
     {
         var plan = PlanBuildings(type, area, rotation);
         int cells = plan.Sum(p => p.Area);
-        return new(cells, plan.Sum(p => BuildingCostAt(type, p.X, p.Y, rotation)),
+        return PricePlacement(cells, plan.Sum(p => BuildingCostAt(type, p.X, p.Y, rotation)),
             BuildingPlacementArea(type, area, rotation).Cells().Count(Map.InBounds) - cells);
     }
 
@@ -1206,6 +1356,7 @@ public sealed partial class CityGame
 
     public string? RoadTemplatePlacementError(RoadTemplate template, Pos origin)
     {
+        if (RoadUnlockError is { } locked) return locked;
         var area = new CellRect(origin.X, origin.Y, template.Width, template.Height);
         if (area.Cells().Any(p => !Map.InBounds(p)))
             return $"{template.Name} needs a complete {template.Width}x{template.Height} plot inside the map.";
@@ -1216,7 +1367,8 @@ public sealed partial class CityGame
         if (Enumerable.Range(1, template.Width - 2).Any(dx => Enumerable.Range(1, template.Height - 2)
             .Any(dy => Map.HasRoad(origin.X + dx, origin.Y + dy))))
             return $"{template.Name} needs an open grassy center; remove roads inside the ring first.";
-        return null;
+        PlanRoad(template.Cells(origin), Map.Content.Roads.Get(template.RoadName), out var gradeError);
+        return gradeError;
     }
 
     public Quote QuoteRoadTemplate(RoadTemplate template, Pos origin) =>
@@ -1238,9 +1390,9 @@ public sealed partial class CityGame
         }
         for (int dy = 1; dy < template.Height - 1; dy++)
             for (int dx = 1; dx < template.Width - 1; dx++) Map.SetFeature(origin.X + dx, origin.Y + dy, null);
-        Money -= quote.Cost;
+        SpendPlacement(quote);
         Notify(roadsChanged: true);
-        return ActionResult.Ok($"Built {template.Name} for {Fmt.Money(quote.Cost)}.", quote.Cost, quote.Cells);
+        return ActionResult.Ok($"Built {template.Name} for {PlacementPrice(quote)}.", quote.Cost, quote.Cells);
     }
 
     /// <summary>Builds a road over any set of cells, such as a line at an angle.</summary>
@@ -1275,13 +1427,17 @@ public sealed partial class CityGame
             Map.SetRoad(p.X, p.Y, type, playerBuilt: true);
         }
 
-        Money -= quote.Cost;
+        SpendPlacement(quote);
         Notify(roadsChanged: true);
-        return ActionResult.Ok($"Built {quote.Cells} {type.Name.ToLowerInvariant()} cell(s) for {Fmt.Money(quote.Cost)}." + SkippedNote(quote), quote.Cost, quote.Cells);
+        return ActionResult.Ok($"Built {quote.Cells} {type.Name.ToLowerInvariant()} cell(s) for {PlacementPrice(quote)}." + SkippedNote(quote), quote.Cost, quote.Cells);
     }
 
     public ActionResult PlaceBuilding(BuildingType type, CellRect area, int rotation = 0)
     {
+        if (Config.HallMaterialEconomy && type.Zone == ZoneType.Residential)
+            return ActionResult.Fail("The hall supports the workforce; homes cannot be built.");
+        if (Config.HallMaterialEconomy && type.Name == "Motte and Bailey")
+            return ActionResult.Fail("Use the founding tool to establish the hall and enclosure.");
         if (!type.PlayerPlaceable)
         {
             return ActionResult.Fail($"{type.Name} cannot be placed by the player.");
@@ -1291,8 +1447,10 @@ public sealed partial class CityGame
 
         if (!CityProgression.IsUnlocked(this, type))
         {
-            return ActionResult.Fail($"{type.Name} is locked until City Grew! at {CityProgression.RequiredPopulation(type):N0} souls; you have {Stats.Population:N0}.");
+            return ActionResult.Fail($"{type.Name}: {CityProgression.BuildingLock(this, type)}");
         }
+        if (Config.HallMaterialEconomy && type.Name == "Quarry" && !QuarrySiteValid(type.FootprintAt(area.X, area.Y, rotation)))
+            return ActionResult.Fail("A Quarry needs mineable hills within 24 cells.");
 
         var quote = QuoteBuilding(type, area, rotation);
         var check = CheckSpend(quote, type.Name.ToLowerInvariant());
@@ -1310,13 +1468,24 @@ public sealed partial class CityGame
                 Map.BuildingEstablishedDays[Map.Index(footprint.X, footprint.Y)] = ElapsedDays;
         }
 
-        Money -= quote.Cost;
+        SpendPlacement(quote);
         Notify(roadsChanged: false, servicesChanged: true);
-        return ActionResult.Ok($"Built {plan.Count} {type.Name}(s), occupying {quote.Cells} cells, for {Fmt.Money(quote.Cost)}." + SkippedNote(quote), quote.Cost, quote.Cells);
+        return ActionResult.Ok($"Built {plan.Count} {type.Name}(s), occupying {quote.Cells} cells, for {PlacementPrice(quote)}." + SkippedNote(quote), quote.Cost, quote.Cells);
     }
 
     private ActionResult? CheckSpend(Quote quote, string what)
     {
+        if (Config.HallMaterialEconomy)
+        {
+            if (quote.Cells == 0) return ActionResult.Fail($"Nothing to build: no valid cells for {what}.");
+            if (Config.ManualStarterUtilities && HallTier == 0 && what != "Founding")
+                return ActionResult.Fail("Found the hall before spending the starting stockpile.");
+            bool reserve = Settlement is not null || what == "Founding";
+            return (reserve ? AvailableForConstruction(quote.MaterialCost, what) : Stockpile.Covers(quote.MaterialCost))
+                ? null
+                : ActionResult.Fail($"{what} requires {quote.MaterialCost}; stockpile has {Stockpile}." +
+                    (reserve ? $" Starter buildings reserve {StarterReserve(what)}." : ""));
+        }
         if (Money <= 0)
         {
             return ActionResult.Fail(Config.FullRules ? "You are out of gold: borrow from the moneylenders or wait for the tithes before building." : "You are out of gold: no more roads or buildings can be placed.");
@@ -1340,6 +1509,8 @@ public sealed partial class CityGame
     /// <summary>Designates cells for a zone type. Free. Occupied cells of a different zone type must be demolished first.</summary>
     public ActionResult Designate(CellRect area, ZoneType zone)
     {
+        if (Config.HallMaterialEconomy && zone == ZoneType.Residential)
+            return ActionResult.Fail("The hall supports the workforce; residential zoning is disabled.");
         if (zone == ZoneType.None)
         {
             return Dezone(area);
@@ -1442,6 +1613,22 @@ public sealed partial class CityGame
     public ActionResult Demolish(IEnumerable<Pos> cells)
     {
         var targets = DemolitionCells(cells);
+        if (Config.HallMaterialEconomy)
+        {
+            if (targets.Any(p => Map.BuildingAt(p.X, p.Y)?.Name == "Motte and Bailey"))
+                return ActionResult.Fail("The founding hall cannot be demolished.");
+            var removing = targets.Select(p => Map.Index(p.X, p.Y)).ToHashSet();
+            var reserve = StarterReserve();
+            foreach (var building in Map.Content.Buildings.Where(b => IsSupplyBuilding(b.Name)))
+            {
+                var sites = SupplyBuildings(building.Name).ToArray();
+                if (sites.Length == 0 || !sites.All(removing.Contains)) continue;
+                var cost = PricePlacement(1, building.Cost, 0).MaterialCost;
+                reserve = new(reserve.Wood + cost.Wood, reserve.Stone + cost.Stone);
+            }
+            if (!Stockpile.Covers(reserve) && targets.Any(p => Map.BuildingAt(p.X, p.Y) is { } b && IsSupplyBuilding(b.Name)))
+                return ActionResult.Fail($"Keep enough materials to rebuild essential supply buildings ({reserve}).");
+        }
         int changed = 0;
         bool roadsRemoved = false;
         // Count first: clearing any part of a service building removes its entire footprint.
@@ -1464,6 +1651,7 @@ public sealed partial class CityGame
         }
 
         foreach (var p in targets) Map.ClearCell(p.X, p.Y);
+        AdvanceResidentialConstruction(0);
         Notify(roadsChanged: roadsRemoved, servicesChanged: true);
         return ActionResult.Ok($"Demolished {changed} cell(s).", 0, changed);
     }
@@ -1510,7 +1698,7 @@ public sealed partial class CityGame
                 }
 
                 byte id = Map.BuildingLayer[i];
-                if (id != 0)
+                if (id != 0 && ConstructionAt(Map.PosOf(i)) is null)
                 {
                     filled[z]++;
                     if (services.IsPowered(Map, i) && services.IsWatered(Map, i))
@@ -1540,6 +1728,7 @@ public sealed partial class CityGame
         foreach (var (i, removal) in Map.ZoneRemovals)
         {
             if (!Map.IsBuildingAnchor(i)) continue;
+            if (ConstructionAt(Map.PosOf(i)) is not null) continue;
             awaitingRemoval[(int)removal.Zone]++;
             value[(int)removal.Zone] += Map.Content.Buildings[Map.BuildingLayer[i]].ValueMultiplier;
             if (removal.Zone == ZoneType.Residential)
@@ -1560,6 +1749,12 @@ public sealed partial class CityGame
             total += income[(int)zone];
         }
 
+        if (Config.HallMaterialEconomy)
+        {
+            adults = Workers;
+            total = 0;
+            income.Clear();
+        }
         return new CityStats(
             adults + children + seniors, adults, children, seniors, households,
             Count(ZoneType.Residential, zoned, filled, served, awaitingRemoval),

@@ -16,8 +16,10 @@ public static class WallDamageLayout
     public const double FireThreshold = 0.33;
     public const double VisualDamageThreshold = 0.85;
     public const float WalkwayWidth = 1.3f;
+    public const float WalkFloorOverhang = .02f;
     public const float LadderWallOffset = .25f;
     public const float LadderClimberOffset = .36f;
+    public const float LadderBodyWidth = 1.3f;
     public const float LadderRungSpacing = .2f;
     public static Vector2 LadderInward(WallComponent wall) =>
         wall.Settlement?.GroundLadder(wall)?.Inward ??
@@ -54,7 +56,9 @@ public static class WallDamageLayout
             float tx = Vector2.Dot(along, tower.Tangent), tz = Vector2.Dot(along, normal);
             var direction = Math.Abs(tx) >= Math.Abs(tz) ? tower.Tangent * MathF.Sign(tx) : normal * MathF.Sign(tz);
             var across = new Vector2(-wall.Tangent.Y, wall.Tangent.X);
-            var lane = wall.Center + across * WalkwayOffset(wall);
+            // Center broad climbers in the clear deck, excluding the exterior parapet.
+            var lane = wall.Center + across * (WalkwayOffset(wall) -
+                ExteriorSide(wall) * WorldScale.Feet(1) / 2);
             float denominator = Vector2.Dot(wall.Tangent, direction);
             if (Math.Abs(denominator) < .001f) continue;
             float t = (half - Vector2.Dot(lane - tower.Center, direction)) / denominator;
@@ -201,7 +205,7 @@ public static class WallDamageLayout
         double across = -dx * tangent.Y + dy * tangent.X - WalkwayOffset(wall);
         float depth = wall.IsTower ? Depth(wall) : Math.Max(Depth(wall), WalkwayWidth + WorldScale.Feet(1));
         return Math.Abs(along) <= Width(wall) / 2 + WallNetwork.Tolerance &&
-            Math.Abs(across) <= (depth + .04f) / 2 + WallNetwork.Tolerance;
+            Math.Abs(across) <= depth / 2 + WalkFloorOverhang + WallNetwork.Tolerance;
     }
 
     public static float WalkHeight(WallComponent wall)
@@ -219,8 +223,15 @@ public static class WallDamageLayout
     public static Vector2 HalfSize(WallComponent wall)
     {
         var tangent = wall.Tangent;
-        return new((Math.Abs(tangent.X) * Width(wall) + Math.Abs(tangent.Y) * Depth(wall)) / 2,
-            (Math.Abs(tangent.Y) * Width(wall) + Math.Abs(tangent.X) * Depth(wall)) / 2);
+        float along = Width(wall) / 2;
+        float across = Depth(wall) / 2;
+        if (wall.IsGate && wall.GateOpen == true)
+        {
+            along += .25f;
+            across = Math.Max(across, Width(wall) - .75f);
+        }
+        return new(Math.Abs(tangent.X) * along + Math.Abs(tangent.Y) * across,
+            Math.Abs(tangent.Y) * along + Math.Abs(tangent.X) * across);
     }
 
     public static bool ContainsFootprint(WallComponent wall, double x, double y, double padding = 0)
@@ -286,6 +297,18 @@ public static class WallDamageLayout
         var tangent = wall.Tangent;
         double dx0 = x - wall.Center.X, dy0 = y - wall.Center.Y;
         double along = dx0 * tangent.X + dy0 * tangent.Y;
+        if (wall.IsGate && wall.GateOpen.HasValue)
+        {
+            double across = -dx0 * tangent.Y + dy0 * tangent.X;
+            return Fragments(wall).Any(part =>
+            {
+                if (part.Center.Y - part.Size.Y / 2 >= WorldScale.HumanHeight ||
+                    part.Center.Y + part.Size.Y / 2 <= 0) return false;
+                double px = Math.Max(0, Math.Abs(along - part.Center.X) - part.Size.X / 2);
+                double pz = Math.Max(0, Math.Abs(across - part.Center.Z) - part.Size.Z / 2);
+                return px * px + pz * pz < radius * radius - 1e-8;
+            });
+        }
         if (throughGate && wall.IsGate && Math.Abs(along) + radius <= (Width(wall) - 0.75) / 2) return false;
         double dx = Math.Max(0, Math.Abs(along) - Width(wall) / 2);
         double dy = Math.Max(0, Math.Abs(-dx0 * tangent.Y + dy0 * tangent.X) - Depth(wall) / 2);
@@ -351,6 +374,13 @@ public static class WallDamageLayout
         if (HasAccessLadder(wall)) openings.Add(LadderPosition(wall));
         void Box(Vector3 center, Vector3 size, WallFragmentKind kind, float deckThickness = 0)
         {
+            if (wall.GateOpen == true && kind is WallFragmentKind.Door or WallFragmentKind.DoorBrace or WallFragmentKind.DoorStud)
+            {
+                float hinge = -(Width(wall) - .75f) / 2;
+                float inward = -exterior;
+                center = new(hinge - inward * center.Z, center.Y, inward * (center.X - hinge));
+                size = new(size.Z, size.Y, size.X);
+            }
             if (kind != WallFragmentKind.Body || wall.IsGate)
             {
                 parts.Add(new(center, size, kind));
@@ -378,7 +408,8 @@ public static class WallDamageLayout
                         return (Point: local, Along: side ? local.Y : local.X);
                     }).Where(opening => Vector2.Dot(opening.Point, direction) > edge - .1f &&
                         Math.Abs(side ? opening.Point.Y : opening.Point.X) <= length / 2)
-                        .Select(opening => (Start: opening.Along - .45f, End: opening.Along + .45f)).OrderBy(cut => cut.Start);
+                        .Select(opening => (Start: opening.Along - LadderBodyWidth / 2,
+                            End: opening.Along + LadderBodyWidth / 2)).OrderBy(cut => cut.Start);
                     float start = -length / 2;
                     void Rail(float end)
                     {
@@ -425,7 +456,7 @@ public static class WallDamageLayout
                 {
                     float walk = WalkHeight(wall);
                     Box(new(0, walk - 0.08f, WalkwayOffset(wall)),
-                        new(width, 0.16f, Math.Max(depth, WalkwayWidth + WorldScale.Feet(1)) + .04f), WallFragmentKind.Body);
+                        new(width, 0.16f, Math.Max(depth, WalkwayWidth + WorldScale.Feet(1)) + WalkFloorOverhang * 2), WallFragmentKind.Body);
                     Box(new(0, lintel - WorldScale.Feet(1.5f),
                         exterior * (depth - WorldScale.Feet(1)) / 2),
                         new(width, WorldScale.Feet(3), WorldScale.Feet(1)), WallFragmentKind.Body);
@@ -456,7 +487,7 @@ public static class WallDamageLayout
                 Box(new(0, nominal / 2, 0), new(width, nominal, depth), WallFragmentKind.Body, 0.16f);
                 float walkDepth = wall.IsTower ? depth : Math.Max(depth, WalkwayWidth + WorldScale.Feet(1));
                 Box(new(0, WalkHeight(wall) - 0.08f, wall.IsTower ? 0 : WalkwayOffset(wall)),
-                    new(width, 0.16f, walkDepth + 0.04f), WallFragmentKind.Trim);
+                    new(width, 0.16f, walkDepth + WalkFloorOverhang * 2), WallFragmentKind.Trim);
             }
             else
             {
@@ -472,7 +503,7 @@ public static class WallDamageLayout
                         Box(center with { Y = Math.Max(0.06f, height - WorldScale.Feet(3) - 0.06f),
                             Z = center.Z + (wall.IsTower ? 0 : WalkwayOffset(wall)) },
                             new(width / columns, 0.12f, (wall.IsTower ? depth / rows :
-                                Math.Max(depth, WalkwayWidth + WorldScale.Feet(1))) + 0.04f), WallFragmentKind.Trim);
+                                Math.Max(depth, WalkwayWidth + WorldScale.Feet(1))) + WalkFloorOverhang * 2), WallFragmentKind.Trim);
                     }
             }
             if (!wall.IsGate)
@@ -485,7 +516,17 @@ public static class WallDamageLayout
                             if (x == 0 && z == 0) continue;
                             var merlon = wall.Center + wall.Tangent * (x * (Width(wall) / 2 - .25f)) +
                                 new Vector2(-wall.Tangent.Y, wall.Tangent.X) * (z * (Depth(wall) / 2 - .25f));
-                            if (openings.Any(opening => Vector2.DistanceSquared(opening, merlon) < .7f * .7f)) continue;
+                            if (openings.Any(opening =>
+                            {
+                                var delta = opening - wall.Center;
+                                var side = Math.Abs(Vector2.Dot(delta, wall.Tangent)) >=
+                                    Math.Abs(Vector2.Dot(delta, new(-wall.Tangent.Y, wall.Tangent.X)))
+                                    ? wall.Tangent : new Vector2(-wall.Tangent.Y, wall.Tangent.X);
+                                var across = new Vector2(-side.Y, side.X);
+                                return Math.Abs(Vector2.Dot(opening - merlon, side)) < .6f &&
+                                    Math.Abs(Vector2.Dot(opening - merlon, across)) <
+                                        LadderBodyWidth / 2 + .25f;
+                            })) continue;
                             int index = (z + 1) * 3 + x + 1;
                             if (band > CellHash.Pick(wall.Cell.X + index, wall.Cell.Y + 7, 9)) continue;
                             float top = nominal * ColumnFraction(wall, index, 9);

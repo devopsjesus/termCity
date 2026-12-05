@@ -41,6 +41,27 @@ public class SiegeEnemyDefinitionTests
     }
 
     [Fact]
+    public void ArmoredRaidersKeepGoblinBodyAndAttackTimingAndPersistAsTheirOwnSpecies()
+    {
+        var game = WorldScaleTests.Founded();
+        Assert.True(game.Settlement!.SpawnWave(game, 24));
+        var enemy = game.Settlement.EnemyList[0];
+        enemy.Kind = SiegeEnemyKind.ArmoredGoblin;
+        enemy.MaxHealth = enemy.Health = enemy.Definition.MaxHealth(enemy.Tier, game.Settlement.WaveNumber);
+        Assert.True(enemy.MaxHealth > SiegeEnemies.Goblin.MaxHealth(enemy.Tier, game.Settlement.WaveNumber));
+        Assert.Equal(SiegeEnemies.Goblin.CollisionRadius(enemy.Tier), enemy.CollisionRadius);
+        Assert.Equal(SiegeEnemies.Goblin.AttackIntervalSeconds, enemy.Definition.AttackIntervalSeconds);
+        Assert.Equal(SiegeEnemies.Goblin.AttackDamage(enemy.Tier), enemy.Definition.AttackDamage(enemy.Tier));
+        Assert.Equal(SiegeEnemies.Goblin.MovementSpeed(enemy.Tier), enemy.Definition.MovementSpeed(enemy.Tier));
+        var restored = SaveGameStore.Deserialize(SaveGameStore.Serialize(game));
+        var loaded = Assert.Single(restored.Settlement!.Enemies, unit => unit.Id == enemy.Id);
+        Assert.Equal(SiegeEnemyKind.ArmoredGoblin, loaded.Kind);
+        Assert.Equal(enemy.Health, loaded.Health);
+        Assert.All(restored.Settlement.Enemies.Where(unit => unit.Id != enemy.Id),
+            unit => Assert.Equal(SiegeEnemyKind.Goblin, unit.Kind));
+    }
+
+    [Fact]
     public void SaveSchemaRetainsLegacyNamesAndMissingKindDefaultsToGoblin()
     {
         var game = WorldScaleTests.Founded();

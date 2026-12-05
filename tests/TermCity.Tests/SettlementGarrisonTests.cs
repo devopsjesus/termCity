@@ -12,6 +12,40 @@ namespace TermCity.Tests;
 public class SettlementGarrisonTests
 {
     [Fact]
+    public void SaveRetainsCombatRouteOwnershipAndPatrolCellIncludingLegacyTargetInference()
+    {
+        var game = Founded();
+        PlaceGarrison(game, "Archer Barracks");
+        var state = game.Settlement!;
+        state.AdvanceDefenders(game, .1);
+        var unit = Assert.Single(state.Defenders);
+        Assert.True(unit.PathIndex < unit.Path.Count);
+        var gate = state.Walls.Single(wall => wall.IsGate).Cell;
+        var from = gate.Offset(0, -1);
+        state.WaveNumber = 1;
+        var enemy = new SiegeEnemy
+        {
+            Id = state.NextEnemyId++, Kind = SiegeEnemyKind.Goblin, Tier = 1, X = from.X + .5, Y = from.Y + .5,
+            Health = 96, MaxHealth = 96, Route = [from, gate],
+        };
+        state.EnemyList.Add(enemy);
+        unit.TargetEnemyId = unit.PathEnemyId = enemy.Id;
+        string json = SaveGameStore.Serialize(game);
+        var restored = SaveGameStore.Deserialize(json);
+        var loaded = Assert.Single(restored.Settlement!.Defenders);
+        Assert.Equal(unit.PathEnemyId, loaded.PathEnemyId);
+        Assert.Equal(unit.PatrolCell, loaded.PatrolCell);
+        Assert.Equal(unit.Path, loaded.Path);
+        var legacy = JsonNode.Parse(json)!;
+        var savedUnit = legacy["Settlement"]!["Garrison"]!["Units"]![0]!.AsObject();
+        savedUnit.Remove("PathEnemyId");
+        savedUnit.Remove("PatrolCell");
+        loaded = Assert.Single(SaveGameStore.Deserialize(legacy.ToJsonString()).Settlement!.Defenders);
+        Assert.Equal(enemy.Id, loaded.PathEnemyId);
+        Assert.Equal(unit.Path, loaded.Path);
+    }
+
+    [Fact]
     public void WeaponRangeSelectionIsAutomaticAndUsesTheClickedEmplacement()
     {
         var game = Founded();
@@ -275,6 +309,161 @@ public class SettlementGarrisonTests
         Assert.All(loaded.Settlement.Defenders, u => Assert.True(u.Elevation > .5f));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CombatArchersReserveDistinctReachablePostsAndRetargetWithoutOverridingManualMovement(bool initiallyClustered)
+    {
+        var game = Founded();
+        var home = PlaceGarrison(game, "Archer Barracks");
+        game.SetFunding(ServiceKind.Defence, 0);
+        var state = game.Settlement!;
+        var topTowers = state.Walls.Where(wall => wall.IsTower && wall.Cell.Y == state.Bounds.Y &&
+            wall.Cell.X > state.Bounds.X + 5 && wall.Cell.X < state.Bounds.Right - 5)
+            .OrderBy(wall => wall.Cell.X).Take(2).ToArray();
+        Assert.Equal(2, topTowers.Length);
+        double threatX = (topTowers[0].Center.X + topTowers[1].Center.X) / 2;
+        int centerX = (int)threatX;
+        var enemy = new SiegeEnemy
+        {
+            Id = state.NextEnemyId++, Kind = SiegeEnemyKind.ArmoredGoblin, Tier = 1,
+            X = threatX, Y = state.Bounds.Y - 3.5, Health = 176, MaxHealth = 176,
+            Route = [new(centerX, state.Bounds.Y)],
+        };
+        state.EnemyList.Add(enemy);
+        var bottomTowers = state.Walls.Where(wall => wall.IsTower && wall.Cell.Y == state.Bounds.Bottom &&
+            topTowers.Any(top => top.Cell.X == wall.Cell.X)).OrderBy(wall => wall.Cell.X).ToArray();
+        Assert.Equal(2, bottomTowers.Length);
+        void ProveTowerCoverage(WallComponent[] towers, double y)
+        {
+            enemy.Y = y;
+            foreach (var tower in towers)
+            {
+                var probe = new SettlementDefender
+                {
+                    Id = state.NextDefenderId++, Kind = DefenderKind.Archer, Home = home,
+                    X = tower.Center.X, Y = tower.Center.Y,
+                    Elevation = WallDamageLayout.ActorWalkHeight(tower, game.Map),
+                };
+                state.DefenderList.Add(probe);
+                state.AdvanceDefenders(game, .1);
+                Assert.Contains(state.Projectiles, shot => shot.SourceDefenderId == probe.Id &&
+                    shot.SourceWallId == tower.Id && shot.TargetId == enemy.Id);
+                state.DefenderList.Clear();
+                state.ProjectileList.Clear();
+            }
+        }
+        ProveTowerCoverage(topTowers, state.Bounds.Y - 3.5);
+        ProveTowerCoverage(bottomTowers, state.Bounds.Bottom + 4.5);
+        enemy.Y = state.Bounds.Y - 3.5;
+        var cells = state.Bounds.Cells().Where(cell => cell.Y == state.Bounds.Y + 20 &&
+            game.CanBuildOn(cell.X, cell.Y) && cell.X % 2 == 0).OrderBy(cell => Math.Abs(cell.X - centerX)).Take(4).ToArray();
+        Assert.Equal(4, cells.Length);
+        var perpendicular = System.Numerics.Vector2.Normalize(new(
+            (float)(topTowers[0].Center.Y - enemy.Y), (float)(enemy.X - topTowers[0].Center.X)));
+        for (int i = 0; i < cells.Length; i++)
+        {
+            var position = initiallyClustered ? topTowers[0].Center + perpendicular * ((i - 1.5f) * .8f) :
+                new System.Numerics.Vector2(cells[i].X + .5f, cells[i].Y + .5f);
+            state.DefenderList.Add(new SettlementDefender
+            {
+                Id = state.NextDefenderId++, Kind = DefenderKind.Archer, Home = home,
+                X = position.X, Y = position.Y,
+                Elevation = initiallyClustered ? WallDamageLayout.ActorWalkHeight(topTowers[0], game.Map) : 0,
+            });
+        }
+        int AssignedOwner(SettlementDefender unit)
+        {
+            var goal = Assert.IsType<Pos>(unit.PathTarget);
+            return state.Walls.FirstOrDefault(wall => wall.IsTower &&
+                WallDamageLayout.ContainsFootprint(wall, goal.X + .5, goal.Y + .5, -WorldScale.HumanRadius))?.Id ??
+                Assert.Single(state.Walls, wall => wall.Cell == goal).SectionId;
+        }
+        Assert.All(state.Defenders, unit => Assert.All(topTowers.Concat(bottomTowers),
+            tower => Assert.True(state.DefenderCanReach(game, unit, tower.Cell))));
+        state.AdvanceDefenders(game, .1);
+        Assert.All(state.Defenders, unit =>
+        {
+            Assert.Equal(enemy.Id, unit.TargetEnemyId);
+            Assert.NotNull(unit.PathTarget);
+            Assert.True(unit.Path.Count > 0 || state.Projectiles.Any(shot => shot.SourceDefenderId == unit.Id));
+            Assert.True(state.DefenderCanReach(game, unit, unit.PathTarget!.Value));
+        });
+        Assert.Equal(4, state.Defenders.Select(unit => unit.PathTarget).Distinct().Count());
+        Assert.True(state.Defenders.Select(AssignedOwner).Distinct().Count() >= 2);
+        var stableOwners = state.Defenders.Select(AssignedOwner).ToArray();
+        for (int tick = 0; tick < 10; tick++)
+        {
+            state.AdvanceCommittedAttacks(game, .01);
+            state.AdvanceDefenders(game, .01);
+            Assert.Equal(stableOwners, state.Defenders.Select(AssignedOwner));
+        }
+        Assert.Equal(stableOwners, state.Defenders.Select(AssignedOwner));
+        var manual = state.Defenders[0];
+        var destination = new Pos((int)manual.X, (int)manual.Y + 2);
+        Assert.True(state.CommandDefenders(game, [manual.Id], destination, null).Success);
+
+        enemy.Y = state.Bounds.Bottom + 4.5;
+        state.AdvanceDefenders(game, .1);
+
+        Assert.Equal(BaileyGateSide.Bottom, state.DefenderStagingSide);
+        Assert.Equal(DefenderOrder.Move, manual.Order);
+        Assert.Equal(destination, manual.Destination);
+        Assert.All(state.Defenders.Where(unit => unit.Id != manual.Id), unit =>
+        {
+            Assert.Equal(enemy.Id, unit.TargetEnemyId);
+            var owner = Assert.Single(state.Walls, wall => wall.Id == AssignedOwner(unit));
+            Assert.True(state.OnApproachSide(owner, BaileyGateSide.Bottom));
+        });
+        Assert.Equal(3, state.Defenders.Where(unit => unit.Id != manual.Id)
+            .Select(unit => unit.PathTarget).Distinct().Count());
+        var responding = state.Defenders.Where(unit => unit.Id != manual.Id).ToArray();
+        Assert.True(responding.Select(AssignedOwner).Distinct().Count() >= 2);
+        Assert.DoesNotContain(responding.Select(AssignedOwner), owner => stableOwners.Contains(owner));
+    }
+
+    [Fact]
+    public void OneViableFiringOwnerKeepsFourBodyClearArchersShootingWithoutReassignment()
+    {
+        var game = Founded();
+        var home = PlaceGarrison(game, "Archer Barracks");
+        game.SetFunding(ServiceKind.Defence, 0);
+        var state = game.Settlement!;
+        var tower = state.Walls.First(wall => wall.IsTower);
+        foreach (var wall in state.Walls.Where(wall => wall.Id != tower.Id)) wall.Health = 0;
+        state.InvalidateWallTopology();
+        var enemy = new SiegeEnemy
+        {
+            Id = state.NextEnemyId++, Kind = SiegeEnemyKind.ArmoredGoblin, Tier = 1,
+            X = tower.Center.X + 6, Y = tower.Center.Y, Health = 176, MaxHealth = 176,
+            Route = [tower.Cell],
+        };
+        state.EnemyList.Add(enemy);
+        for (int i = 0; i < 4; i++)
+            state.DefenderList.Add(new SettlementDefender
+            {
+                Id = state.NextDefenderId++, Kind = DefenderKind.Archer, Home = home,
+                X = tower.Center.X, Y = tower.Center.Y + (i - 1.5) * .8,
+                Elevation = WallDamageLayout.ActorWalkHeight(tower, game.Map),
+            });
+        var positions = state.Defenders.Select(unit => (unit.X, unit.Y, unit.Elevation)).ToArray();
+
+        for (int tick = 0; tick < 10; tick++) state.AdvanceDefenders(game, .1);
+
+        Assert.Equal(positions, state.Defenders.Select(unit => (unit.X, unit.Y, unit.Elevation)));
+        Assert.All(state.Defenders, unit =>
+        {
+            Assert.Equal(DefenderOrder.Automatic, unit.Order);
+            Assert.Equal(enemy.Id, unit.TargetEnemyId);
+            Assert.True(WallDamageLayout.ContainsFootprint(tower, unit.X, unit.Y, -WorldScale.HumanRadius));
+            Assert.Contains(state.Projectiles, shot => shot.SourceDefenderId == unit.Id &&
+                shot.SourceWallId == tower.Id && shot.TargetId == enemy.Id);
+            Assert.All(state.Defenders.Where(other => other.Id != unit.Id), other =>
+                Assert.True(Math.Pow(unit.X - other.X, 2) + Math.Pow(unit.Y - other.Y, 2) >=
+                    Math.Pow(WorldScale.HumanRadius * 2, 2)));
+        });
+    }
+
     [Fact]
     public void GuardsShareWeightedTargetingAndIgnoreUnreachableHighThreats()
     {
@@ -307,6 +496,38 @@ public class SettlementGarrisonTests
         var loads = state.Enemies.Select(e => state.Defenders.Count(u => u.TargetEnemyId == e.Id)).ToArray();
         Assert.Equal(new[] { 8, 4, 2, 0 }, loads);
         Assert.All(state.Defenders, u => Assert.Equal(0, u.Elevation));
+    }
+
+    [Fact]
+    public void ReturningCaveScoutRedirectsIdleArchersAndGuardsBeforeReporting()
+    {
+        var game = Founded();
+        PlaceGarrison(game, "Archer Barracks");
+        PlaceGarrison(game, "Guard Post");
+        var state = game.Settlement!;
+        state.Cave = new(new(state.Bounds.X - 8, state.Bounds.Y + state.Bounds.Height / 2),
+            BaileyGateSide.Right, 0, Id: 1);
+        var scout = new CaveScoutMission { CaveId = 1, ScoutId = 100 };
+        state.ScoutMissions.Add(scout);
+
+        Assert.Null(state.DefenderStagingSide);
+        for (int i = 0; i < 80; i++) state.AdvanceDefenders(game, .1);
+        Assert.Contains(state.Defenders, unit => unit.Kind == DefenderKind.Archer &&
+            state.Walls.Any(wall => wall.Id == unit.PatrolWallId && !state.OnApproachSide(wall, BaileyGateSide.Left)));
+
+        scout.Discovered = true;
+        for (int i = 0; i < 80; i++) state.AdvanceDefenders(game, .1);
+        Assert.Equal(8, state.Defenders.Count);
+        Assert.All(state.Defenders, unit =>
+        {
+            var post = Assert.Single(state.Walls, wall => wall.Id == unit.PatrolWallId);
+            Assert.True(state.OnApproachSide(post, BaileyGateSide.Left));
+        });
+
+        scout.ScoutId = null;
+        Assert.Null(state.DefenderStagingSide);
+        scout.Reported = true;
+        Assert.Equal(BaileyGateSide.Left, state.DefenderStagingSide);
     }
 
     [Theory]
@@ -346,7 +567,7 @@ public class SettlementGarrisonTests
     }
 
     [Fact]
-    public void FirstAssaultStagingSurvivesLoadingAndEndsWithItsOrcs()
+    public void FirstAssaultStagingSurvivesLoadingAndRemainingRaidersKeepDefenseActive()
     {
         var game = Founded();
         game.HighestPopulation = game.HighestMilestone = 250;
@@ -362,11 +583,12 @@ public class SettlementGarrisonTests
         var copy = loaded.Settlement!;
         Assert.Equal(side, copy.ActiveFirstAssaultSide);
         foreach (var orc in copy.Enemies.Where(e => e.Kind == SiegeEnemyKind.Orc)) orc.Health = 0;
-        Assert.Null(copy.DefenderStagingSide);
+        Assert.Null(copy.ActiveFirstAssaultSide);
+        Assert.NotNull(copy.DefenderStagingSide);
         Assert.Contains(copy.Enemies, e => e.Kind == SiegeEnemyKind.Goblin && e.Health > 0);
         copy.EnemyList.RemoveAll(e => e.Health <= 0);
         var after = SaveGameStore.Deserialize(SaveGameStore.Serialize(loaded));
-        Assert.Null(after.Settlement!.DefenderStagingSide);
+        Assert.Equal(copy.DefenderStagingSide, after.Settlement!.DefenderStagingSide);
         var legacy = JsonNode.Parse(SaveGameStore.Serialize(game))!;
         legacy["Settlement"]!.AsObject().Remove("FirstAssaultSide");
         legacy["Settlement"]!.AsObject().Remove("FirstAssaultLastOrcId");

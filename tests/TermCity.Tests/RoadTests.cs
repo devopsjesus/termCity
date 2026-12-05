@@ -14,6 +14,79 @@ public class RoadTypeTests
 {
     private static RoadType Type(CityGame g, string name) => g.Map.Content.Roads.Get(name);
 
+    [Theory]
+    [InlineData(DefaultRoads.TrackName)]
+    [InlineData(DefaultRoads.CobbledName)]
+    [InlineData(DefaultRoads.KingsRoadName)]
+    public void ExcessiveRenderedRoadGradesRejectTheEntireStrokeWithoutSpending(string name)
+    {
+        var game = TestCity.Flat();
+        var map = game.Map;
+        map.SetPreviewElevationProfile(TerrainElevationProfile.Triple);
+        foreach (var cell in new CellRect(40, 40, 11, 21).Cells())
+            map.SetTerrain(cell.X, cell.Y, map.Content.Terrains.Get("Hill"));
+        game.Touch();
+        var stroke = new CellRect(30, 50, 31, 1);
+        var type = Type(game, name);
+        var proposed = stroke.Cells().ToDictionary(cell => map.Index(cell.X, cell.Y), _ => type);
+        var surface = new RoadMeshLayout(map, RoadCurves.Extract(map, (_, _) => false, proposed));
+        float grade = surface.Segments.Where(segment => segment.A.Y > 40).Max(segment =>
+        {
+            int steps = (int)Math.Ceiling(System.Numerics.Vector2.Distance(segment.A, segment.B) / .05f);
+            return Enumerable.Range(0, steps).Max(step =>
+            {
+                var a = System.Numerics.Vector2.Lerp(segment.A, segment.B, step / (float)steps);
+                var b = System.Numerics.Vector2.Lerp(segment.A, segment.B, (step + 1) / (float)steps);
+                return Math.Abs(surface.HeightAt(a) - surface.HeightAt(b)) /
+                    System.Numerics.Vector2.Distance(a, b);
+            });
+        });
+        Assert.True(grade > RoadRules.MaximumGrade, $"Fixture grade {grade} must exceed the construction limit.");
+        int money = game.Money;
+        var original = map.RoadTypeLayer.ToArray();
+        Assert.Empty(game.PlanRoad(stroke.Cells(), type, out var error));
+        Assert.Contains("20%", error);
+        Assert.Equal(0, game.QuoteRoad(stroke, type).Cells);
+        var result = game.BuildRoad(stroke, type);
+        Assert.False(result.Success);
+        Assert.Equal(error, result.Message);
+        Assert.Equal(money, game.Money);
+        Assert.Equal(original, map.RoadTypeLayer);
+    }
+
+    [Fact]
+    public void RiverCrossingsNeedEnoughLandForGentleBridgeApproaches()
+    {
+        var game = TestCity.Flat();
+        for (int y = 0; y < game.Map.Height; y++)
+            for (int x = 40; x <= 41; x++)
+                game.Map.SetTerrain(x, y, game.Map.Content.Terrains.Get("Water"));
+        game.Touch();
+        Assert.True(game.BuildRoad(new CellRect(32, 50, 8, 1)).Success);
+        int money = game.Money;
+        var shortCrossing = game.BuildRoad(new CellRect(39, 50, 4, 1));
+        Assert.False(shortCrossing.Success);
+        Assert.Contains("grade exceeds 20%", shortCrossing.Message);
+        Assert.Equal(money, game.Money);
+        Assert.False(game.Map.HasRoad(40, 50));
+        var crossing = game.BuildRoad(new CellRect(39, 50, 6, 1));
+        Assert.True(crossing.Success, crossing.Message);
+        Assert.Equal(5, crossing.Cells);
+    }
+
+    [Fact]
+    public void GentleHillRoadsRemainBuildable()
+    {
+        var game = TestCity.Flat();
+        foreach (var cell in new CellRect(40, 0, 11, game.Map.Height).Cells())
+            game.Map.SetTerrain(cell.X, cell.Y, game.Map.Content.Terrains.Get("Hill"));
+        game.Touch();
+        var stroke = CellLines.Between(new(35, 30), new(55, 85));
+        var result = game.BuildRoad(stroke);
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(stroke.Count, result.Cells);
+    }
+
     [Fact]
     public void RoadWidthsAndCapacityIncreaseTogetherWithoutChangingPerCenterlineAccounting()
     {
@@ -458,6 +531,7 @@ public class HighwayGenerationTests(ITestOutputHelper output)
     [InlineData(320, 48)]
     [InlineData(160, 384)]
     [InlineData(80, 48)]
+    [Trait("TestTier", "Extended")]
     public void EveryBuildableCellIsWithinTheReferenceHighwayDistance(int width, int height)
     {
         foreach (int seed in Enumerable.Range(1, 12).Append(42).Append(137))
@@ -503,6 +577,7 @@ public class HighwayGenerationTests(ITestOutputHelper output)
     [InlineData(160, 96)]
     [InlineData(320, 192)]
     [InlineData(640, 384)]
+    [Trait("TestTier", "Extended")]
     public void IntercityCorridorsAreCurvedAndDoNotFormACompleteCartesianGrid(int width, int height)
     {
         foreach (int seed in new[] { 2, 7, 22, 42, 137 })
@@ -589,6 +664,7 @@ public class HighwayGenerationTests(ITestOutputHelper output)
     [InlineData(640, 384, 6)]
     [InlineData(640, 192, 3)]
     [InlineData(320, 48, 2)]
+    [Trait("TestTier", "Extended")]
     public void RandomHighwaysStaySparseAsMapAreaGrows(int width, int height, int maximumJunctions)
     {
         foreach (int seed in new[] { 1, 3, 17, 42, 137 })

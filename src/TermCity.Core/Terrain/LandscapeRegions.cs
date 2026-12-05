@@ -21,7 +21,7 @@ internal sealed record LandscapeRegions(bool[] Mask, int[] RankedCells, int Targ
         if (target == 0) return new(mask, cells, 0);
         var random = context.CreateRandom("regions:" + stage);
         var noise = new PerlinNoise(context.CreateRandom("region-edges:" + stage));
-        int count = Math.Min(cells.Length, Math.Clamp((int)Math.Round(cells.Length / 12000d), 2, 64));
+        int count = Math.Min(cells.Length, Math.Clamp((int)Math.Round(cells.Length / 24000d), 1, 32));
         var centers = new List<Pos>();
         var radii = new List<double>();
         double radius = Math.Sqrt(target / (Math.PI * count));

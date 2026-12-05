@@ -108,16 +108,22 @@ public sealed partial class SettlementState
                 .ThenBy(p => p.Wall.IsTower ?
                     Vector2.Dot(p.Point - p.Wall.Center, WallDamageLayout.LadderInward(p.Wall)) : 0)
                 .ThenBy(p => Vector2.DistanceSquared(p.Point, new((float)unit.X, (float)unit.Y)))
-                .ThenBy(p => p.Wall.Id).ThenBy(p => p.Cell.Y).ThenBy(p => p.Cell.X);
+                .ThenBy(p => p.Wall.Id).ThenBy(p => p.Cell.Y).ThenBy(p => p.Cell.X).ToArray();
             Pos? chosen = null;
+            bool stayInside = unit.Elevation > .01f || EstablishedAt(new((int)unit.X, (int)unit.Y));
+            var reachable = StaticDefenderReachability(game, unit, stayInside);
+            using var paths = DefenderPaths(game, unit, candidates.Select(candidate => candidate.Cell).Distinct().ToArray(),
+                ignoreBodies: true, stayInside: stayInside);
             foreach (var candidate in candidates)
             {
+                if (!game.Map.InBounds(candidate.Cell)) continue;
+                int node = game.Map.Index(candidate.Cell.X, candidate.Cell.Y) * 2;
+                if (!reachable[node] && !reachable[node + 1]) continue;
                 bool retaining = !layoutChanged && unit.PatrolWallId == candidate.Wall.Id &&
                     unit.PatrolCell == candidate.Cell && unit.PathTarget == candidate.Cell &&
                     (unit.PathIndex < unit.Path.Count || unit.Elevation > .5f &&
                         Vector2.DistanceSquared(new((float)unit.X, (float)unit.Y), candidate.Point) < .01f);
-                var path = retaining ? unit.Path : DefenderPath(game, unit, candidate.Cell,
-                    ignoreBodies: true, stayInside: unit.Elevation > .01f || EstablishedAt(new((int)unit.X, (int)unit.Y)));
+                var path = retaining ? unit.Path : paths.PathTo(candidate.Cell);
                 if (path is null) continue;
                 bool changed = unit.PatrolWallId != candidate.Wall.Id || unit.PatrolCell != candidate.Cell;
                 unit.PatrolWallId = candidate.Wall.Id;

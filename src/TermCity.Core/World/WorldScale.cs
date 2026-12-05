@@ -14,6 +14,8 @@ public static class WorldScale
     public const float TowerWidth = 16 * UnitsPerFoot;
     public const float GateWidth = 3.75f;
     public const int TowerSpacing = 15;
+    public const float MinimumTowerSeparation = TowerWidth * 2;
+    public const float TowerGateClearance = 2;
     public const float NaturalTreeSpacing = 18 * UnitsPerFoot;
 
     public static bool HasDryTowerFootprint(GameMap map, Vector2 center)
@@ -25,6 +27,36 @@ public static class WorldScale
             for (int x = left; x <= right; x++)
                 if (!map.InBounds(x, y) || !map.TerrainAt(x, y).Buildable) return false;
         return true;
+    }
+
+    public static bool TowerSiteClear(Vector2 center, IEnumerable<Vector2> towers,
+        IEnumerable<(Vector2 A, Vector2 B)> gates) =>
+        towers.All(other => Vector2.DistanceSquared(center, other) >= MinimumTowerSeparation * MinimumTowerSeparation) &&
+        gates.All(gate => WallNetwork.PointSegmentDistance(center, gate.A, gate.B) >=
+            TowerWidth / 2 + TowerGateClearance);
+
+    public static IReadOnlyList<int> FoundingTowerPositions(int start, int end, int? gate = null)
+    {
+        if (end <= start) throw new ArgumentOutOfRangeException(nameof(end));
+        if (gate is { } location && (location < start || location > end))
+            throw new ArgumentOutOfRangeException(nameof(gate));
+        int clearance = (int)Math.Ceiling(MinimumTowerSeparation);
+        int gateClearance = (int)Math.Ceiling((GateWidth + TowerWidth) / 2 + TowerGateClearance);
+        var positions = new List<int>();
+        if (gate is null || Math.Abs(start - gate.Value) >= gateClearance) positions.Add(start);
+        if (end - start >= clearance && (gate is null || Math.Abs(end - gate.Value) >= gateClearance))
+            positions.Add(end);
+        for (int position = start + TowerSpacing; position <= end - clearance; position += TowerSpacing)
+        {
+            int candidate = position;
+            if (gate is { } gateAt && Math.Abs(candidate - gateAt) < gateClearance)
+                candidate = gateAt + (candidate <= gateAt ? -gateClearance : gateClearance);
+            if (candidate < start + clearance || candidate > end - clearance ||
+                positions.Any(other => Math.Abs(other - candidate) < MinimumTowerSeparation)) continue;
+            positions.Add(candidate);
+        }
+        positions.Sort();
+        return positions;
     }
 
     public static bool TowerPosition(int position, int start, int end) =>

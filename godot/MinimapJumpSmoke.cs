@@ -23,6 +23,7 @@ internal static class MinimapJumpSmoke
         view.Sync(session, host.Map.Size);
         await view.AwaitFootpathMesh();
         await view.AwaitCompleteFrame();
+        await VerifyImmediateCameraRedraw(host);
         var map = session.Game.Map;
         var home = map.BuildingFootprints.Count > 0
             ? map.BuildingFootprints.Values.OrderBy(area => Math.Abs(area.X - map.Width / 2) +
@@ -118,12 +119,15 @@ internal static class MinimapJumpSmoke
         }
         await view.AwaitCompleteFrame();
         int published = view.MinimapJumpsPublished, generation = view.MinimapJumpGeneration;
+        var presentedOrientation = view.PresentedOrientation;
         Click(home); Click(away); Click(home);
         if (view.MinimapJumpGeneration != generation + 3) throw new InvalidOperationException("Rapid destinations were not coalesced.");
         view.Rotate(90);
         session.ZoomBy(-1);
         host.Map.RefreshCells();
         view.Sync(session, host.Map.Size);
+        if (host.Minimap.CameraOrientation() != presentedOrientation)
+            throw new InvalidOperationException("The minimap must retain the presented orientation while a rotated destination is pending.");
         await view.AwaitFootpathMesh();
         if (view.MinimapJumpsPublished != published + 1)
             throw new InvalidOperationException("An obsolete minimap destination published during rapid jumps/rotation/zoom.");
@@ -150,5 +154,55 @@ internal static class MinimapJumpSmoke
         GD.Print($"TERMCITY_JUMP_CORRECTNESS_OK frozen-frames={frozenFrames} native-return=no-reupload " +
             "picking=blocked keyboard-actions=blocked coalescing=latest rotation-zoom=atomic pressure=pins-only lifecycle=cancelled");
         if (failures.Count > 0) throw new PerformanceBudgetExceededException(string.Join(" ", failures));
+    }
+
+    private static async Task VerifyImmediateCameraRedraw(Main host)
+    {
+        var view = host.Map.Perspective!;
+        var minimap = host.Minimap;
+        var orientation = view.PresentedOrientation;
+        bool processing = host.IsProcessing();
+        (float Azimuth, float Elevation)? drawnOrientation = null;
+        void RecordDraw() => drawnOrientation = minimap.CameraOrientation();
+        minimap.Draw += RecordDraw;
+        try
+        {
+            host.SetProcess(false);
+            minimap.QueueRedraw();
+            await NextDraw();
+            int textureBuilds = minimap.TextureBuilds;
+            foreach (float rotation in new[] { 90f, -90f, 90f, 90f, 90f, 90f })
+            {
+                host.Map.RotateMap(rotation);
+                await NextDraw();
+                if (drawnOrientation != view.PresentedOrientation)
+                    throw new InvalidOperationException("The minimap must draw the new rotation on the next frame without a HUD refresh.");
+            }
+            for (int tilt = 0; tilt < 3; tilt++)
+            {
+                host.Map.TiltMap();
+                await NextDraw();
+                if (drawnOrientation != view.PresentedOrientation)
+                    throw new InvalidOperationException("The minimap must draw the new tilt on the next frame without a HUD refresh.");
+            }
+            if (minimap.TextureBuilds != textureBuilds)
+                throw new InvalidOperationException("Immediate camera redraws must reuse the cached minimap terrain texture.");
+            GD.Print("TERMCITY_MINIMAP_IMMEDIATE_REDRAW_OK rotations=6 tilts=3 hud-refresh=disabled cached=true");
+        }
+        finally
+        {
+            minimap.Draw -= RecordDraw;
+            view.Rotate(orientation.Azimuth - view.Azimuth);
+            while (view.Elevation != orientation.Elevation) view.Tilt();
+            host.Map.Invalidate(false);
+            minimap.QueueRedraw();
+            host.SetProcess(processing);
+        }
+
+        async Task NextDraw()
+        {
+            await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+            await host.ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+        }
     }
 }

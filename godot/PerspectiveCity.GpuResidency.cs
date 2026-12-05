@@ -13,13 +13,14 @@ public partial class PerspectiveCity
     private readonly Dictionary<(int X, int Y), long> _groundGpuBytes = [], _groundGpuUse = [];
     private readonly Dictionary<(int X, int Y), ulong> _groundGpuStamps = [];
     private readonly HashSet<Pos> _recentPopulatedDestination = [];
-    internal long DestinationGpuBytes => ObjectResidentBufferBytes + PathNativeBytes + _groundGpuBytes.Values.Sum() + GroundPageRetiringGpuBytes +
+    internal long DestinationGpuBytes => ObjectResidentBufferBytes + BuildingMeshBytes + _quaterniusTextureBytes + PathNativeBytes + _groundGpuBytes.Values.Sum() + GroundPageRetiringGpuBytes +
         (_terrainAtlas is null ? 0 : WorldTerrainTexture.AtlasWidth * WorldTerrainTexture.AtlasHeight * 4) +
         _visibleObjectChunks.Values.Sum(chunk => chunk.RoofBuffers.Values.Sum(buffer => buffer.Points.LongLength * 32) +
             chunk.Geometry.Zones.Values.Sum(vertices => vertices.Count * 32L));
     internal long GpuCacheOverageBytes => Math.Max(0, DestinationGpuBytes - GpuCacheBudgetBytes);
     internal long CompleteFrameGpuBytes => (long)_lastCompleteFrame.Size.X * _lastCompleteFrame.Size.Y * 4;
     internal int GroundNodesReused { get; private set; }
+    internal int GroundNodesReleased { get; private set; }
     internal sealed record NativeDestination(
         IReadOnlyDictionary<Pos, (object Geometry, int Uploads)> Objects,
         IReadOnlyDictionary<(int X, int Y), (object Geometry, object Material)> Ground);
@@ -55,7 +56,7 @@ public partial class PerspectiveCity
         if (DestinationGpuBytes <= GpuCacheBudgetBytes) return;
         if (_uploadingObject is not null)
             throw new InvalidOperationException("GPU budget inspection requires completed publication.");
-        if (_groundNodes.Keys.Any(key => !GroundNearby(key)) ||
+        if (_groundMaterials.Keys.Any(key => !GroundNearby(key)) ||
             _visibleObjectChunks.Values.GroupBy(chunk => new Pos(chunk.Key.X / _objectMaterialPageSpan, chunk.Key.Y / _objectMaterialPageSpan))
                 .Any(page => !page.Any(chunk => _wantedObjectChunks.Contains(chunk.Key))))
             throw new InvalidOperationException("GPU cache exceeds its byte budget while evictable destinations remain.");
@@ -76,9 +77,9 @@ public partial class PerspectiveCity
     private void RetireGpuGround((int X, int Y) key, string reason = "invalidation", bool retainTextures = false)
     {
         if (_persistentResidency && reason == "invalidation") _terrainNativeCosts.Remove(key);
-        if (_groundNodes.ContainsKey(key))
+        if (_roadChunks.ContainsKey(key) || _groundNodes.ContainsKey(key))
             _terrainRetirements[reason] = _terrainRetirements.GetValueOrDefault(reason) + 1;
-        if (_groundNodes.Remove(key, out var node)) { _groundRoot.RemoveChild(node); node.QueueFree(); }
+        ReleaseGroundNode(key);
         if (!retainTextures && _groundMaterials.Remove(key, out var material)) material.Dispose();
         if (_groundMeshes.Remove(key, out var mesh)) mesh.Dispose();
         if (_cliffMeshes.Remove(key, out var cliff)) cliff.Dispose();
@@ -102,10 +103,34 @@ public partial class PerspectiveCity
         MarkGroundPageDirty(key);
     }
 
+    private void ReleaseGroundNode((int X, int Y) key)
+    {
+        if (!_groundNodes.Remove(key, out var node)) return;
+        _groundRoot.RemoveChild(node);
+        node.QueueFree();
+        _mountedGroundChunks.Remove(key);
+    }
+
+    private void TrimInactiveGroundNodes()
+    {
+        if (_groundDrawPagesEnabled || !NativeNodeLimitReached) return;
+        foreach (var key in _groundNodes.Where(pair => !pair.Value.Visible && !GroundNearby(pair.Key))
+            .OrderBy(pair => _groundGpuUse.GetValueOrDefault(pair.Key)).Select(pair => pair.Key).ToArray())
+        {
+            if (!NativeNodeLimitReached) break;
+            // Drop only the scene instance; retain uploaded geometry and textures for a no-upload return.
+            ReleaseGroundNode(key);
+            GroundNodesReleased++;
+        }
+    }
+
     private void TrimGpuResidency()
     {
         RefreshRecentRegion();
         RefreshTerrainHalo();
+        TrimInactiveGroundNodes();
+        TrimInactiveObjectNodes();
+        RemoveUnusedObjectPools();
         TrimPathPages();
         if (_persistentResidency || _pressureDrivenTerrain) TrimCpuCache();
         long target = GpuRetentionTargetBytes;

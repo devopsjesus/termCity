@@ -48,6 +48,7 @@ public sealed class SiegePresentation
             var enemies = Current.Enemies.ToDictionary(enemy => enemy.Id, enemy =>
                 (X: enemy.PreviousX + (enemy.X - enemy.PreviousX) * fraction,
                  Y: enemy.PreviousY + (enemy.Y - enemy.PreviousY) * fraction,
+                 Height: enemy.PreviousElevation + (enemy.Elevation - enemy.PreviousElevation) * (float)fraction,
                  Distance: enemy.PreviousWalkDistance + (enemy.WalkDistance - enemy.PreviousWalkDistance) * fraction,
                  OrcAttacking: enemy.OrcAttacking,
                  OrcTime: SiegeMotion.OrcAnimationTime(enemy, fraction)));
@@ -61,6 +62,7 @@ public sealed class SiegePresentation
                 {
                     enemy.PreviousX = pose.X;
                     enemy.PreviousY = pose.Y;
+                    enemy.PreviousElevation = pose.Height;
                     enemy.PreviousWalkDistance = pose.Distance;
                     if (pose.OrcAttacking && enemy.OrcAttacking)
                         enemy.PreviousOrcAttackSeconds = pose.OrcTime;

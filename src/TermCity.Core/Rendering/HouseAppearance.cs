@@ -44,8 +44,9 @@ public sealed record HouseAppearance(float Width, float Depth, float Height, flo
         0xb2a273 => 0xc0ae7e, 0x9e875e => 0xad9364, 0x8d6450 => 0xa5775b, _ => 0x7b8985,
     };
 
-    public int PlasterColor => BlockColor(WallColor, 0.96);
-    public int RoofBlockColor => BlockColor(RoofColor, 0.96);
+    // These are shared material keys; surface shading belongs in the texture, not the key.
+    public int PlasterColor => WallColor;
+    public int RoofBlockColor => RoofColor;
     public int RoofBlockShadeColor => BlockColor(RoofColor, 0.86);
 
     private static int BlockColor(int color, double shade)

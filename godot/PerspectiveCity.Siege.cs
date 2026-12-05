@@ -42,7 +42,7 @@ public partial class PerspectiveCity
     private readonly record struct WallGeometryState(Pos Cell, Vector3 Top, System.Numerics.Vector2 Center,
         System.Numerics.Vector2 Tangent, WallMaterial Material, int Upgrade, int Damage, bool Healthy,
         bool Intact, bool Burning, bool Original, bool Tower, bool Gate, bool GateWing, bool Junction,
-        WallDefenseKind Defense, int Facing, float Exterior, float Width, float Depth);
+        WallDefenseKind Defense, int Facing, float Exterior, float Width, float Depth, bool? GateOpen);
     private readonly record struct LadderGeometry(System.Numerics.Vector2 Position, System.Numerics.Vector2 Direction,
         int WallId, float Height);
     private sealed record WallGeometrySnapshot(WallComponent Wall, WallGeometryState State,
@@ -203,7 +203,7 @@ public partial class PerspectiveCity
             WallSnapshotsCapturedLastSync = 0;
             if (settlement is not null)
             {
-                var states = settlement.Walls.Select(wall => (Wall: wall, State: CaptureWallState(settlement, wall))).ToArray();
+                var states = settlement.Walls.Select(wall => (Wall: wall, State: CaptureWallState(settlement, wall, session.Game.Map))).ToArray();
                 bool supportChanged = _wallGeometryTerrainVersion != session.Game.Map.TerrainVersion ||
                     states.Length != _wallGeometrySnapshots.Count ||
                     states.Any(value => !_wallGeometrySnapshots.TryGetValue(value.Wall.Id, out var previous) ||
@@ -219,7 +219,7 @@ public partial class PerspectiveCity
                         snapshots.Add(wall.Id, previous);
                     else
                     {
-                        snapshots.Add(wall.Id, CaptureWallGeometry(settlement, wall, state));
+                        snapshots.Add(wall.Id, CaptureWallGeometry(settlement, wall, state, session.Game.Map));
                         WallSnapshotsCapturedLastSync++;
                     }
                 }
@@ -306,6 +306,8 @@ public partial class PerspectiveCity
         var actors = _actorBatches;
         ActorRigsReusedLastFrame = 0;
         OrcPartsDrawn = OrcsDrawn = 0;
+        ClimbingOrcsDrawn = 0;
+        ClimbingBoneError = 0;
         _siegeActorPickBoxes.Clear();
         EnemiesDrawn = 0;
         RepairCrewDrawn = false;
@@ -322,11 +324,19 @@ public partial class PerspectiveCity
             AnimateAimedWeapons();
             foreach (var goblin in settlement.Enemies)
             {
-                int signature = HashCode.Combine(goblin.Kind, goblin.Tier, goblin.AppearanceSeed, SiegeAnimationEnabled);
+                if (goblin.Health <= 0) continue;
+                int signature = HashCode.Combine(goblin.Kind, goblin.Tier, goblin.AppearanceSeed, SiegeAnimationEnabled,
+                    goblin.IsClimbing, goblin.LadderWallId, goblin.LadderSlot);
                 var endpoint = new Vector3((float)goblin.X, 0, (float)goblin.Y);
-                endpoint.Y = GroundLevel(endpoint);
+                endpoint.Y = EnemyRenderHeight(goblin, endpoint, 1);
                 if (ReuseInvisibleRig(actors, false, goblin.Id, signature, endpoint))
                 {
+                    if (goblin.Kind == SiegeEnemyKind.Orc)
+                    {
+                        OrcsDrawn++;
+                        OrcPartsDrawn += _actorRigs[(false, goblin.Id)].Parts.Count;
+                        if (goblin.IsClimbing) ClimbingOrcsDrawn++;
+                    }
                     EnemiesDrawn++;
                     continue;
                 }
@@ -335,7 +345,7 @@ public partial class PerspectiveCity
                 pose = pose with { Forward = new(-facing.Z.X, -facing.Z.Z) };
                 if (!SiegeAnimationEnabled) pose = pose with { Stride = 0, Bob = 0, Sway = 0, Attack = 0 };
                 var at = new Vector3(pose.Position.X, 0, pose.Position.Y);
-                at.Y = GroundLevel(at);
+                at.Y = EnemyRenderHeight(goblin, at, (float)settlement.InterpolationFraction);
                 BeginActorRig(false, goblin.Id, signature, new(facing, at));
                 DrawEnemy(actors, at, pose, goblin);
                 EndActorRig();
@@ -405,7 +415,7 @@ public partial class PerspectiveCity
                 DrawRepairCrew(actors, settlement, repair);
                 RepairCrewDrawn = true;
             }
-            if (settlement.Enemies.Count == 0 && settlement.UpgradingSection is { } upgrade &&
+            if (!settlement.AssaultUnfinished && settlement.UpgradingSection is { } upgrade &&
                 upgrade.Id != settlement.VisibleRepairingSection?.Id)
             {
                 DrawRepairCrew(actors, settlement, upgrade, masonry: true);
@@ -426,25 +436,34 @@ public partial class PerspectiveCity
         RequestRender();
     }
 
-    private WallGeometryState CaptureWallState(SettlementState settlement, WallComponent wall) =>
-        new(wall.Cell, WallTop(wall), wall.Center, wall.Tangent, wall.Material,
+    private static WallGeometryState CaptureWallState(SettlementState settlement, WallComponent wall, GameMap map) =>
+        new(wall.Cell, new(wall.Center.X, WallDamageLayout.GroundHeight(wall, map) + WallHeight(wall), wall.Center.Y),
+            wall.Center, wall.Tangent, wall.Material,
             WallUpgradeArtwork.VisualStep(settlement, wall), WallDamageLayout.DamageBand(wall),
             wall.Health == wall.MaxHealth, wall.Health > 0, WallDamageLayout.IsBurning(wall), wall.IsOriginal,
             wall.IsTower, wall.IsGate, wall.IsGateWing, wall.JunctionTower, wall.Defense, wall.DefenseFacing,
-            WallDamageLayout.ExteriorSide(wall), WallDamageLayout.Width(wall), WallDamageLayout.Depth(wall));
+            WallDamageLayout.ExteriorSide(wall), WallDamageLayout.Width(wall), WallDamageLayout.Depth(wall), wall.GateOpen);
 
-    private WallGeometrySnapshot CaptureWallGeometry(SettlementState settlement, WallComponent wall, WallGeometryState state)
+    private static WallGeometrySnapshot CaptureWallGeometry(SettlementState settlement, WallComponent wall,
+        WallGeometryState state, GameMap map)
     {
         var ground = wall.IsTower && wall.Health > 0 ? settlement.GroundLadder(wall) : null;
         var ladders = wall.IsTower ? WallDamageLayout.WalkwayLadders(wall).Select(ladder =>
             new LadderGeometry(ladder.Position, ladder.Direction, ladder.Walkway.Id,
-                WallDamageLayout.GroundHeight(ladder.Walkway, _map!) + WallDamageLayout.WalkHeight(ladder.Walkway))).ToArray() : [];
+                WallDamageLayout.GroundHeight(ladder.Walkway, map) + WallDamageLayout.WalkHeight(ladder.Walkway))).ToArray() : [];
         return new(wall, state, ground, ladders);
     }
 
     private static bool SameWallGeometry(WallGeometrySnapshot before, WallGeometrySnapshot after) =>
         ReferenceEquals(before.Wall, after.Wall) && before.State == after.State &&
         before.GroundLadder == after.GroundLadder && before.Ladders.SequenceEqual(after.Ladders);
+
+    private float EnemyRenderHeight(SiegeEnemy enemy, Vector3 point, float fraction) =>
+        !enemy.IsClimbing && enemy.Elevation == 0 && enemy.PreviousElevation == 0
+            ? GroundLevel(point)
+            : TerrainSprite.Elevation(_map!, Math.Clamp((int)point.X, 0, _map!.Width - 1),
+                Math.Clamp((int)point.Z, 0, _map.Height - 1)) +
+                Mathf.Lerp(enemy.PreviousElevation, enemy.Elevation, fraction);
 
     private void DrawEnemy(Dictionary<int, List<Transform3D>> batches, Vector3 ground, SiegeEnemyPose pose, SiegeEnemy goblin)
     {
@@ -453,14 +472,21 @@ public partial class PerspectiveCity
             DrawOrc(batches, ground, pose, goblin);
             return;
         }
+
         float size = (float)goblin.BodyScale;
         float strike = Math.Max(0, pose.Attack), windup = Math.Max(0, -pose.Attack);
         var facing = Basis.LookingAt(new Vector3(pose.Forward.X, 0, pose.Forward.Y), Vector3.Up);
         var body = ground + facing * new Vector3(pose.Sway * size, (pose.Bob + strike * 0.025f) * size, -strike * 0.09f * size);
-        void Part(Vector3 offset, Vector3 scale, int color, float swing = 0)
+        bool climbing = goblin.IsClimbing && TryRenderLadder(goblin.LadderWallId, goblin.LadderSlot, out _);
+        float climbAttachment = 0;
+        if (climbing && TryRenderLadder(goblin.LadderWallId, goblin.LadderSlot, out var climbLink))
+            climbAttachment = Math.Min(Mathf.SmoothStep(0, 1, (ground.Y - climbLink.Bottom.Y) / .3f),
+                1 - ClimbExitBlend(ground.Y, climbLink.Top.Y));
+        if (climbing && !goblin.Definition.IsTroll) body += facing * Vector3.Forward * (.12f * climbAttachment);
+        void Part(Vector3 offset, Vector3 scale, int color, float swing = 0, Basis? local = null)
         {
             var at = body + facing * (offset * size);
-            var basis = facing * new Basis(Vector3.Right, swing);
+            var basis = facing * (local ?? new Basis(Vector3.Right, swing));
             if (_deathActorTransform is { } collapse)
             {
                 at = collapse * at;
@@ -470,7 +496,7 @@ public partial class PerspectiveCity
             var transform = SiegeBox(batches, at, scale * size, tint, orientation: basis);
             CaptureActorPart(tint, transform);
             if (_deathActorTransform is null)
-                _siegeActorPickBoxes.Add((new(basis.Scaled(scale * size), at), goblin.Id, false));
+                _siegeActorPickBoxes.Add((transform, goblin.Id, false));
         }
         if (goblin.Definition.IsTroll)
         {
@@ -499,6 +525,50 @@ public partial class PerspectiveCity
         Part(new(-0.32f, 1.16f, 0), new(0.25f, 0.14f, 0.15f), 0x66834c);
         Part(new(0.32f, 1.16f, 0), new(0.25f, 0.14f, 0.15f), 0x66834c);
         Part(new(0, 1.08f, -0.29f), new(0.24f, 0.17f, 0.2f), 0x718c4e);
+        if (goblin.Kind == SiegeEnemyKind.ArmoredGoblin)
+            DrawArmoredGoblinArmor(Part, strike, goblin.Tier);
+        if (climbing && TryRenderLadder(goblin.LadderWallId, goblin.LadderSlot, out var ladder))
+        {
+            float gripOffset = WallDamageLayout.LadderClimberOffset +
+                Math.Max(0, System.Numerics.Vector3.Dot(Num(ground) - ladder.Bottom, ladder.Outward));
+            var grips = ClimbingPose.Hands(Num(ground), ladder.Bottom, ladder.Outward, .16f * size, gripOffset, .9f * size);
+            Vector3 Local(System.Numerics.Vector3 point) => facing.Inverse() * (GodotVector(point) - body) / size;
+            void Segment(Vector3 a, Vector3 b, float width, int color)
+            {
+                var axis = (b - a).Normalized();
+                var x = axis.Cross(Vector3.Forward).Normalized();
+                Part((a + b) / 2, new(width, a.DistanceTo(b), width), color, local: new Basis(x, axis, x.Cross(axis)));
+            }
+            foreach (int side in new[] { -1, 1 })
+            {
+                var climbGrip = side < 0 ? grips.Left : grips.Right;
+                climbGrip.Y = Math.Min(climbGrip.Y, ladder.Top.Y - WallDamageLayout.LadderRungSpacing);
+                var wrist = new Vector3(side * .35f, .42f, -.08f).Lerp(Local(climbGrip), climbAttachment);
+                var shoulder = new Vector3(side * .35f, .9f, 0);
+                var elbow = GodotVector(ClimbingPose.Elbow(Num(shoulder), Num(wrist), .3f, .3f, new(side, 0, .2f)));
+                Segment(shoulder, elbow, .15f, 0x66834c);
+                Segment(elbow, wrist, .13f, 0x66834c);
+                Part(wrist, new(.13f, .10f, .12f), 0x718c4e);
+                var footWorld = Num(ground - GodotVector(ladder.Outward) * (gripOffset - .12f) +
+                    facing.X * (side * .15f * size));
+                float shoulderRung = MathF.Round(.9f * size / WallDamageLayout.LadderRungSpacing) *
+                    WallDamageLayout.LadderRungSpacing;
+                footWorld.Y = Math.Min((side < 0 ? grips.Left.Y : grips.Right.Y) - shoulderRung + .4f, ladder.Top.Y);
+                var foot = new Vector3(side * .15f, .03f, 0).Lerp(Local(footWorld), climbAttachment);
+                var hip = new Vector3(side * .15f, .37f, 0);
+                var knee = GodotVector(ClimbingPose.Elbow(Num(hip), Num(foot), .18f, .18f, new(side * .2f, 0, -1)));
+                Segment(hip, knee, .18f, 0x443d32);
+                Segment(knee, foot, .16f, 0x443d32);
+                Part(foot, new(.2f, .06f, .25f), 0x443d32);
+                Part(new(side * .13f, 1.18f, -.24f), new(.09f, .07f, .04f), 0xd9d49b);
+                Part(new(side * .13f, 1.18f, -.265f), new(.04f, .05f, .03f), 0x231e14);
+            }
+            if (goblin.Tier > 1) Part(new(0, 1.39f, 0), new(.56f, .15f, .52f), 0x586b71);
+            var stowedWeapon = new Vector3(.46f, .95f, -.08f).Lerp(new(.2f, 1.05f, .32f), climbAttachment);
+            Part(stowedWeapon, new(.09f, 1.3f, .09f), 0xa4a599);
+            Part(stowedWeapon + Vector3.Up * .67f, new(.28f, .18f, .12f), 0x586b71);
+            return;
+        }
         for (int side = -1; side <= 1; side += 2)
         {
             Part(new(side * 0.13f, 1.18f, -0.24f), new(0.09f, 0.07f, 0.04f), 0xd9d49b);
@@ -623,10 +693,7 @@ public partial class PerspectiveCity
         }
     }
 
-    private float GroundLevel(Vector3 point) => _map is { } map && map.InBounds((int)point.X, (int)point.Z)
-        ? map.Footbridges.FirstOrDefault(bridge => bridge.Complete &&
-            bridge.Cells().Contains(new((int)point.X, (int)point.Z)))?.DeckHeight(map) ??
-                TerrainSprite.Elevation(map, (int)point.X, (int)point.Z) : 0;
+    private float GroundLevel(Vector3 point) => NaturalActorGround(point);
 
     private static Transform3D SiegeBox(Dictionary<int, List<Transform3D>> batches, Vector3 at, Vector3 size, int color,
         float angle = 0, Basis? orientation = null)
@@ -693,8 +760,12 @@ public partial class PerspectiveCity
             if (PalisadeArtwork.IsTexturedColor(color)) TimberWallPartsDrawn++;
             var center = origin + basis * new Vector3(fragment.Center.X, fragment.Center.Y, fragment.Center.Z);
             var localSize = new Vector3(fragment.Size.X, fragment.Size.Y, fragment.Size.Z);
-            var transform = SiegeBox(wall.IsOriginal ? batches : _extensionWallBatches, center, localSize, color, orientation: basis);
-            RecordWallTop(transform, color, !wall.IsOriginal);
+            // A founding gate's deck overlaps the ends of the adjacent catwalks.
+            // Give their shared plane one owner, just like a gate inserted in an extension.
+            bool clipTop = !wall.IsOriginal || wall.IsGate && fragment.Kind == WallFragmentKind.Body &&
+                Math.Abs(fragment.Center.Y + fragment.Size.Y / 2 - WallDamageLayout.WalkHeight(wall)) < .0001f;
+            var transform = SiegeBox(clipTop ? _extensionWallBatches : batches, center, localSize, color, orientation: basis);
+            RecordWallTop(transform, color, clipTop);
             highlight.Add(transform);
             var worldSize = basis.X.Abs() * localSize.X + basis.Y.Abs() * localSize.Y + basis.Z.Abs() * localSize.Z;
             _siegePickTransforms[_siegePickBoxes.Count] = transform;

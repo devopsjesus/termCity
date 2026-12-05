@@ -10,10 +10,11 @@ public partial class PerspectiveCity
     private readonly List<Pos> _riverSiteCandidates = [];
     private readonly List<Pos> _riverSites = [];
     private MultiMesh? _riverInstances;
+    private readonly SphereMesh _riverActivityMesh = new() { Radius = .5f, Height = 1, RadialSegments = 12, Rings = 6 };
     private readonly StandardMaterial3D _riverMaterial = new()
     {
-        ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-        VertexColorUseAsAlbedo = true
+        VertexColorUseAsAlbedo = true,
+        Roughness = .45f
     };
     internal IReadOnlyList<Pos> RiverActivitySites => _riverSites;
     internal int RiverFishDrawn { get; private set; }
@@ -25,7 +26,7 @@ public partial class PerspectiveCity
         {
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
             UseColors = true,
-            Mesh = _cube,
+            Mesh = _riverActivityMesh,
             InstanceCount = RiverSiteLimit * 12,
             VisibleInstanceCount = 0
         };
@@ -87,8 +88,8 @@ public partial class PerspectiveCity
                     var position = center + direction * ((leap - 0.5f) * 0.32f) +
                         Vector3.Up * (4 * leap * (1 - leap) * 0.55f);
                     var basis = Basis.LookingAt(direction + Vector3.Up * ((0.5f - leap) * 2), Vector3.Up);
-                    Cube(position, new(0.13f, 0.13f, 0.32f), new Color("#8d9d86"), basis);
-                    Cube(position + basis.Z * 0.20f, new(0.19f, 0.05f, 0.10f), new Color("#647c74"), basis);
+                    RoundedPart(position, new(0.13f, 0.13f, 0.32f), new Color("#8d9d86"), basis);
+                    RoundedPart(position + basis.Z * 0.20f, new(0.19f, 0.05f, 0.10f), new Color("#647c74"), basis);
                     RiverFishDrawn++;
                 }
                 else
@@ -101,9 +102,9 @@ public partial class PerspectiveCity
                         float angle = drop * Mathf.Tau / 6;
                         var offset = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * radius;
                         float size = 0.075f * (1 - splash * 0.6f);
-                        Cube(center + offset, new(size, 0.022f, size), new Color("#579ab0"), Basis.Identity);
+                        RoundedPart(center + offset, new(size, 0.022f, size), new Color("#579ab0"), Basis.Identity);
                         if (splash < 0.65f && drop % 2 == 0)
-                            Cube(center + offset * 0.7f + Vector3.Up * (Mathf.Sin(splash * Mathf.Pi) * 0.22f),
+                            RoundedPart(center + offset * 0.7f + Vector3.Up * (Mathf.Sin(splash * Mathf.Pi) * 0.22f),
                                 new(0.055f, 0.09f, 0.055f), new Color("#78afbc"), Basis.Identity);
                     }
                     RiverSplashesDrawn++;
@@ -111,7 +112,7 @@ public partial class PerspectiveCity
             }
         instances.VisibleInstanceCount = count;
 
-        void Cube(Vector3 position, Vector3 size, Color color, Basis basis)
+        void RoundedPart(Vector3 position, Vector3 size, Color color, Basis basis)
         {
             instances.SetInstanceTransform(count, new(basis * Basis.FromScale(size), position));
             instances.SetInstanceColor(count++, color);

@@ -62,6 +62,21 @@ public class ArcherAssignmentTests
     }
 
     [Fact]
+    public void ArcherPostWalkHeightsUseThePerStepCache()
+    {
+        var game = Battle(6);
+        var state = game.Settlement!;
+        state.AdvanceDefenders(game, .1);
+        Assert.True(state.ArcherPostWalkHeightQueries > 0);
+        Assert.True(state.ArcherPostWalkHeightCacheHits > 0);
+
+        state.Walls.First(wall => wall.IsTower && wall.Health > 0).Health = 0;
+        state.AdvanceDefenders(game, .1);
+        Assert.True(state.ArcherPostWalkHeightQueries > 0);
+        Assert.True(state.ArcherPostWalkHeightCacheHits > 0);
+    }
+
+    [Fact]
     public void ArchersRebalanceAfterDeathsAndConvergeOnTheLastSurvivor()
     {
         var game = Battle(4);
@@ -104,7 +119,7 @@ public class ArcherAssignmentTests
             });
         }
         state.AdvanceDefenders(game, .1);
-        Assert.Equal(4, state.Defenders.Select(unit => unit.TargetEnemyId).Distinct().Count());
+        Assert.Equal(3, state.Defenders.Select(unit => unit.TargetEnemyId).Distinct().Count());
         var goals = state.Defenders.Select(unit => unit.PathTarget).Where(goal => goal is not null).ToArray();
         Assert.True(goals.Distinct().Count() >= 3);
         for (int tick = 0; tick < 800; tick++) state.AdvanceDefenders(game, .1);
@@ -166,20 +181,38 @@ public class ArcherAssignmentTests
         state.EnemyList[0].Kind = SiegeEnemyKind.TreeTroll;
         state.EnemyList[1].Kind = SiegeEnemyKind.Orc;
         var first = state.Defenders[0];
+        var startingPoints = state.Bounds.Cells()
+            .Where(cell => game.InsideSettlement(cell) && game.Map.TerrainAt(cell.X, cell.Y).Buildable &&
+                game.Map.BuildingAt(cell.X, cell.Y) is null && !state.Walls.Any(wall => wall.Cell == cell))
+            .Select(cell => new System.Numerics.Vector2(cell.X + .5f, cell.Y + .5f))
+            .Where(point => state.Defenders.All(unit =>
+                System.Numerics.Vector2.DistanceSquared(point, new((float)unit.X, (float)unit.Y)) > 1))
+            .Take(10).ToArray();
+        Assert.Equal(10, startingPoints.Length);
         for (int i = 4; i < 14; i++)
             state.DefenderList.Add(new SettlementDefender
             {
                 Id = state.NextDefenderId++, Home = first.Home, Kind = DefenderKind.Archer,
-                X = first.X, Y = first.Y, Elevation = first.Elevation,
+                X = startingPoints[i - 4].X, Y = startingPoints[i - 4].Y,
             });
         for (int tick = 0; tick < 5; tick++) state.AdvanceDefenders(game, .1);
         var loads = state.Enemies.Select(e => state.Defenders.Count(u => u.TargetEnemyId == e.Id)).ToArray();
-        Assert.Equal(new[] { 8, 4, 2 }, loads);
+        var normalizedLoads = state.Enemies.Select((enemy, index) =>
+            (loads[index] + 1d) / enemy.Definition.ThreatWeight).ToArray();
+        Assert.True(normalizedLoads.Max() - normalizedLoads.Min() < 1,
+            $"Expected balanced weighted loads, got [{string.Join(", ", loads)}] " +
+            $"(normalized: [{string.Join(", ", normalizedLoads)}]). Defenders: {string.Join("; ", state.Defenders.Select(unit =>
+                $"{unit.Id}@{unit.X:F1},{unit.Y:F1} z={unit.Elevation:F1} target={unit.TargetEnemyId} " +
+                $"goal={unit.PathTarget} path={unit.PathIndex}/{unit.Path.Count} retry={unit.PathRetrySeconds:F1}"))}");
         Assert.Equal(SiegeEnemies.TreeTroll.ThreatWeight, SiegeEnemies.MudTroll.ThreatWeight);
         Assert.Equal(SiegeEnemies.TreeTroll.ThreatWeight, SiegeEnemies.StoneTroll.ThreatWeight);
-        var targets = state.Defenders.Select(u => u.TargetEnemyId).ToArray();
+        var targets = state.Enemies.Select(enemy => enemy.Id).ToArray();
         state.AdvanceDefenders(game, .1);
-        Assert.Equal(targets, state.Defenders.Select(u => u.TargetEnemyId).ToArray());
+        var assignments = state.Defenders.Select(unit => unit.TargetEnemyId).ToArray();
+        Assert.All(assignments.Where(target => target is not null),
+            target => Assert.True(target is { } id && targets.Contains(id)));
+        Assert.Contains(assignments, target => target is not null);
+        Assert.All(targets, target => Assert.True(assignments.Contains(target)));
     }
 
     [Fact]

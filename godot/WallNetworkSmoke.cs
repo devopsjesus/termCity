@@ -48,6 +48,22 @@ internal static class WallNetworkSmoke
             var result = game.BuildWallRun(a, b, gate);
             Require(result.Success, result.Message);
         }
+        var foundingGate = state.Walls.Single(w => w.IsGate);
+        session.SetZoom(0);
+        session.CenterOn(foundingGate.Cell);
+        var gateCenter = new Vector2(foundingGate.Center.X, foundingGate.Center.Y);
+        SyncAt(gateCenter);
+        await Frames(host);
+        var gateTop = view.WallTopGeometry.ToArray();
+        Require(gateTop.Length > 0 && view.WallTopWindingCorrect,
+            "The founding gate must use the clipped deck mesh even without wall extensions.");
+        int gateBuilds = view.SiegeGeometryBuilds;
+        SyncAt(gateCenter + new Vector2(.45f, .3f));
+        await Frames(host);
+        Require(view.SiegeGeometryBuilds == gateBuilds && gateTop.SequenceEqual(view.WallTopGeometry),
+            "Fractional panning must retain the gate deck geometry.");
+        Capture(view, capture is null ? null : Path.ChangeExtension(capture, ".founding-gate-pan.png"));
+        GD.Print("TERMCITY_FOUNDING_GATE_PAN_OK");
         Build(new(20.5f, 25.5f), new(35.5f, 35.5f));
         Build(new(35.5f, 35.5f), new(20.5f, 45.5f));
         Build(new(20.5f, 45.5f), new(5.5f, 35.5f));

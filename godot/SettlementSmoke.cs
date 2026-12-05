@@ -34,13 +34,22 @@ internal static class SettlementSmoke
         session.CenterOn(new(proposed.X + proposed.Width / 2, proposed.Y + proposed.Height / 2));
         await Frames(host);
         var previewView = host.Map.Perspective!;
+        // The default azimuth occludes this corner behind foreground terrain.
+        previewView.Rotate(180);
         session.BeginSettlementPlacement();
         await Frames(host);
         session.CenterOn(firstCorner);
         await Frames(host);
-        ClickWorld(host, firstCorner);
+        int beforeCornerReset = game.Money;
+        ClickWorld(host, firstCorner.Offset(-1, -1));
         Require(game.Settlement is null && session.SettlementToolActive,
             "The first real mouse click must anchor the enclosure without purchasing it.");
+        host._Input(new InputEventKey { Keycode = Key.Escape, PhysicalKeycode = Key.Escape, Pressed = true });
+        await Frames(host);
+        Require(session.SettlementToolActive && session.Preview?.Area.Area == 1 &&
+            session.Selection is null && session.Anchor is null && game.Money == beforeCornerReset,
+            "Escape after the first real corner must clear selection and keep an unpaid first-corner tool.");
+        ClickWorld(host, firstCorner);
         session.CenterOn(lastCorner);
         await Frames(host);
         int previewBuilds = previewView.GeometryBuilds;
@@ -62,6 +71,8 @@ internal static class SettlementSmoke
         session.SelectPrompt(0);
         game = session.Game;
         Require(game.Settlement is null, "Paused undo must remove the entire enclosure and starter buildings.");
+        previewView.Rotate(-180);
+        await Frames(host);
         SettlementDebugSetup.Apply(game, siege: true);
         session.ClosePrompt();
         game.Paused = true;
@@ -398,9 +409,12 @@ internal static class SettlementSmoke
 
     private static void ClickWorld(Main host, Pos cell)
     {
-        host.Map.Perspective!.Sync(host.Session, host.Map.Size);
-        var point = host.Map.Perspective.ScreenPoint(new(cell.X + 0.5f,
-            TerrainSprite.Elevation(host.Session.Game.Map, cell.X, cell.Y), cell.Y + 0.5f));
+        var view = host.Map.Perspective!;
+        view.Sync(host.Session, host.Map.Size);
+        float height = view.RenderedGroundHeight(host.Session.Game.Map, cell.X + 0.5f, cell.Y + 0.5f);
+        var world = new Vector3(cell.X + 0.5f,
+            height, cell.Y + 0.5f);
+        var point = view.ScreenPoint(world);
         Require(new Rect2(Vector2.Zero, host.Map.Size).HasPoint(point),
             $"Enclosure corner {cell} must be on screen: point={point}, panel={host.Map.Size}, camera={host.Session.CameraX},{host.Session.CameraY}.");
         host.Map.EmitSignal(Control.SignalName.GuiInput,
@@ -416,6 +430,23 @@ internal static class SettlementSmoke
             yield return child;
             foreach (var descendant in Descendants(child)) yield return descendant;
         }
+    }
+
+    internal static async Task FocusWindow(Main host)
+    {
+        if (DisplayServer.GetName() == "headless") return;
+        var window = host.GetWindow();
+        window.GrabFocus();
+        var timeout = System.Diagnostics.Stopwatch.StartNew();
+        if (!window.HasFocus()) GD.Print("TERMCITY_NATIVE_FOCUS_WAIT click the diagnostic window; waiting up to 300 seconds.");
+        while (!window.HasFocus())
+        {
+            Require(timeout.Elapsed.TotalSeconds < 300,
+                $"The native diagnostic window did not receive focus: {host.HeroDiagnosticStatus}");
+            await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+        await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+        await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
     }
 
     internal static async Task Frames(Main host)

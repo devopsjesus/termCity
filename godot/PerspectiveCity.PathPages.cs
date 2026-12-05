@@ -124,9 +124,19 @@ public partial class PerspectiveCity
                         _wantedPathOwners[key] = hash;
                     }
             }
+        var natural = TerrainSprite.CaptureNaturalSurface(map);
         foreach (var key in _wantedPathOwners.Keys.ToArray())
         {
             ulong hash = _wantedPathOwners[key];
+            int left = Math.Max(0, key.X * PathOwnerCells), back = Math.Max(0, key.Y * PathOwnerCells);
+            int right = Math.Min(map.Width, (key.X + 1) * PathOwnerCells);
+            int front = Math.Min(map.Height, (key.Y + 1) * PathOwnerCells);
+            if (right > left && front > back)
+            {
+                ulong stamp = natural.DependencyStamp(new(left, back, right - left, front - back));
+                HashGroundValue(ref hash, unchecked((int)stamp));
+                HashGroundValue(ref hash, unchecked((int)(stamp >> 32)));
+            }
             HashGroundValue(ref hash, (int)TerrainTreatment);
             HashGroundValue(ref hash, (int)DepthTreatment);
             HashGroundValue(ref hash, RoadRenderingEnabled ? 1 : 0);
@@ -144,7 +154,7 @@ public partial class PerspectiveCity
         {
             var source = CapturePathSource(map, view) ?? new PathSurfaceSource(view,
                 TerrainSprite.MaximumHillFor(map), _pathElevations ??= TerrainSprite.CaptureElevations(map),
-                new Dictionary<int, Vector3[]>());
+                new Dictionary<int, Vector3[]>(), TerrainSprite.CaptureNaturalSurface(map), _roadLayout?.ForkForMap(map));
             source = source with { Owners = dirty.Keys.ToHashSet() };
             var context = new PathMeshContext(map, map.NavigationVersion, map.TerrainVersion, view,
                 (int)TerrainTreatment, (int)DepthTreatment, RoadRenderingEnabled);

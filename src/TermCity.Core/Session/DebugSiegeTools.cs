@@ -44,7 +44,8 @@ public sealed partial class GameSession
             {
                 var preset = SettlementDebugSetup.Create(Game.Config, siege: true,
                     gateSide: Game.Settlement?.GateSide ?? BaileyGateSide.Bottom, wallWidth: wallWidth, wallHeight: wallHeight,
-                    content: Game.Map.Content, startingDate: StartAtCurrentWeek ? DateTime.Now : null);
+                    content: Game.Map.Content, startingDate: StartAtCurrentWeek ? DateTime.Now : null,
+                    returningScout: Game.Config.CaveScouting);
                 fresh = preset.Game;
                 target = preset.Target;
                 regeneratedMaps = preset.RegeneratedMaps;
@@ -61,11 +62,12 @@ public sealed partial class GameSession
             _initialCameraTarget = target;
             HasCursor = false;
             GuideVisible = false;
+            string opening = fresh.Config.CaveScouting ? "a returning scout (paused)." : "the first goblin wave.";
             SetMessage($"Debug siege restarted: {fresh.Settlement!.Bounds.Width}x{fresh.Settlement.Bounds.Height} bailey, " +
-                "100 residents and the first goblin wave." +
+                $"{(fresh.Config.HallMaterialEconomy ? $"{fresh.Workers} hall workers" : "100 residents")} and {opening}" +
                 (regeneratedMaps > 0 ? $" Regenerated {regeneratedMaps} map(s); seed {fresh.Config.Seed}." : ""),
                 MessageKind.Success);
-            SiegeWaveStarted?.Invoke();
+            if (fresh.Settlement.WaveNumber > 0) SiegeWaveStarted?.Invoke();
         });
     }
 }

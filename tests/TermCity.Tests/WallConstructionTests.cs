@@ -66,6 +66,46 @@ public class WallConstructionTests
     }
 
     [Fact]
+    public void ShortDrawnJoinsKeepTowerSeparationWithoutLeavingWallGapsOrChangingSavedTowers()
+    {
+        var game = Founded();
+        Build(game, new(40.5f, 60.5f), new(20.5f, 60.5f));
+        Build(game, new(20.5f, 60.5f), new(20.5f, 45.5f));
+        var state = game.Settlement!;
+        var tower = Assert.Single(state.Walls, wall => wall.IsTower && !wall.IsOriginal);
+        var start = tower.Center + new Vector2(0, -5);
+        var end = start + new Vector2(-10, 0);
+        var plan = game.PlanWallRun(start, end);
+        Assert.True(plan.Valid, plan.Error);
+        Assert.DoesNotContain(plan.Towers, point => Vector2.Distance(point, tower.Center) < WorldScale.MinimumTowerSeparation);
+        var previousTowers = state.Walls.Where(wall => wall.IsTower).Select(wall => (wall.Id, wall.Center)).ToArray();
+        Build(game, start, end);
+        Assert.All(previousTowers, previous => Assert.Contains(state.Walls,
+            wall => wall.Id == previous.Id && wall.IsTower && wall.Center == previous.Center));
+        Assert.False(state.CanWalk(start + new Vector2(-5, -1), start + new Vector2(-5, 1)));
+        var restored = SaveGameStore.Deserialize(SaveGameStore.Serialize(game));
+        Assert.Equal(state.Walls.Where(wall => wall.IsTower).Select(wall => (wall.Id, wall.Center)),
+            restored.Settlement!.Walls.Where(wall => wall.IsTower).Select(wall => (wall.Id, wall.Center)));
+        Assert.False(restored.Settlement.CanWalk(start + new Vector2(-5, -1), start + new Vector2(-5, 1)));
+    }
+
+    [Fact]
+    public void AutomaticJunctionTowerLeavesRoomAtTheActualGateSpan()
+    {
+        var game = Founded();
+        var gate = game.PlanGate(new(20.5f, 60.5f), 0);
+        Assert.True(gate.Valid, gate.Error);
+        Build(game, gate.Start, gate.End, gate: true);
+        var bend = new Vector2(25.5f, 60.5f);
+        Build(game, gate.End, bend);
+        var plan = game.PlanWallRun(bend, bend - new Vector2(0, 15));
+        Assert.True(plan.Valid, plan.Error);
+        Assert.DoesNotContain(plan.Towers, point => Vector2.DistanceSquared(point, bend) < .01f);
+        Build(game, plan.Start, plan.End);
+        Assert.False(game.Settlement!.CanWalk(bend + new Vector2(-1, -5), bend + new Vector2(1, -5)));
+    }
+
+    [Fact]
     public void ShortWallPurchasePreservesUnchangedCityGeometryAndRoadCaches()
     {
         var game = Founded();

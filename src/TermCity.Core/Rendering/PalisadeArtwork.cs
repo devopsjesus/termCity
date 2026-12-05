@@ -48,12 +48,12 @@ public static class PalisadeArtwork
             {
                 int across = (rgb == BraceColor ? y : x) / 4;
                 int down = (rgb == BraceColor ? x : y) / 4;
-                double shade = 0.76 + CellHash.Pick(across, rgb, 7) * 0.03;
+                double shade = 0.56 + CellHash.Pick(across, rgb, 7) * 0.06;
                 int scarStart = CellHash.Pick(across + 13, rgb, 6);
-                if (down >= scarStart && down <= scarStart + 2) shade -= 0.10;
+                if (down >= scarStart && down <= scarStart + 2) shade -= 0.14;
                 int knotX = CellHash.Pick(rgb, 17, 5) + 1, knotY = CellHash.Pick(rgb, 41, 5) + 1;
                 int dx = across - knotX, dy = down - knotY;
-                if (dx * dx * 2 + dy * dy < 5) shade -= 0.08;
+                if (dx * dx * 2 + dy * dy < 5) shade -= 0.10;
                 if (rgb is CutColor or CutShadeColor)
                     shade = 0.78 + CellHash.Pick(across / 2 + rgb, down / 2, 5) * 0.04;
                 var patch = color.Scale(shade);
@@ -67,7 +67,8 @@ public static class PalisadeArtwork
     }
 
     private static void AppendLog(List<PalisadePart> parts, float x, float z, float sx, float sz,
-        int index, int side, bool alongX, int seed, float verticalScale = 1, bool flatTop = false, bool grounded = false)
+        int index, int side, bool alongX, int seed, float verticalScale = 1, bool flatTop = false, bool grounded = false,
+        bool relief = false)
     {
         int face = side + (alongX ? 0 : 7);
         int Pick(int salt, int count) => CellHash.Pick(index + seed, face + salt, count);
@@ -81,6 +82,22 @@ public static class PalisadeArtwork
         float height = 0.70f + Pick(11, 25) * 0.005f;
         int crown = Pick(47, 5);
         void Add(float u, float bottom, float v, float du, float top, float dv, int rgb)
+        {
+            if (relief && IsBarkColor(rgb))
+            {
+                int bands = Math.Max(1, (int)MathF.Ceiling((top - bottom) / .16f));
+                for (int band = 0; band < bands; band++)
+                {
+                    float lower = bottom + (top - bottom) * band / bands;
+                    float upper = bottom + (top - bottom) * (band + 1) / bands;
+                    float depth = dv * (.84f + Pick(101 + band * 7, 7) * .026f);
+                    Piece(u, lower, v, du, upper, depth, rgb);
+                }
+                return;
+            }
+            Piece(u, bottom, v, du, top, dv, rgb);
+        }
+        void Piece(float u, float bottom, float v, float du, float top, float dv, int rgb)
         {
             var center = alongX ? new Vector3(x + u, (bottom + top) / 2 * verticalScale, z + side * v)
                 : new Vector3(x + side * v, (bottom + top) / 2 * verticalScale, z + u);
@@ -209,7 +226,8 @@ public static class PalisadeArtwork
             }
             else
             {
-                bool alongX = !wall.IsTower || fragment.Size.X >= fragment.Size.Z;
+                bool alongX = wall.IsGate && wall.GateOpen == true && fragment.Kind == WallFragmentKind.Door
+                    ? false : !wall.IsTower || fragment.Size.X >= fragment.Size.Z;
                 float coordinate = alongX ? fragment.Center.Z : fragment.Center.X;
                 int inside = wall.IsTower ? coordinate < 0 ? 1 : -1 : -(int)WallDamageLayout.ExteriorSide(wall);
                 PanelAt(Vector3.Zero, alongX ? fragment.Size.X : fragment.Size.Z,
@@ -219,31 +237,57 @@ public static class PalisadeArtwork
         return result;
     }
 
-    public static IReadOnlyList<PalisadePart> Parts(float width, float depth, int seed = 0)
+    public static IReadOnlyList<PalisadePart> Parts(float width, float depth, int seed = 0, float gateWidth = 0,
+        bool sideGates = false)
     {
         if (!float.IsFinite(width) || width < 0.4f) throw new ArgumentOutOfRangeException(nameof(width));
         if (!float.IsFinite(depth) || depth < 0.4f) throw new ArgumentOutOfRangeException(nameof(depth));
         const float thickness = 0.18f;
+        if (sideGates && gateWidth > 0) depth = Math.Max(depth, gateWidth + thickness);
         var parts = new List<PalisadePart>();
         void Log(float x, float z, float sx, float sz, int index, int side, bool alongX) =>
-            AppendLog(parts, x, z, sx, sz, index, side, alongX, seed);
+            AppendLog(parts, x, z, sx, sz, index, side, alongX, seed, relief: true);
         int frontCount = (int)Math.Ceiling((width + thickness) / thickness);
         float frontPitch = (width + thickness) / frontCount;
         for (int i = 0; i < frontCount; i++)
             foreach (int side in new[] { -1, 1 })
-                Log((i - (frontCount - 1) / 2f) * frontPitch, side * depth / 2,
+            {
+                float x = (i - (frontCount - 1) / 2f) * frontPitch;
+                if (!sideGates && gateWidth > 0 && Math.Abs(x) - frontPitch / 2 < gateWidth / 2) continue;
+                Log(x, side * depth / 2,
                     frontPitch - 0.008f, thickness, i, side, true);
+            }
         int sideCount = (int)Math.Ceiling((depth - thickness) / thickness);
         float sidePitch = (depth - thickness) / sideCount;
         for (int i = 0; i < sideCount; i++)
             foreach (int side in new[] { -1, 1 })
-                Log(side * width / 2, (i - (sideCount - 1) / 2f) * sidePitch,
+            {
+                float z = (i - (sideCount - 1) / 2f) * sidePitch;
+                if (sideGates && gateWidth > 0 && Math.Abs(z) - sidePitch / 2 < gateWidth / 2) continue;
+                Log(side * width / 2, z,
                     thickness, sidePitch - 0.008f, i, side, false);
+            }
         foreach (float y in new[] { 0.26f, 0.60f })
             foreach (int side in new[] { -1, 1 })
             {
-                parts.Add(new(new(0, y, side * (depth / 2 - 0.11f)), new(width - 0.27f, 0.065f, 0.05f), BraceColor));
-                parts.Add(new(new(side * (width / 2 - 0.11f), y, 0), new(0.05f, 0.065f, depth - thickness), BraceColor));
+                if (!sideGates && gateWidth > 0)
+                {
+                    float span = (width - .27f - gateWidth) / 2;
+                    foreach (int end in new[] { -1, 1 })
+                        parts.Add(new(new(end * (gateWidth + span) / 2, y, side * (depth / 2 - .11f)),
+                            new(span, .065f, .05f), BraceColor));
+                }
+                else parts.Add(new(new(0, y, side * (depth / 2 - (sideGates ? .035f : .11f))),
+                    new(width - 0.27f, 0.065f, 0.05f), BraceColor));
+                if (sideGates && gateWidth > 0)
+                {
+                    float span = (depth - thickness - gateWidth) / 2;
+                    if (span > 0)
+                        foreach (int end in new[] { -1, 1 })
+                            parts.Add(new(new(side * (width / 2 - .11f), y, end * (gateWidth + span) / 2),
+                                new(.05f, .065f, span), BraceColor));
+                }
+                else parts.Add(new(new(side * (width / 2 - 0.11f), y, 0), new(0.05f, 0.065f, depth - thickness), BraceColor));
             }
         return parts;
     }
