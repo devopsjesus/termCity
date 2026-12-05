@@ -20,7 +20,7 @@ public partial class Main : Control
     private double _hudElapsed;
 
     private bool _started;
-    private readonly CancellationTokenSource _debugStartupCancellation = new();
+    private readonly CancellationTokenSource _startupCancellation = new();
 
     public override async void _Ready()
     {
@@ -52,6 +52,19 @@ public partial class Main : Control
                 GetWindow().ContentScaleSize = new Vector2I(1200, 720);
                 GetWindow().ContentScaleMode = Window.ContentScaleModeEnum.CanvasItems;
             }
+            var cancellation = _startupCancellation.Token;
+            var font = _options.DumpMap ? null : LoadBundledFont();
+            StartupScreen? loading = null;
+            if (font is not null && DisplayServer.GetName() != "headless")
+            {
+                loading = new StartupScreen(font);
+                AddChild(loading);
+                loading.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+                loading.SetStatus(_options.DebugSettlement || _options.DebugSiege
+                    ? "Generating terrain and finding a bailey site..." : "Generating terrain...");
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                cancellation.ThrowIfCancellationRequested();
+            }
             DateTime? startingDate = !_options.SmokeTest && !_options.DumpMap ? DateTime.Now : null;
             CityGame game;
             DebugStarterSetup? starter = null;
@@ -59,23 +72,21 @@ public partial class Main : Control
             int regeneratedMaps = 0;
             if (_options.HeroPlayground && !_options.Load)
             {
-                game = _options.QuaterniusHouseTrial ? HeroPlayground.CreateQuaterniusHouseTrial(
+                game = await Task.Run(() => _options.QuaterniusHouseTrial ? HeroPlayground.CreateQuaterniusHouseTrial(
                     _options.Config.Seed, _options.QuaterniusHousePopulated)
                     : _options.HeroPerformanceTest
-                    ? (await Task.Run(() => SettlementDebugSetup.Create(_options.Config, true))).Game
+                    ? SettlementDebugSetup.Create(_options.Config, true, cancellationToken: cancellation).Game
                     : _options.HeroLadderSmokeTest ? HeroPlayground.CreateLadderCourse(_options.Config.Seed)
-                    : HeroPlayground.Create(_options.Config.Seed);
+                    : HeroPlayground.Create(_options.Config.Seed), cancellation);
                 settlementFocus = new((int)game.Hero!.X, (int)game.Hero.Z);
             }
             else if (_options.DebugSettlement || _options.DebugSiege)
             {
-                var cancellation = _debugStartupCancellation.Token;
-                string title = GetWindow().Title;
-                GetWindow().Title = "TermCity - generating a map for the debug settlement";
                 var preset = await Task.Run(() => SettlementDebugSetup.Create(_options.Config, _options.DebugSiege,
-                    BaileyGateSide.Bottom, startingDate: startingDate, cancellationToken: cancellation), cancellation);
-                if (cancellation.IsCancellationRequested) return;
-                GetWindow().Title = title;
+                    BaileyGateSide.Bottom, startingDate: startingDate, cancellationToken: cancellation,
+                    returningScout: _options.DebugSiege && !_options.CameraPerformanceTest && !_options.MinimapTraversalTest),
+                    cancellation);
+                cancellation.ThrowIfCancellationRequested();
                 game = preset.Game;
                 settlementFocus = preset.Target;
                 regeneratedMaps = preset.RegeneratedMaps;
@@ -85,10 +96,14 @@ public partial class Main : Control
             }
             else
             {
-                game = CityGame.New(_options.Config, startingDate: startingDate);
-                game.Paused = true;
-                starter = _options.DebugStarter ? DebugStarterSetup.Apply(game) : null;
+                (game, starter) = await Task.Run(() =>
+                {
+                    var fresh = CityGame.New(_options.Config, startingDate: startingDate);
+                    fresh.Paused = true;
+                    return (fresh, _options.DebugStarter ? DebugStarterSetup.Apply(fresh) : null);
+                }, cancellation);
             }
+            cancellation.ThrowIfCancellationRequested();
             if (_options.TerrainPerformanceTreatment is { } terrainTreatment)
             {
                 game.Map.SetPreviewElevationProfile(TerrainStudyFixture.Profile(terrainTreatment));
@@ -118,6 +133,12 @@ public partial class Main : Control
                 Session.SetMessage($"Generated a suitable {SettlementDebugSetup.DefaultWallSize}x" +
                     $"{SettlementDebugSetup.DefaultWallSize} debug settlement after regenerating " +
                     $"{regeneratedMaps} map(s). Map seed: {game.Config.Seed}.");
+            if (_options.Load && loading is not null)
+            {
+                loading.SetStatus("Reading saved settlement...");
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                cancellation.ThrowIfCancellationRequested();
+            }
             if (_options.Load && !Session.LoadFrom(_options.LoadPath ?? savePath))
             {
                 throw new IOException(Session.Message);
@@ -139,16 +160,21 @@ public partial class Main : Control
                 GetTree().Quit();
                 return;
             }
+            if (loading is not null)
+            {
+                loading.SetStatus("Preparing the map...");
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                cancellation.ThrowIfCancellationRequested();
+            }
             LoadPreferences();
             ApplyFontSize();
 #if DEBUG
             if (!_options.SmokeTest && !_options.QuaterniusHouseTrial && DisplayServer.GetName() != "headless")
                 GetWindow().Mode = Window.ModeEnum.Maximized;
 #endif
-            var font = LoadBundledFont();
             Map = new TerminalMap
             {
-                Session = Session, CellFont = font,
+                Session = Session, CellFont = font!,
                 DepthStudyTreatment = _options.DepthPerformanceBaseline ? DepthTreatment.Baseline : DepthStudyArtwork.DefaultTreatment,
                 TerrainStudyTreatment = _options.TerrainPerformanceTreatment ?? TerrainStudyTreatment.Balanced,
                 OverviewLodEnabled = _options.OverviewLod,
@@ -161,13 +187,13 @@ public partial class Main : Control
             };
             Map.VerifyGlyphs(Session.Game.Map.Content);
             CreateEffects();
-            CreateLayout(font);
+            CreateLayout(font!);
             if (_options.QuaterniusBowTrial)
             {
                 Map.SetPerspective(true);
                 Map.Perspective!.QuaterniusBowTrial = true;
             }
-            CreateHeroHud(font);
+            CreateHeroHud(font!);
             if (!_options.SmokeTest)
             {
                 Map.SetPerspective(true);
@@ -187,7 +213,11 @@ public partial class Main : Control
             GetWindow().FocusEntered += OnFocusEntered;
             GetWindow().FocusExited += OnFocusExited;
             _started = true;
+            if (!_options.SmokeTest && !_options.Load && Session.GuideVisible && game.Config.HallMaterialEconomy &&
+                game.Settlement is null)
+                Session.ShowHallTutorial();
             UpdateUi();
+            loading?.QueueFree();
             if (_options.DebugSiege && Session.Game.Settlement is { WaveNumber: > 0 }) PlayBattleHorn();
             if (starter is not null)
                 GD.Print($"TERMCITY_DEBUG_STARTER_OK spur={starter.Spur} well={starter.Well} " +
@@ -197,7 +227,9 @@ public partial class Main : Control
                     $"paused={Session.Game.Paused} clock-suspended={Session.ClockSuspended}");
             if (settlementFocus is not null)
                 GD.Print($"TERMCITY_DEBUG_SETTLEMENT_OK siege={_options.DebugSiege} population={game.Stats.Population} " +
-                    $"bounds={game.Settlement!.Bounds} goblins={game.Settlement.Enemies.Count} focus={settlementFocus}");
+                    $"bounds={game.Settlement!.Bounds} goblins={game.Settlement.Enemies.Count} focus={settlementFocus} " +
+                    $"paused={game.Paused} wave={game.Settlement.WaveNumber} " +
+                    $"returning-scout={game.Settlement.CaveScouts.Any(scout => scout.Returning)}");
             if (_options.SmokeTest)
             {
                 GD.Print("TERMCITY_GODOT_STARTUP_OK");
@@ -227,7 +259,7 @@ public partial class Main : Control
                 GD.Print("TERMCITY_QUATERNIUS_TRIAL_READY hero=True save=isolated");
             }
         }
-        catch (OperationCanceledException) when (_debugStartupCancellation.IsCancellationRequested)
+        catch (OperationCanceledException) when (_startupCancellation.IsCancellationRequested)
         {
             return;
         }
@@ -426,8 +458,8 @@ public partial class Main : Control
 
     public override void _ExitTree()
     {
-        _debugStartupCancellation.Cancel();
-        _debugStartupCancellation.Dispose();
+        _startupCancellation.Cancel();
+        _startupCancellation.Dispose();
         if (!_started)
         {
             return;
@@ -459,6 +491,19 @@ public partial class Main : Control
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             bool headless = DisplayServer.GetName() == "headless";
             await SettlementSmoke.FocusWindow(this);
+            if (_options.WaterSmokeTest)
+            {
+                Map.SetPerspective(true);
+                await GodotSmoke.VerifyWaterFlowMotion(this, _options.CapturePath);
+                await QuitAfterAudio();
+                return;
+            }
+            if (_options.HarvestSmokeTest)
+            {
+                await GodotSmoke.VerifyHarvestUi(this, _options.CapturePath);
+                await QuitAfterAudio();
+                return;
+            }
             if (_options.CaveScoutingSmokeTest)
             {
                 await CaveScoutingSmoke.Run(this, _options.CapturePath);

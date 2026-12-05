@@ -144,7 +144,7 @@ internal static class Harvest
 
         store = Math.Min(store, StoreCapacity(game));
 
-        if (unmet > 0 && game.Money > 0)
+        if (unmet > 0 && !game.Config.HallMaterialEconomy && game.Money > 0)
         {
             double wanted = Math.Min(unmet, 0.4 + 0.6 * TradeReach(game));
             double cost = wanted * need * Price(game);

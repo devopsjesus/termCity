@@ -90,6 +90,14 @@ commands.
   consistent downstream flow and gentle gradients; waterfalls are exceptional,
   not a default repeated terrain effect. Render bridges over water and short
   steep valleys with decks, parapets and supports, retaining terrain underneath.
+- Generate water as a drainage system, not independent wet tiles: a channel
+  must remain connected to its receiving basin or map-edge outlet, and a
+  confluence must join upstream branches into one downstream course. Lakes and
+  seas are level basins; only the connected channel should carry a downstream
+  grade. For example, shoreline smoothing may round a narrow river bend but
+  must not leave two pools joined only at a point or add a dry sill across it.
+  Verify narrow bends, mouths and lake shallows in both the logical map and the
+  rendered surface across multiple seeds.
 - Road inspection and selection must match the actual mesh, with no "drawn
   nearby" status fallback. Retired painted-road, ASCII-map and glyph-animation
   tests should remain explicitly skipped; keep current geometry/gameplay tests.

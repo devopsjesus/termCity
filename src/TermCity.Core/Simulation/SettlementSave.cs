@@ -32,7 +32,7 @@ internal sealed record SavedSiegeEnemy(
     int AppearanceSeed = 0, bool OrcAttacking = false, double OrcAttackSeconds = 0,
     float Elevation = 0, int? LadderWallId = null, int LadderSlot = 0, float LadderProgress = 0,
     bool LadderDescending = false, float FallVelocity = 0, bool PursuingHero = false,
-    float HeroTargetX = 0, float HeroTargetY = 0, bool LadderMounting = false);
+    float HeroTargetX = 0, float HeroTargetY = 0, bool LadderMounting = false, int? OrcDefenderTargetId = null);
 internal sealed class SavedSettlement
 {
     public int WallNetworkVersion { get; set; }
@@ -70,7 +70,13 @@ internal sealed class SavedSettlement
     public SettlementCave? Cave { get; set; }
     public List<QueuedAssailant> AssaultRoster { get; set; } = [];
     public int AssaultReleased { get; set; }
+    public BreachRaid? InteriorRaid { get; set; }
+    public double HallHealth { get; set; } = SettlementState.HallMaxHealth;
+    public Pos? SpottedHall { get; set; }
+    public List<Pos> RaidSurvey { get; set; } = [];
     public double AssaultSeconds { get; set; }
+    public double RallySeconds { get; set; }
+    public bool RallyCharged { get; set; }
     public double CaveWarningSeconds { get; set; }
     public double CaveRetrySeconds { get; set; }
     public bool CaveExitBlocked { get; set; }
@@ -94,7 +100,13 @@ internal sealed class SavedSettlement
         Cave = state.Cave,
         AssaultRoster = new(state.AssaultRoster),
         AssaultReleased = state.AssaultReleased,
+        InteriorRaid = state.InteriorRaid,
+        HallHealth = state.HallHealth,
+        SpottedHall = state.SpottedHall,
+        RaidSurvey = state.RaidSurvey.OrderBy(p => p.Y).ThenBy(p => p.X).ToList(),
         AssaultSeconds = state.AssaultSeconds,
+        RallySeconds = state.RallySeconds,
+        RallyCharged = state.RallyCharged,
         CaveWarningSeconds = state.CaveWarningSeconds,
         CaveRetrySeconds = state.CaveRetrySeconds,
         CaveExitBlocked = state.CaveExitBlocked,
@@ -126,7 +138,8 @@ internal sealed class SavedSettlement
         Enemies = state.Enemies.Where(g => g.Health > 0).Select(g => new SavedSiegeEnemy(g.Id, g.X, g.Y, g.Health, g.MaxHealth,
             g.Tier, new(g.Route), g.RouteIndex, g.AttackCooldown, g.BlockedSeconds, g.Kind, g.AppearanceSeed,
             g.OrcAttacking, g.OrcAttackSeconds, g.Elevation, g.LadderWallId, g.LadderSlot, g.LadderProgress,
-            g.LadderDescending, g.FallVelocity, g.PursuingHero, g.HeroTarget.X, g.HeroTarget.Y, g.LadderMounting)).ToList(),
+            g.LadderDescending, g.FallVelocity, g.PursuingHero, g.HeroTarget.X, g.HeroTarget.Y, g.LadderMounting,
+            g.OrcDefenderTargetId)).ToList(),
     };
 
     public SettlementState Restore(CityGame game)
@@ -151,6 +164,14 @@ internal sealed class SavedSettlement
             Enemies!.Count + AssaultRoster.Count - AssaultReleased <= SettlementState.MaximumEnemySwarm &&
             Range(AssaultSeconds, 0, 16) && Range(CaveWarningSeconds, 0, 20) && Range(CaveRetrySeconds, 0, .5));
         if (AssaultRoster is null) throw new InvalidDataException("Missing cave assault roster.");
+        Require(Range(RallySeconds, 0, SettlementState.MaximumRallyWaitSeconds));
+        bool rallyingWave = AssaultRoster.Any(member => member?.Rally is not null);
+        Require(rallyingWave
+            ? game.Config.CaveScouting &&
+                AssaultRoster.All(member => member?.Rally is { } spot && game.Map.InBounds(spot)) &&
+                AssaultRoster.Select(member => member.Rally).Distinct().Count() == AssaultRoster.Count &&
+                (AssaultReleased == AssaultRoster.Count || !RallyCharged && RallySeconds == 0)
+            : !RallyCharged && RallySeconds == 0);
         Require(game.Config.CaveScouting || (CaveScouts is null or { Count: 0 }) &&
             (CaveNavigation is null or { Count: 0 }) && (CaveEnemyOrigins is null or { Count: 0 }));
         Require(CaveScouts is null || CaveScouts.All(mission => mission is not null));
@@ -200,7 +221,7 @@ internal sealed class SavedSettlement
                         ? game.Map.Caves.Any(site => site.Id == member.CaveId) &&
                             CaveScouts?.Any(mission => mission.CaveId == member.CaveId && mission.Reported) == true
                         : member.CaveId == 0) &&
-                    (member.Kind != SiegeEnemyKind.Orc || OrcsIntroduced && game.HighestPopulation >= orcMinimumPopulation) &&
+                    (member.Kind != SiegeEnemyKind.Orc || OrcsIntroduced && game.MeetsSiegeGate(orcMinimumPopulation)) &&
                     (!SiegeEnemies.Get(member.Kind).IsTroll || TrollsIntroduced && game.HighestPopulation >= 1_000) &&
                     Math.Abs(member.ReleaseSeconds - i / 6 * 16d / (groups - 1)) < 1e-8 &&
                     (i < AssaultReleased ? member.ReleaseSeconds <= AssaultSeconds + 1e-8 :
@@ -217,7 +238,7 @@ internal sealed class SavedSettlement
                 (TrollsIntroduced || PlannedTrollWave > WaveNumber)));
         Require(PlannedOrcWave >= 0 && PlannedOrcWave <= WaveNumber + 2 &&
             (PlannedOrcSide is null || Enum.IsDefined(PlannedOrcSide.Value)) &&
-            (OrcsIntroduced ? game.HighestPopulation >= orcMinimumPopulation && PlannedOrcSide is null :
+            (OrcsIntroduced ? game.MeetsSiegeGate(orcMinimumPopulation) && PlannedOrcSide is null :
                 PlannedOrcWave == 0 ? PlannedOrcSide is null :
                     game.HighestPopulation >= orcMinimumPopulation && PlannedOrcWave > WaveNumber && PlannedOrcSide is not null));
         Require(FirstAssaultSide is null ? FirstAssaultLastOrcId == 0 :
@@ -226,8 +247,8 @@ internal sealed class SavedSettlement
                 (Enemies!.Any(e => e is not null && e.Kind == SiegeEnemyKind.Orc &&
                     e.Id <= FirstAssaultLastOrcId && e.Health > 0) ||
                  AssaultRoster.Skip(AssaultReleased).Any(e => e.Kind == SiegeEnemyKind.Orc && e.Id <= FirstAssaultLastOrcId)));
-        Require(WaveNumber == 0 ? (game.HighestPopulation < 100 || game.Config.CaveScouting || Cave is not null && CaveExitBlocked) &&
-            Enemies!.All(enemy => scoutIds.Contains(enemy.Id)) : game.HighestPopulation >= 100);
+        Require(WaveNumber == 0 ? (!game.MeetsSiegeGate(100) || game.Config.CaveScouting || Cave is not null && CaveExitBlocked) &&
+            Enemies!.All(enemy => scoutIds.Contains(enemy.Id)) : game.MeetsSiegeGate(100));
         Require(WaveNumber != 0 || NextWaveSeconds == 120 &&
             (game.Config.CaveScouting || Accumulator == 0 && NextEnemyId == 1));
         Require(UpgradeTargetMaterial is null
@@ -250,6 +271,8 @@ internal sealed class SavedSettlement
         state.AssaultRoster.AddRange(AssaultRoster);
         state.AssaultReleased = AssaultReleased;
         state.AssaultSeconds = AssaultSeconds;
+        state.RallySeconds = RallySeconds;
+        state.RallyCharged = RallyCharged;
         state.CaveWarningSeconds = CaveWarningSeconds;
         state.CaveRetrySeconds = CaveRetrySeconds;
         state.CaveExitBlocked = CaveExitBlocked;
@@ -266,7 +289,7 @@ internal sealed class SavedSettlement
                 (saved.BuiltMaterial is null || Enum.IsDefined(saved.BuiltMaterial.Value)) &&
                 Range(saved.ArrowCooldown, 0, WallDefenses.Get(WallDefenseKind.None).ReloadSeconds) &&
                 Range(saved.DefenseCooldown, 0, WallDefenses.MaximumReload));
-            Require(game.HighestPopulation >= WallDefenses.Get(saved!.Defense).RequiredPopulation);
+            Require(game.ProgressionGateError(WallDefenses.Get(saved!.Defense).RequiredPopulation) is null);
             bool line = saved.StartX is not null;
             Require(line == (saved.StartY is not null) && line == (saved.EndX is not null) && line == (saved.EndY is not null));
             if (line)
@@ -297,7 +320,22 @@ internal sealed class SavedSettlement
                 !saved.IsGate && game.Map.TerrainAt(saved.Cell.X, saved.Cell.Y).Name == Terrain.DefaultTerrains.WaterName);
             state.AddWall(wall);
         }
+        Require(Range(HallHealth, 0, SettlementState.HallMaxHealth) &&
+            (SpottedHall is not { } found || game.Map.InBounds(found) && game.Map.BuildingAt(found.X, found.Y)?.Name == "Motte and Bailey") &&
+            RaidSurvey is not null && RaidSurvey.Count <= game.Map.Width * game.Map.Height && RaidSurvey.All(game.Map.InBounds));
+        state.HallHealth = HallHealth;
+        state.SpottedHall = SpottedHall;
+        state.RaidSurvey.UnionWith(RaidSurvey!);
+        if (state.HallDestroyed) game.Paused = true;
         var byId = state.Walls.ToDictionary(w => w.Id);
+        if (InteriorRaid is { } raid)
+        {
+            Require(game.Config.HallMaterialEconomy && WaveNumber > 0 && raid.WallId > 0 && raid.WallId < NextWallId &&
+                game.Map.InBounds(raid.Exit) && (raid.Target is null || game.Map.InBounds(raid.Target.Value)) &&
+                Range(raid.Elapsed, 0, game.Config.HallAssaults ? SettlementState.HallRaidTimeLimit : SettlementState.RaidTimeLimit) &&
+                Range(raid.LootSeconds, 0, SettlementState.LootDuration));
+            state.InteriorRaid = raid;
+        }
         Require(NextWallId > wallIds.DefaultIfEmpty().Max() && NextWallId < int.MaxValue / 4);
         state.NextWallId = NextWallId;
         foreach (var saved in Walls)
@@ -336,7 +374,7 @@ internal sealed class SavedSettlement
             bool scout = scoutIds.Contains(goblin.Id);
             Require(goblin.Id > 0 && goblin.Id < NextEnemyId && ids.Add(goblin.Id) &&
                 Range(goblin.X, 0.5, game.Map.Width - 0.5) && Range(goblin.Y, 0.5, game.Map.Height - 0.5) &&
-                Enum.IsDefined(goblin.Kind) && (goblin.Kind != SiegeEnemyKind.Orc || OrcsIntroduced && game.HighestPopulation >= orcMinimumPopulation) &&
+                Enum.IsDefined(goblin.Kind) && (goblin.Kind != SiegeEnemyKind.Orc || OrcsIntroduced && game.MeetsSiegeGate(orcMinimumPopulation)) &&
                 goblin.AppearanceSeed is >= 0 and < 1_000_000 &&
                 (!SiegeEnemies.Get(goblin.Kind).IsTroll || TrollsIntroduced && game.HighestPopulation >= 1_000) &&
                 goblin.Tier >= 1 && goblin.Tier <= maximumTier &&
@@ -351,9 +389,11 @@ internal sealed class SavedSettlement
                 goblin.Route is { Count: > 0 } && goblin.Route.Count <=
                     (game.Config.CaveScouting ? SettlementState.MaximumCaveRouteLength : SettlementState.MaximumRouteLength) && goblin.RouteIndex >= 0 &&
                 goblin.RouteIndex < goblin.Route.Count);
-            Require(scout || state.WallAt(goblin!.Route[^1]) is not null);
+            Require(scout || state.WallAt(goblin!.Route[^1]) is not null ||
+                state.RallyMember(goblin!.Id)?.Rally == goblin.Route[^1]);
             Require(Range(goblin.OrcAttackSeconds, 0, OrcCombatAnimation.Duration - 1e-10) &&
                 (!goblin.OrcAttacking || goblin.Kind == SiegeEnemyKind.Orc) &&
+                (goblin.OrcDefenderTargetId is null || goblin.OrcDefenderTargetId > 0 && goblin.Kind == SiegeEnemyKind.Orc) &&
                 (goblin.OrcAttacking || goblin.OrcAttackSeconds == 0));
             Require(Range(goblin.Elevation, 0, 100) && Range(goblin.LadderProgress, 0, 1) &&
                 Range(goblin.FallVelocity, -100, 0) && float.IsFinite(goblin.HeroTargetX) &&
@@ -371,31 +411,40 @@ internal sealed class SavedSettlement
             if (elevatedState)
                 Require(game.Config.HeroPrototype && (state.EnemyElevationSupported(game, elevatedEnemy) ||
                     goblin.LadderWallId is null && goblin.FallVelocity < 0));
+            int routeStart = 0;
             for (int i = 0; i < goblin.Route.Count; i++)
             {
                 var p = goblin.Route[i];
                 Require(game.Map.InBounds(p) && game.Map.TerrainAt(p.X, p.Y).Buildable);
-                if (i > 0) Require(Math.Abs(p.X - goblin.Route[i - 1].X) + Math.Abs(p.Y - goblin.Route[i - 1].Y) == 1);
+                if (i == 0 || Math.Abs(p.X - goblin.Route[i - 1].X) + Math.Abs(p.Y - goblin.Route[i - 1].Y) == 1) continue;
+                // Older hall raids could splice a retreat into a superseded approach route.
+                Require(game.Config.HallAssaults && InteriorRaid is not null && goblin.Kind == SiegeEnemyKind.Orc &&
+                    i <= goblin.RouteIndex + 1);
+                routeStart = i;
             }
             var cell = new Pos((int)Math.Floor(goblin.X), (int)Math.Floor(goblin.Y));
-            var next = goblin.Route[goblin.RouteIndex];
+            int routeIndex = Math.Max(goblin.RouteIndex, routeStart);
+            var next = goblin.Route[routeIndex];
             bool alignedWithRoute = Math.Abs(goblin.X - next.X - 0.5) + Math.Abs(goblin.Y - next.Y - 0.5) <= 1.000001 &&
                 (Math.Abs(goblin.X - next.X - 0.5) < 1e-6 || Math.Abs(goblin.Y - next.Y - 0.5) < 1e-6);
             // Hero pursuit keeps the original siege route, but may leave its current cardinal segment.
             bool detachedHeroChase = !alignedWithRoute && game.Config.HeroPrototype &&
                 (elevatedState || state.HeroChasePositionClear(game, elevatedEnemy));
             Require(game.Map.TerrainAt(cell.X, cell.Y).Buildable &&
-                (alignedWithRoute || detachedHeroChase));
+                (alignedWithRoute || detachedHeroChase || (InteriorRaid is not null || goblin.OrcDefenderTargetId is not null) &&
+                    state.HeroChasePositionClear(game, elevatedEnemy)));
             double goblinMaxHealth = scout ? SiegeEnemies.Goblin.MaxHealth(1, 1) :
                 SiegeEnemies.Get(goblin.Kind).MaxHealth(goblin.Tier, WaveNumber);
             // Preserve damage percentage in old saves and exact health in current-balance snapshots.
             double health = goblin.MaxHealth == goblinMaxHealth ? goblin.Health :
                 goblin.Health * goblinMaxHealth / goblin.MaxHealth;
             state.EnemyList.Add(new SiegeEnemy { Id = goblin.Id, X = goblin.X, Y = goblin.Y, Health = health,
-                MaxHealth = goblinMaxHealth, Tier = goblin.Tier, Route = new(goblin.Route), RouteIndex = goblin.RouteIndex,
+                MaxHealth = goblinMaxHealth, Tier = goblin.Tier, Route = goblin.Route.Skip(routeStart).ToList(),
+                RouteIndex = routeIndex - routeStart,
                 AttackCooldown = goblin.AttackCooldown, BlockedSeconds = goblin.BlockedSeconds, Kind = goblin.Kind,
                 AppearanceSeed = goblin.AppearanceSeed, OrcAttacking = goblin.OrcAttacking,
                 OrcAttackSeconds = goblin.OrcAttackSeconds, PreviousOrcAttackSeconds = goblin.OrcAttackSeconds,
+                OrcDefenderTargetId = goblin.OrcDefenderTargetId,
                 Elevation = goblin.Elevation, PreviousElevation = goblin.Elevation,
                 LadderWallId = goblin.LadderWallId, LadderSlot = goblin.LadderSlot, LadderProgress = goblin.LadderProgress,
                 LadderDescending = goblin.LadderDescending, FallVelocity = goblin.FallVelocity,

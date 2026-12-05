@@ -9,6 +9,7 @@ public sealed record WallRunPlan(Vector2 Start, Vector2 End, IReadOnlyList<(Vect
     double Length, int Cost, string? Error, bool Gate = false)
 {
     public IReadOnlyList<Vector2> Towers { get; init; } = [];
+    public Materials MaterialCost { get; init; }
     public bool Valid => Error is null && Length > WallNetwork.Tolerance;
 }
 
@@ -144,8 +145,11 @@ public sealed partial class CityGame
                 Map.HasRoad(p.X, p.Y) || Network.RoadOverlapsCell(Map.Index(p.X, p.Y))))
                 return Fail("The corner or junction tower needs a clear five-cell footprint. Move the junction.");
         }
-        return new WallRunPlan(start, end, spans, newLength, cost, Money < cost ? $"This run costs {cost:N0} gold." : null, gate)
-            { Towers = towerSites };
+        var quote = PricePlacement(1, cost, 0, stoneHeavy: material != WallMaterial.Wood);
+        return new WallRunPlan(start, end, spans, newLength, quote.Cost,
+            Config.HallMaterialEconomy ? PlacementFundingError(quote, "Wall construction") :
+                Money < cost ? $"This run costs {cost:N0} gold." : null, gate)
+            { Towers = towerSites, MaterialCost = quote.MaterialCost };
     }
 
     public WallRunPlan PlanGate(Vector2 center, float angle)
@@ -241,7 +245,8 @@ public sealed partial class CityGame
             var cell = new Pos((int)point.X, (int)point.Y);
             foreach (var p in new CellRect(cell.X - 2, cell.Y - 2, 5, 5).Cells()) ClearFeature(p.X, p.Y);
         }
-        Money -= plan.Cost;
+        var quote = new Quote(1, plan.Cost, 0) { MaterialCost = plan.MaterialCost };
+        SpendPlacement(quote);
         Map.InvalidateTravel();
         double mutation = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -252,7 +257,7 @@ public sealed partial class CityGame
         double territory = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         SiegeChanged?.Invoke();
         LastWallRunTimings = new(validation, mutation, notification, territory);
-        return ActionResult.Ok($"Built {(gate ? "gate" : "wall run")} for {plan.Cost:N0} gold.", plan.Cost);
+        return ActionResult.Ok($"Built {(gate ? "gate" : "wall run")} for {PlacementPrice(quote)}.", plan.Cost);
     }
 
     private IReadOnlyList<Vector2> JunctionTowerSites(SettlementState state, WallNetworkSpan[] spans,

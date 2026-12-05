@@ -4,6 +4,7 @@ using TermCity.Core.Buildings;
 using TermCity.Core.Persistence;
 using TermCity.Core.Rendering;
 using TermCity.Core.Simulation;
+using TermCity.Core.Util;
 
 namespace TermCity.Tests;
 
@@ -115,8 +116,11 @@ public class OrcCombatAnimationTests
         Assert.True(SiegeMotion.Enemy(state, enemy).OrcAttacking);
     }
 
-    [Fact]
-    public void EngagedSoldierReceivesOnlyComboContactsAtTheSameAverageRate()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void EngagedSoldierReceivesOnlyComboContactsAtTheSameAverageRate(bool surrounded, bool tooClose)
     {
         var game = SettlementGarrisonTests.Founded(250);
         var home = SettlementGarrisonTests.PlaceGarrison(game, "Guard Post");
@@ -124,7 +128,10 @@ public class OrcCombatAnimationTests
         state.WaveNumber = 2; state.OrcsIntroduced = true;
         state.EnemyList.Clear();
         state.DefenderList.Clear();
-        var area = game.VacantPlots(TermCity.Core.World.ZoneType.Residential).First();
+        var area = game.VacantPlots(TermCity.Core.World.ZoneType.Residential).First(plot =>
+            !tooClose || new CellRect(plot.X - 2, plot.Y - 1, 5, 3).Cells().All(cell =>
+                game.Map.InBounds(cell) && game.Map.BuildingAt(cell.X, cell.Y) is null &&
+                !state.GroundBlocked(new(cell.X + .5f, cell.Y + .5f), SiegeEnemies.Orc.CollisionRadius(2))));
         var enemy = new SiegeEnemy
         {
             Id = state.NextEnemyId++, Kind = SiegeEnemyKind.Orc, Tier = 2,
@@ -134,21 +141,137 @@ public class OrcCombatAnimationTests
         var guard = new SettlementDefender
         {
             Id = 1, Home = home, Kind = DefenderKind.Soldier,
-            X = enemy.X + OrcCombatAnimation.WallStandOff + TermCity.Core.World.WorldScale.HumanRadius, Y = enemy.Y,
+            X = enemy.X + (tooClose ? .95 : OrcCombatAnimation.WallStandOff + TermCity.Core.World.WorldScale.HumanRadius + .04),
+            Y = enemy.Y + (tooClose ? .15 : 0),
             Health = 10000, AttackCooldown = 100, Order = DefenderOrder.Attack, TargetEnemyId = enemy.Id,
         };
         state.EnemyList.Add(enemy); state.DefenderList.Add(guard);
         state.BindGarrisonGame(game);
         Assert.NotNull(state.EngagedDefender(enemy));
+        SettlementDefender? flanker = null;
         int hits = 0; double previous = guard.Health;
-        for (int tick = 0; tick < 37; tick++)
+        for (int tick = 0; tick < (tooClose ? 90 : 37) && hits < 3; tick++)
         {
+            if (surrounded && tick == 1)
+            {
+                flanker = new()
+                {
+                    Id = 2, Home = home, Kind = DefenderKind.Soldier, Health = 10000,
+                    X = enemy.X, Y = enemy.Y, AttackCooldown = 100, Order = DefenderOrder.Attack,
+                    TargetEnemyId = enemy.Id,
+                };
+                state.DefenderList.Add(flanker);
+            }
+            if (flanker is not null)
+                flanker.Y = enemy.Y + (guard.X - enemy.X) + (tick % 2 == 0 ? .02 : -.02);
             state.Advance(game, .1);
+            Assert.Same(guard, state.EngagedDefender(enemy));
             if (guard.Health < previous) hits++;
             previous = guard.Health;
         }
-        Assert.Equal(3, hits);
+        Assert.True(hits == 3, $"Hits {hits}; Orc {enemy.X:R},{enemy.Y:R}; guard {guard.X:R},{guard.Y:R}; phase {enemy.OrcAttackSeconds}.");
+        if (tooClose) Assert.True(enemy.X < area.X + .25);
         Assert.Equal(enemy.Definition.AttackDamage(2) * OrcCombatAnimation.CycleSeconds, 10000 - guard.Health, 6);
+        if (flanker is not null) Assert.Equal(10000, flanker.Health);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OpenBreachDoesNotInterruptAnOrcAlreadySwingingAtTheAdjacentWall(bool simultaneousBreach)
+    {
+        var game = TestCity.Flat(config: new GameConfig
+        {
+            HallMaterialEconomy = true, HallAssaults = true, ManualStarterUtilities = true,
+        });
+        Assert.True(game.FoundSettlement(new(35, 40, 42, 34)).Success);
+        var state = game.Settlement!;
+        state.WaveNumber = 1;
+        state.NextWaveSeconds = 120;
+        state.EnemyList.Clear();
+        foreach (var wall in state.Walls) wall.ArrowCooldown = 100;
+        var breach = state.Walls.Single(w => w.Cell == new Pos(52, 40));
+        breach.Health = 0;
+        var wallTarget = state.Walls.Where(w => w.Cell.Y == 40 && !w.IsTower && w.Health > 0)
+            .MinBy(w => Math.Abs(w.Cell.X - breach.Cell.X))!;
+        var enemy = new SiegeEnemy
+        {
+            Id = state.NextEnemyId++, Kind = SiegeEnemyKind.Orc, Tier = 1,
+            X = wallTarget.Cell.X + .5, Y = 40.5 - WallDamageLayout.Depth(wallTarget) / 2 - 1.45,
+            Health = 400, MaxHealth = 400, Route = [wallTarget.Cell.Offset(0, -1), wallTarget.Cell],
+            OrcAttacking = true, OrcAttackSeconds = OrcCombatAnimation.ImpactSeconds[0] - .05,
+        };
+        state.EnemyList.Add(enemy);
+        state.BeginInteriorRaid(game, breach);
+        var targets = typeof(SettlementState).GetField("_entryWallTargets",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var commitments = (Dictionary<int, int>)targets.GetValue(state)!;
+        commitments[enemy.Id] = wallTarget.SectionId;
+        if (simultaneousBreach)
+        {
+            var otherWall = state.Walls.First(w => w.Cell.Y == 40 && w.Cell.X > 64 &&
+                !w.IsTower && w.Health > 0 && w.SectionId != wallTarget.SectionId);
+            otherWall.Health = 1;
+            var breaker = new SiegeEnemy
+            {
+                Id = enemy.Id, Kind = SiegeEnemyKind.Orc, Tier = 1,
+                X = otherWall.Cell.X + .5, Y = enemy.Y, Health = 400, MaxHealth = 400,
+                Route = [otherWall.Cell], OrcAttacking = true, OrcAttackSeconds = enemy.OrcAttackSeconds,
+            };
+            enemy.Id = state.NextEnemyId++;
+            state.EnemyList.Add(breaker);
+            commitments[breaker.Id] = otherWall.SectionId;
+            commitments[enemy.Id] = wallTarget.SectionId;
+            state.Advance(game, SettlementState.StepSeconds);
+            Assert.Equal(0, otherWall.Health);
+            Assert.False(breaker.OrcAttacking);
+            Assert.True(enemy.OrcAttackSeconds > OrcCombatAnimation.ImpactSeconds[0]);
+            return;
+        }
+        double health = wallTarget.Health;
+        double y = enemy.Y;
+        state.Advance(game, SettlementState.StepSeconds);
+        Assert.True(enemy.OrcAttackSeconds > OrcCombatAnimation.ImpactSeconds[0]);
+        Assert.True(wallTarget.Health < health);
+        Assert.Equal(y, enemy.Y);
+        for (int tick = 0; tick < 40 && state.CommittedBreachWall(enemy) is not null; tick++)
+            state.Advance(game, SettlementState.StepSeconds);
+        Assert.Null(state.CommittedBreachWall(enemy));
+        Assert.True(enemy.OrcAttackSeconds < enemy.PreviousOrcAttackSeconds, "The combo must reach its normal wrap.");
+    }
+
+    [Fact]
+    public void InteriorOrcLeavesAttackPoseWhileWaitingToReplan()
+    {
+        var game = TestCity.Flat(config: new GameConfig
+        {
+            HallMaterialEconomy = true, HallAssaults = true, ManualStarterUtilities = true,
+        });
+        Assert.True(game.FoundSettlement(new(35, 40, 42, 34)).Success);
+        var state = game.Settlement!;
+        state.WaveNumber = 1;
+        state.NextWaveSeconds = 120;
+        state.EnemyList.Clear();
+        foreach (var wall in state.Walls) wall.ArrowCooldown = 100;
+        var breach = state.Walls.Single(w => w.Cell == new Pos(52, 40));
+        breach.Health = 0;
+        state.BeginInteriorRaid(game, breach);
+        var enemy = new SiegeEnemy
+        {
+            Id = state.NextEnemyId++, Kind = SiegeEnemyKind.Orc, Tier = 1,
+            X = 40.5, Y = 45.5, Health = 400, MaxHealth = 400, Route = [breach.Cell],
+            OrcAttacking = true, OrcAttackSeconds = OrcCombatAnimation.ImpactSeconds[0],
+        };
+        state.EnemyList.Add(enemy);
+        var retry = typeof(SettlementState).GetField("_hallSearchRetry",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        ((Dictionary<int, double>)retry.GetValue(state)!)[enemy.Id] = 1;
+
+        state.Advance(game, SettlementState.StepSeconds);
+
+        Assert.Equal(40.5, enemy.X);
+        Assert.Equal(45.5, enemy.Y);
+        Assert.False(enemy.OrcAttacking);
     }
 
     [Fact]

@@ -333,13 +333,14 @@ public sealed partial class SettlementState
 
     internal void EnsureFirstWave(CityGame game)
     {
-        if (game.Config.CaveScouting) return;
-        if (WaveNumber == 0 && game.HighestPopulation >= 100 && (!CaveExitBlocked || CaveRetrySeconds <= 1e-8))
+        if (HallDestroyed || game.Config.CaveScouting) return;
+        if (WaveNumber == 0 && game.MeetsSiegeGate(100) && (!CaveExitBlocked || CaveRetrySeconds <= 1e-8))
             SpawnWave(game);
     }
 
     internal void Advance(CityGame game, double seconds)
     {
+        if (HallDestroyed) return;
         InitializeCaveScouting(game);
         PlanFirstOrcApproach(game);
         PlanFirstTrollApproach(game);
@@ -360,6 +361,7 @@ public sealed partial class SettlementState
             Accumulator = Math.Max(0, Accumulator - StepSeconds);
             var speed = game.Speed;
             Tick(game);
+            if (HallDestroyed) { Accumulator = 0; break; }
             if (game.Speed != speed)
                 Accumulator *= game.Config.SecondsPerWeek(speed) / game.Config.SecondsPerWeek(game.Speed);
         }
@@ -369,7 +371,7 @@ public sealed partial class SettlementState
     {
         if (game.Config.CaveScouting && requestedCount is null)
         {
-            if (AssaultUnfinished || game.HighestPopulation < 100 || PreparedRaidCave(game) is not { } origin) return false;
+            if (AssaultUnfinished || !game.MeetsSiegeGate(100) || PreparedRaidCave(game) is not { } origin) return false;
             Cave = origin;
         }
         if (Cave is not null && requestedCount is null) return QueueCaveAssault(game);
@@ -497,6 +499,7 @@ public sealed partial class SettlementState
 
     private void Tick(CityGame game)
     {
+        AdvanceInteriorRaid(game);
         AdvanceCaveAssault(game);
         AdvanceDeaths(StepSeconds);
         bool breached = false;
@@ -533,33 +536,58 @@ public sealed partial class SettlementState
         EnemyList.RemoveAll(g => g.Health <= 0);
         PrepareCrowdMovement();
         AdvanceCaveScouting(game);
+        bool looting = false;
         foreach (var goblin in _movementOrder)
         {
             if (goblin.Health <= 0) continue;
             if (IsCaveScout(goblin.Id)) continue;
-            if (AdvanceHeroEnemy(game, goblin)) continue;
+            if (AdvanceHeroEnemy(game, goblin))
+            {
+                goblin.OrcDefenderTargetId = null;
+                continue;
+            }
             goblin.PursuingHero = false;
             double attackDamage = goblin.Definition.AttackDamage(goblin.Tier);
-            if (IsDefenderEngaged(goblin))
+            if (EngagedDefender(goblin) is { } defender)
             {
                 if (goblin.Kind == SiegeEnemyKind.Orc)
                 {
-                    var defender = EngagedDefender(goblin)!;
-                    if (!MakeOrcAttackSpace(game, goblin, new((float)defender.X, (float)defender.Y),
-                        OrcCombatAnimation.WallStandOff + WorldScale.HumanRadius)) continue;
+                    if (goblin.OrcDefenderTargetId != defender.Id)
+                    {
+                        OrcCombatAnimation.Stop(goblin);
+                        goblin.OrcDefenderTargetId = defender.Id;
+                    }
+                    if (!MakeOrcGuardAttackSpace(game, goblin, defender)) continue;
                     double damage = OrcCombatAnimation.Advance(goblin, StepSeconds);
-                    if (damage > 0) DefenderIntercepts(goblin, damage);
+                    if (damage > 0) DefenderIntercepts(goblin, defender, damage);
                     continue;
                 }
                 goblin.AttackCooldown = Math.Max(0, goblin.AttackCooldown - StepSeconds);
                 if (goblin.AttackCooldown <= 1e-8)
                 {
-                    DefenderIntercepts(goblin, attackDamage);
+                    DefenderIntercepts(goblin, defender, attackDamage);
                     goblin.AttackCooldown = goblin.Definition.AttackIntervalSeconds;
                 }
                 continue;
             }
-            if (AttackableWall(goblin) is { } wall && !(wall.IsGate && wall.GateOpen == true))
+            if (goblin.OrcDefenderTargetId is not null)
+            {
+                goblin.OrcDefenderTargetId = null;
+                OrcCombatAnimation.Stop(goblin);
+            }
+            int? section = null;
+            if (game.Config.HallAssaults && InteriorRaid is { Withdrawing: false })
+            {
+                if (AdvanceHallRaider(game, goblin, out section))
+                {
+                    if (HallDestroyed) return;
+                    continue;
+                }
+            }
+            else if (AdvanceInteriorRaider(game, goblin, ref looting)) continue;
+            bool committedBreachSwing = section is not null && CommittedBreachWall(goblin) == section;
+            if (AttackableWall(goblin, checkCrowd: !committedBreachSwing, sectionId: section) is { } wall &&
+                !(wall.IsGate && wall.GateOpen == true))
             {
                 goblin.BlockedSeconds = 0;
                 double damage;
@@ -575,20 +603,35 @@ public sealed partial class SettlementState
                     damage = goblin.AttackCooldown <= 1e-8 ? attackDamage : 0;
                     if (damage > 0) goblin.AttackCooldown = goblin.Definition.AttackIntervalSeconds;
                 }
-                if (damage > 0)
+                if (damage > 0 && (!committedBreachSwing || AttackableWall(goblin, sectionId: section) is not null))
                 {
                     wall.Health = Math.Max(0, wall.Health - damage);
                     if (wall.Health <= 0)
                     {
+                        bool continuingRaid = game.Config.HallMaterialEconomy && InteriorRaid is not null;
                         Breach(game, wall);
                         breached = true;
-                        break;
+                        if (game.Config.HallMaterialEconomy && goblin.Kind == SiegeEnemyKind.Orc)
+                            OrcCombatAnimation.Stop(goblin);
+                        // The first breach changes the raid phase and invalidates the current movement order.
+                        if (!continuingRaid) break;
                     }
                 }
             }
             else
             {
                 if (goblin.Kind == SiegeEnemyKind.Orc) OrcCombatAnimation.Stop(goblin);
+                if (RallyCharged && RallyMember(goblin)?.Rally is { } spot && goblin.Route[^1] == spot)
+                    RerouteCaveRaider(game, goblin);
+                bool caveRaider = game.Config.CaveScouting && EnemyCaveOrigins.ContainsKey(goblin.Id);
+                bool nearFrontage = caveRaider && !CaveRaidRallying && RemainingRoute(goblin) <= 16;
+                if (nearFrontage && goblin.RouteIndex > 0 && AtRally(goblin, goblin.Route[goblin.RouteIndex - 1]) &&
+                    WallAt(goblin.Route[^1]) is { Health: > 0 } assigned)
+                {
+                    var reserved = ReservedRaidFrontage(goblin);
+                    if (reserved.Contains(assigned.Cell))
+                        RerouteBlockedGoblin(game, goblin, searchDepth: 18, reservedFrontage: reserved);
+                }
                 var next = goblin.Route[goblin.RouteIndex];
                 var destination = new Vector2(next.X + .5f, next.Y + .5f);
                 // Retain the saved siege route, but cross its opened terminal gate into the interior.
@@ -598,20 +641,28 @@ public sealed partial class SettlementState
                         WallDamageLayout.ExteriorSide(gate);
                 double dx = destination.X - goblin.X, dy = destination.Y - goblin.Y;
                 double length = Math.Sqrt(dx * dx + dy * dy),
-                    movement = goblin.Definition.MovementSpeed(goblin.Tier) * StepSeconds;
+                    movement = SiegeApproachSpeed(game, goblin, CaveRaidRallying && RallyMember(goblin) is not null) * StepSeconds;
                 double travel = Math.Min(length, movement);
+                bool strandedAtEnd = caveRaider && !CaveRaidRallying &&
+                    length <= 1e-8 && goblin.RouteIndex == goblin.Route.Count - 1;
                 double previousX = goblin.X, previousY = goblin.Y;
                 if (length > 1e-12)
                     MoveCrowdMember(game, goblin, goblin.X + dx / length * travel, goblin.Y + dy / length * travel);
-                if (Math.Abs(goblin.X - previousX) + Math.Abs(goblin.Y - previousY) < travel * 0.1)
+                if (strandedAtEnd || Math.Abs(goblin.X - previousX) + Math.Abs(goblin.Y - previousY) < travel * 0.1)
                 {
                     goblin.BlockedSeconds = Math.Min(0.6, goblin.BlockedSeconds + StepSeconds);
                     if (goblin.BlockedSeconds >= 0.6 - 1e-8)
                     {
-                        if (game.Config.CaveScouting && EnemyCaveOrigins.ContainsKey(goblin.Id))
-                            RerouteCaveRaider(game, goblin);
+                        if (caveRaider)
+                        {
+                            // Traffic can deadlock at a shared waypoint before reaching wall frontage.
+                            if (CaveRaidRallying || RemainingRoute(goblin) > 32 ||
+                                !RerouteBlockedGoblin(game, goblin, searchDepth: 36, reservedFrontage: ReservedRaidFrontage(goblin)))
+                                RerouteCaveRaider(game, goblin);
+                        }
                         else RerouteBlockedGoblin(game, goblin);
                         goblin.BlockedSeconds = 0;
+                        continue;
                     }
                 }
                 else goblin.BlockedSeconds = 0;
@@ -619,6 +670,8 @@ public sealed partial class SettlementState
                     goblin.RouteIndex < goblin.Route.Count - 1) goblin.RouteIndex++;
             }
         }
+        if (!looting && InteriorRaid is { Withdrawing: false, LootSeconds: > 0 } interrupted)
+            InteriorRaid = interrupted with { LootSeconds = 0 };
         if (game.ProfileUpdates)
         {
             game.LastEnemyMovementMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
@@ -628,7 +681,7 @@ public sealed partial class SettlementState
         {
             NextWaveSeconds = Math.Max(0, NextWaveSeconds - StepSeconds);
             if (NextWaveSeconds <= 1e-8 && !AssaultUnfinished && !ProjectileList.Any(s => s.Id > 0 && !s.Applied)) SpawnWave(game);
-            if (!breached) AdvanceRepairs(game, StepSeconds);
+            if (!breached && InteriorRaid is null) AdvanceRepairs(game, StepSeconds);
         }
         if (game.ProfileUpdates)
             game.LastSiegeRepairMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(phase).TotalMilliseconds;
@@ -642,6 +695,11 @@ public sealed partial class SettlementState
 
     private void Breach(CityGame game, WallComponent wall)
     {
+        if (game.Config.HallMaterialEconomy)
+        {
+            BeginInteriorRaid(game, wall);
+            return;
+        }
         var exposed = game.Map.ZoneCells(ZoneType.Residential).Where(index =>
         {
             var p = game.Map.PosOf(index);

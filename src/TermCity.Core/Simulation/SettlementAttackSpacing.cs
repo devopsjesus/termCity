@@ -5,6 +5,32 @@ namespace TermCity.Core.Simulation;
 
 public sealed partial class SettlementState
 {
+    private bool MakeOrcGuardAttackSpace(CityGame game, SiegeEnemy enemy, SettlementDefender target)
+    {
+        var from = new Vector2((float)enemy.X, (float)enemy.Y);
+        var guard = new Vector2((float)target.X, (float)target.Y);
+        var offset = from - guard;
+        double clearance = OrcCombatAnimation.WallStandOff + World.WorldScale.HumanRadius;
+        float distance = offset.Length();
+        if (distance + 1e-6 >= clearance) return true;
+        OrcCombatAnimation.Stop(enemy);
+        var away = distance > .0001f ? offset / distance : Vector2.UnitX;
+        var side = new Vector2(-away.Y, away.X);
+        double travel = Math.Min(enemy.Definition.MovementSpeed(enemy.Tier) * StepSeconds, clearance - distance + .01);
+        foreach (var direction in new[] { away, Vector2.Normalize(away + side), Vector2.Normalize(away - side), side, -side })
+        {
+            double x = enemy.X + direction.X * travel, y = enemy.Y + direction.Y * travel;
+            if (Math.Pow(x - target.X, 2) + Math.Pow(y - target.Y, 2) <= distance * distance ||
+                !CrowdStepIsFree(enemy, x, y) || !CrowdGroundStepClear(game, enemy, x, y, retreating: true) ||
+                DefenderList.Any(guardUnit => guardUnit.Health > 0 && guardUnit.Elevation < .3f &&
+                    Math.Pow(guardUnit.X - x, 2) + Math.Pow(guardUnit.Y - y, 2) <
+                    Math.Pow(enemy.CollisionRadius + World.WorldScale.HumanRadius, 2))) continue;
+            MoveCrowdMember(game, enemy, x, y, retreating: true);
+            return false;
+        }
+        return false;
+    }
+
     private Vector2 WallRetreatDirection(WallComponent wall) => wall.IsOriginal || wall.BelongsToFoundingWall
         ? SideOf(wall.Cell) switch
         {
@@ -65,7 +91,8 @@ public sealed partial class SettlementState
         if (Math.Abs(away) < 1e-8) return false;
         int sign = Math.Sign(away);
         var waypoint = enemy.Route[enemy.RouteIndex];
-        if (centeredX && centeredY &&
+        bool detachedRaid = game.Config.HallAssaults && InteriorRaid is not null;
+        if (!detachedRaid && centeredX && centeredY &&
             (moveX ? Math.Abs(enemy.Y - waypoint.Y - .5) : Math.Abs(enemy.X - waypoint.X - .5)) > 1e-6)
             PrependOrcRetreatWaypoint(game, enemy, new((int)Math.Floor(enemy.X), (int)Math.Floor(enemy.Y)));
         double step = Math.Min(enemy.Definition.MovementSpeed(enemy.Tier) * StepSeconds,
@@ -74,7 +101,7 @@ public sealed partial class SettlementState
         MoveCrowdMember(game, enemy, x, y, retreating: true);
 
         var next = enemy.Route[enemy.RouteIndex];
-        if (Math.Abs(enemy.X - next.X - .5) + Math.Abs(enemy.Y - next.Y - .5) > 1.000001)
+        if (!detachedRaid && Math.Abs(enemy.X - next.X - .5) + Math.Abs(enemy.Y - next.Y - .5) > 1.000001)
         {
             var back = next.Offset(moveX ? sign : 0, moveX ? 0 : sign);
             PrependOrcRetreatWaypoint(game, enemy, back);

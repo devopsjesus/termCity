@@ -58,6 +58,7 @@ public sealed partial class GameSession : IAsyncDisposable
             Game.Paused = true;
             GuideVisible = Game.Config.Scenario == CityScenario.Random && !Game.GuideDismissed;
         }
+        ShowHallDefeatIfNeeded();
     }
 
     public CityGame Game { get; private set; }
@@ -227,6 +228,7 @@ public sealed partial class GameSession : IAsyncDisposable
     private void OnGameChanged()
     {
         _revision++;
+        ShowHallDefeatIfNeeded();
         UpdateFeedback();
         if (_executingAction) _actionGameChanged = true;
         else Changed?.Invoke();
@@ -605,6 +607,8 @@ public sealed partial class GameSession : IAsyncDisposable
 
     private ActionResult Execute(Func<ActionResult> action, string? warning = null)
     {
+        if (Game.Settlement?.HallDestroyed == true)
+            return Complete(ActionResult.Fail("The settlement is lost. Load, restart, or start a new city."));
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         string snapshot = SaveGameStore.Serialize(Game);
         LastActionSnapshotMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
@@ -651,6 +655,7 @@ public sealed partial class GameSession : IAsyncDisposable
 
     public void TogglePause()
     {
+        if (Game.Settlement?.HallDestroyed == true) return;
         Game.Paused = !ClockSuspended;
         _resumeWhileInteracting = !Game.Paused;
         SetMessage(Game.Paused ? "Paused." : "Resumed.");
@@ -738,6 +743,7 @@ public sealed partial class GameSession : IAsyncDisposable
             ? HighwayGenerator.StartingSpur(Game.Map) : null;
         Game.Paused = true;
         GuideVisible = Game.Config.Scenario == CityScenario.Random;
+        if (Game.Config.HallMaterialEconomy && !Game.GuideDismissed) ShowHallTutorial();
     }
 
     private void ReplaceGame(CityGame game, bool clearUndo = true)

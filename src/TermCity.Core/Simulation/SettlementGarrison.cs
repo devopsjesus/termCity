@@ -835,14 +835,17 @@ public sealed partial class SettlementState
         ? DefenderList.Where(d => d.Health > 0 && d.Elevation < 0.3f &&
             Math.Pow(d.X - enemy.X, 2) + Math.Pow(d.Y - enemy.Y, 2) <= Math.Pow(MeleeDistance(enemy), 2) &&
             GroundFightVisible(game, d.X, d.Y, enemy.X, enemy.Y))
-            .OrderBy(d => Math.Pow(d.X - enemy.X, 2) + Math.Pow(d.Y - enemy.Y, 2)).ThenBy(d => d.Id).FirstOrDefault()
+            .OrderBy(d => d.Id != enemy.OrcDefenderTargetId)
+            .ThenBy(d => enemy.Kind == SiegeEnemyKind.Orc &&
+                Math.Pow(d.X - enemy.X, 2) + Math.Pow(d.Y - enemy.Y, 2) <
+                Math.Pow(OrcCombatAnimation.WallStandOff + WorldScale.HumanRadius - 1e-6, 2))
+            .ThenBy(d => Math.Pow(d.X - enemy.X, 2) + Math.Pow(d.Y - enemy.Y, 2)).ThenBy(d => d.Id).FirstOrDefault()
         : null;
 
     internal bool IsDefenderEngaged(SiegeEnemy enemy) => EngagedDefender(enemy) is not null;
 
-    internal bool DefenderIntercepts(SiegeEnemy enemy, double damage)
+    private void DefenderIntercepts(SiegeEnemy enemy, SettlementDefender defender, double damage)
     {
-        if (EngagedDefender(enemy) is not { } defender) return false;
         defender.Health = Math.Max(0, defender.Health - damage);
         if (defender.Health <= 0)
         {
@@ -851,7 +854,6 @@ public sealed partial class SettlementState
                 defender.Kind, default, 1.8f, enemy.Definition.IsTroll ? SiegeDeathCause.Crushing : SiegeDeathCause.Blade,
                 Away(new((float)defender.X, (float)defender.Y), new((float)enemy.X, (float)enemy.Y))));
         }
-        return true;
     }
 
     internal void AdvanceDefenders(CityGame game, double seconds)
@@ -1028,16 +1030,25 @@ public sealed partial class SettlementState
                         Math.Sqrt(Math.Pow(unit.Home.X - w.Center.X, 2) + Math.Pow(unit.Home.Y - w.Center.Y, 2)) -
                         (w.IsGate ? 12 : 0) + DefenderList.Count(other => other.Id != unit.Id &&
                             other.Kind == DefenderKind.Soldier && other.PatrolWallId == w.Id) * 200).ToArray();
-                var post = posts.FirstOrDefault();
-                if (enemy is null && unit.PatrolWallId is { } assigned &&
+                var post = unit.Order == DefenderOrder.Automatic ? ActiveBreach : null;
+                if (post is not null) unit.PatrolWallId = post.Id;
+                else if (enemy is null && unit.PatrolWallId is { } assigned &&
                     Walls.FirstOrDefault(w => w.Id == assigned && w.Health > 0 &&
                         (stagingSide is not { } side || OnApproachSide(w, side))) is { } patrol) post = patrol;
-                else if (enemy is null) unit.PatrolWallId = post?.Id;
-                var center = post?.Center ?? new System.Numerics.Vector2(gate.X + .5f, gate.Y + .5f);
+                else
+                {
+                    post = posts.FirstOrDefault();
+                    if (enemy is null) unit.PatrolWallId = post?.Id;
+                }
+                var hall = game.Config.HallAssaults ? SpottedHall : null;
+                var site = hall is { } anchor ? game.Map.BuildingFootprintAt(anchor.X, anchor.Y) : default;
+                var center = hall is not null ? new System.Numerics.Vector2(site.X + site.Width / 2f, site.Y + site.Height / 2f) :
+                    post?.Center ?? new System.Numerics.Vector2(gate.X + .5f, gate.Y + .5f);
                 goal = new((int)unit.X, (int)unit.Y);
                 var reachable = GateGroundReachable(game);
-                var spots = new CellRect((int)center.X - 4, (int)center.Y - 4, 9, 9).Cells()
-                    .Where(p => reachable.Contains(p) && DefenderList.All(other =>
+                var spots = (hall is not null ? new CellRect(site.X - 2, site.Y - 2, site.Width + 4, site.Height + 4) :
+                    new CellRect((int)center.X - 4, (int)center.Y - 4, 9, 9)).Cells()
+                    .Where(p => reachable.Contains(p) && (post is null || post != ActiveBreach || EstablishedAt(p)) && DefenderList.All(other =>
                         other.Id == unit.Id || Math.Pow(other.X - p.X - .5, 2) + Math.Pow(other.Y - p.Y - .5, 2) > 1) &&
                         Walls.Where(w => w.IsGate).All(w => Math.Abs(
                             (p.X + .5 - w.Center.X) * w.Tangent.X + (p.Y + .5 - w.Center.Y) * w.Tangent.Y) > 2 ||

@@ -140,7 +140,15 @@ public sealed partial class SettlementState
         AssaultRoster.Clear();
         AssaultRoster.AddRange(source.AssaultRoster);
         AssaultReleased = source.AssaultReleased;
+        InteriorRaid = source.InteriorRaid;
+        HallHealth = source.HallHealth;
+        ClearHallSearch();
+        SpottedHall = source.SpottedHall;
+        RaidSurvey.UnionWith(source.RaidSurvey);
+        ClearInteriorRoutes();
         AssaultSeconds = source.AssaultSeconds;
+        RallySeconds = source.RallySeconds;
+        RallyCharged = source.RallyCharged;
         CaveWarningSeconds = source.CaveWarningSeconds;
         CaveRetrySeconds = source.CaveRetrySeconds;
         CaveExitBlocked = source.CaveExitBlocked;

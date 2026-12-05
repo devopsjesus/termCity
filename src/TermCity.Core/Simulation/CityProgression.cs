@@ -40,13 +40,22 @@ public static class CityProgression
 
     public static bool IsUnlocked(CityGame game, BuildingType building) =>
         (!building.DebugOnly || CityGame.DebugToolsAvailable) &&
-        (building.IsMonument && CityGame.DebugToolsAvailable ||
+        (game.Config.HallMaterialEconomy
+            ? building.Zone != ZoneType.Residential && Math.Max(1, game.HallTier) >= TierForBuilding(building)
+            : building.Name != "Quarry" && (building.IsMonument && CityGame.DebugToolsAvailable ||
             building.MinPopulation <= 0 || Math.Max(Math.Max(game.HighestMilestone, game.HighestPopulation),
-                game.Stats.Population) >= RequiredPopulation(building));
+                game.Stats.Population) >= RequiredPopulation(building)));
+
+    public static int TierForBuilding(BuildingType building) => CityGame.TierForPopulationGate(RequiredPopulation(building));
+
+    public static string BuildingLock(CityGame game, BuildingType building) => game.Config.HallMaterialEconomy
+        ? $"Requires hall tier {TierForBuilding(building)}."
+        : $"Requires {RequiredPopulation(building):N0} souls.";
 
     public static bool IsServiceUnlocked(CityGame game, ServiceKind kind, int population) =>
         kind == ServiceKind.None || game.ServiceUnlockGate(kind) is { } required &&
-            required <= Math.Max(game.HighestMilestone, population);
+            (game.Config.HallMaterialEconomy ? game.HallTier >= CityGame.TierForPopulationGate(required) :
+                required <= Math.Max(game.HighestMilestone, population));
 
     public static int ServiceUnlockPopulation(CityGame game, ServiceKind kind) =>
         game.ServiceUnlockGate(kind) ?? int.MaxValue;

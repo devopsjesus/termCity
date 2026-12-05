@@ -265,9 +265,12 @@ public sealed record TerrainSprite(int Width, int Height, int Lift, byte[] Pixel
                     broadWater++;
                 }
             }
-        if (nearbyWater <= 3 && broadWater <= 5)
-            return map.WaterDensities[index] = narrowDensity;
-        return map.WaterDensities[index] = sum / 256;
+        // The broad filter rounds banks but must not pinch off a real channel.
+        // Two adjacent wet centers then leave a wet interval across their shared edge.
+        double density = nearbyWater <= 3 && broadWater <= 5 ? narrowDensity : sum / 256;
+        if (map.TerrainLayer[map.Index(Math.Clamp(x, 0, map.Width - 1), Math.Clamp(y, 0, map.Height - 1))] == waterId)
+            density = Math.Max(density, 0.5);
+        return map.WaterDensities[index] = density;
     }
 
     public static float SurfaceElevation(GameMap map, int x, int y)

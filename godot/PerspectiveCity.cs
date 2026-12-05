@@ -433,6 +433,9 @@ public partial class PerspectiveCity : Node
             AmbientLightEnergy = DepthStudyArtwork.UsesLighting(DepthTreatment) ? 0.34f : 0.62f,
             ReflectedLightSource = Godot.Environment.ReflectionSource.Disabled,
             TonemapMode = Godot.Environment.ToneMapper.Linear,
+            AdjustmentEnabled = DepthTreatment == DepthStudyArtwork.DefaultTreatment,
+            AdjustmentBrightness = 0.88f,
+            AdjustmentSaturation = 0.76f,
         };
         _viewport.AddChild(new WorldEnvironment { Environment = environment });
         InitializeHeroSky(environment);

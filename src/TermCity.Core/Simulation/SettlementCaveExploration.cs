@@ -40,10 +40,15 @@ internal sealed class CaveScoutSearch
 
     internal void Add(Pos cell, int previous, int depth)
     {
-        int remaining = Math.Max(0, Math.Abs(cell.X - Goal.X) + Math.Abs(cell.Y - Goal.Y) - (Exact ? 0 : 20));
-        Open = Open.Add(new(depth + remaining, depth, Nodes.Count));
+        Open = Open.Add(new(Priority(cell, depth), depth, Nodes.Count));
         At = At.SetItem(cell, Nodes.Count);
         Nodes = Nodes.Add(new(cell, previous, depth));
+    }
+
+    internal int Priority(Pos cell, int depth)
+    {
+        int remaining = Math.Max(0, Math.Abs(cell.X - Goal.X) + Math.Abs(cell.Y - Goal.Y) - (Exact ? 0 : 20));
+        return depth + remaining * (Version >= 3 && !Exact ? 3 : 1);
     }
 }
 
@@ -150,10 +155,42 @@ public sealed partial class SettlementState
             }
     }
 
-    private (bool Pending, Pos? Next) ScoutFrontierStep(CityGame game, CaveScoutMission mission,
-        SettlementCave cave, SiegeEnemy scout, Pos current, bool returning = false)
+    private Pos? ScoutSurveyWhilePlanning(CityGame game, CaveScoutMission mission, Pos anchor, double radius)
     {
-        SurveyScoutGround(game, mission, current);
+        // Return to the search root so the pending route can be appended without restarting it.
+        if (mission.ExplorationSearch is not { Exact: false } search || search.Nodes[0].Cell != anchor)
+            return null;
+        var route = mission.ExplorationRoute;
+        route.Clear();
+        var current = anchor;
+        while (route.Count < 6 && ScoutExplorationWorkLastStep < ScoutExplorationNodesPerStep)
+        {
+            ScoutExplorationWorkLastStep++;
+            int bearing = (search.Expanded + search.GoalProbe) % 4;
+            var next = Neighbors(current)
+                .Select((cell, index) => (cell, rank: (index + 4 - bearing) % 4))
+                .Where(candidate => candidate.cell != anchor && !route.Contains(candidate.cell) &&
+                    CaveEdgeClear(game, current, candidate.cell, radius))
+                .OrderBy(candidate => mission.Visited.Contains(candidate.cell))
+                .ThenBy(candidate => candidate.rank)
+                .Select(candidate => candidate.cell)
+                .Select(cell => (Pos?)cell).FirstOrDefault();
+            if (next is not { } step) break;
+            route.Add(step);
+            current = step;
+        }
+        mission.ExplorationIndex = 0;
+        if (route.Count == 0) return null;
+        for (int i = route.Count - 2; i >= 0; i--) route.Add(route[i]);
+        route.Add(anchor);
+        mission.ExplorationIndex = 1;
+        return route[0];
+    }
+
+    private (bool Pending, Pos? Next) ScoutFrontierStep(CityGame game, CaveScoutMission mission,
+        SettlementCave cave, SiegeEnemy scout, Pos current, bool returning = false, bool lookahead = false)
+    {
+        if (!lookahead) SurveyScoutGround(game, mission, current);
         if (mission.Emerged != true)
         {
             var exit = ScoutCaveExit(cave);
@@ -166,12 +203,14 @@ public sealed partial class SettlementState
             }
             return (false, next);
         }
-        if (mission.ExplorationIndex < mission.ExplorationRoute.Count)
+        if (!lookahead && mission.ExplorationIndex < mission.ExplorationRoute.Count)
             return (false, mission.ExplorationRoute[mission.ExplorationIndex++]);
         if (mission.ExplorationExhausted) return (false, null);
         if (mission.ExplorationSearch is null)
         {
-            var heading = mission.Trail.Count > 1
+            var heading = lookahead && mission.ExplorationRoute.Count > 1
+                ? new Pos(current.X - mission.ExplorationRoute[^2].X, current.Y - mission.ExplorationRoute[^2].Y)
+                : mission.Trail.Count > 1
                 ? new Pos(current.X - mission.Trail[^2].X, current.Y - mission.Trail[^2].Y)
                 : new Pos((int)cave.Forward.X, (int)cave.Forward.Y);
             Pos? requested = returning ? cave.Lane(2) : ScoutSurveyFrontier(game, mission, current, heading);
@@ -183,7 +222,7 @@ public sealed partial class SettlementState
             }
             mission.ExplorationSearch = new()
             {
-                Version = 2, Goal = goal, RequestedGoal = goal, Exact = returning,
+                Version = 3, Goal = goal, RequestedGoal = goal, Exact = returning,
                 ClosestDistance = Vector2.DistanceSquared(new(current.X, current.Y), new(goal.X, goal.Y)),
             };
             mission.ExplorationSearch.Add(current, -1, 0);
@@ -191,6 +230,7 @@ public sealed partial class SettlementState
         var search = mission.ExplorationSearch;
         int budget = Math.Min(Math.Max(1, ScoutExplorationNodesPerStep / Math.Max(1, ScoutMissions.Count)),
             Math.Max(0, ScoutExplorationNodesPerStep - ScoutExplorationWorkLastStep));
+        if (!lookahead && !returning) budget = Math.Max(0, budget - 6);
         if (search.Exact && (!CaveCellClear(game, search.Goal, scout.CollisionRadius) ||
             CaveGroundKnownDisconnected(current, search.Goal, scout.CollisionRadius)))
         {
@@ -258,19 +298,22 @@ public sealed partial class SettlementState
             return (false, null);
         }
         if (found < 0) found = search.Closest;
-        mission.ExplorationRoute.Clear();
+        if (lookahead) mission.ExplorationRoute.RemoveRange(0, mission.ExplorationIndex);
+        else mission.ExplorationRoute.Clear();
         mission.ExplorationIndex = 0;
         if (found > 0)
         {
             int index = found;
+            var extension = new List<Pos>();
             mission.FrontierGoal = search.Nodes[index].Cell;
             if (!returning) mission.SurveyGoal = search.Nodes[index].Cell;
             while (search.Nodes[index].Previous >= 0)
             {
-                mission.ExplorationRoute.Add(search.Nodes[index].Cell);
+                extension.Add(search.Nodes[index].Cell);
                 index = search.Nodes[index].Previous;
             }
-            mission.ExplorationRoute.Reverse();
+            extension.Reverse();
+            mission.ExplorationRoute.AddRange(extension);
         }
         else
         {
@@ -278,6 +321,7 @@ public sealed partial class SettlementState
             mission.SurveyGoal = null;
         }
         mission.ExplorationSearch = null;
+        if (lookahead) return (false, null);
         return mission.ExplorationRoute.Count > 0
             ? (false, mission.ExplorationRoute[mission.ExplorationIndex++]) : (true, null);
     }
@@ -312,16 +356,15 @@ public sealed partial class SettlementState
                 throw new InvalidDataException("Invalid physical scout exploration route.");
         if (mission.ExplorationSearch is not { } search) return;
         if (search.Version < 2) { mission.ExplorationSearch = null; return; }
-        if (search.Version != 2 || search.Nodes is null || search.Nodes.Count is < 1 or > MaximumCaveRouteLength * 4 ||
+        if (search.Version is not (2 or 3) || search.Nodes is null || search.Nodes.Count is < 1 or > MaximumCaveRouteLength * 4 ||
             search.Nodes.Any(node => node is null) || !game.Map.InBounds(search.RequestedGoal) ||
             search.GoalProbe < 0 || search.GoalProbe > ScoutGoalProbeLimit ||
             search.Expanded < 0 || search.Expanded > search.Nodes.Count ||
             search.Closest < 0 || search.Closest >= search.Nodes.Count || !double.IsFinite(search.ClosestDistance) ||
             search.ClosestDistance < 0 || !game.Map.InBounds(search.Goal) || search.Open is null ||
             search.Open.Any(entry => entry.Node < 0 || entry.Node >= search.Nodes.Count ||
-                entry.Cost != search.Nodes[entry.Node].Depth || entry.Score != entry.Cost +
-                    Math.Max(0, Math.Abs(search.Nodes[entry.Node].Cell.X - search.Goal.X) +
-                        Math.Abs(search.Nodes[entry.Node].Cell.Y - search.Goal.Y) - (search.Exact ? 0 : 20))))
+                entry.Cost != search.Nodes[entry.Node].Depth ||
+                entry.Score != search.Priority(search.Nodes[entry.Node].Cell, entry.Cost)))
             throw new InvalidDataException("Invalid pending scout frontier search.");
         search.At = ImmutableDictionary<Pos, int>.Empty;
         for (int i = 0; i < search.Nodes.Count; i++)

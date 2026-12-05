@@ -435,7 +435,8 @@ public sealed class WaterGenerator : ITerrainGenerator
             }
         }
 
-        return cells;
+        var candidates = cells.ToHashSet();
+        return ConnectedWater((cx, cy), candidates).OrderBy(cell => cell.Y).ThenBy(cell => cell.X).ToList();
     }
 
     private static int[] EdgeCounts(GameMap map, IEnumerable<(int X, int Y)> cells)
@@ -556,19 +557,40 @@ public sealed class WaterGenerator : ITerrainGenerator
                 segments.Add(MakeSegment(map, rng, join, target, mouth: true));
             }
 
-            if (segments.All(s => IsRiverClear(map, ids, s, riverId, body.Id)))
-            {
-                foreach (var segment in segments)
-                {
-                    Commit(map, terrain, ids, riverId,
-                        segment.Cells.Where(cell => ids[cell.Y * map.Width + cell.X] != body.Id));
-                }
+            if (!segments.All(s => IsRiverClear(map, ids, s, riverId, body.Id))) continue;
 
-                return true;
+            var channel = segments.SelectMany(segment => segment.Cells).ToHashSet();
+            var connected = ConnectedWater(target, channel);
+            if (connected.Count != channel.Count ||
+                !segments.Take(sources).All(segment =>
+                    connected.Contains((segment.Centers[0].X, segment.Centers[0].Y)))) continue;
+
+            foreach (var segment in segments)
+            {
+                Commit(map, terrain, ids, riverId,
+                    segment.Cells.Where(cell => ids[cell.Y * map.Width + cell.X] != body.Id));
             }
+
+            return true;
         }
 
         return false;
+    }
+
+    private static HashSet<(int X, int Y)> ConnectedWater((int X, int Y) start, HashSet<(int X, int Y)> candidates)
+    {
+        var connected = new HashSet<(int X, int Y)>();
+        if (!candidates.Contains(start)) return connected;
+        var queue = new Queue<(int X, int Y)>();
+        queue.Enqueue(start);
+        connected.Add(start);
+        while (queue.TryDequeue(out var cell))
+            foreach (var (dx, dy) in Simulation.RoadNetwork.Neighbors)
+            {
+                var next = (cell.X + dx, cell.Y + dy);
+                if (candidates.Contains(next) && connected.Add(next)) queue.Enqueue(next);
+            }
+        return connected;
     }
 
     /// <summary>The distance between two cells in visual units (a row is twice as tall as a column is wide).</summary>

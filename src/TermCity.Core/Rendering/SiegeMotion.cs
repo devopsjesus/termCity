@@ -67,14 +67,17 @@ public static class SiegeMotion
         var movement = current - previous;
         bool walking = movement.LengthSquared() > 0.000001f;
         bool scout = siege.IsCaveScout(goblin.Id);
-        var attackable = scout ? null : siege.AttackableWall(goblin);
+        int? breachWall = scout ? null : siege.CommittedBreachWall(goblin);
+        var attackable = scout ? null : siege.AttackableWall(goblin, checkCrowd: breachWall is null, sectionId: breachWall);
         var wall = scout ? goblin.Route[goblin.RouteIndex] : attackable?.Cell ?? goblin.Route[^1];
         var defender = scout ? null : siege.EngagedDefender(goblin);
         var hero = scout ? null : siege.HeroAttackTarget(goblin);
+        var hall = scout ? null : siege.HallAttackTarget(goblin);
         var towardWall = (hero ?? (defender is not null ? new Vector2((float)defender.X, (float)defender.Y) :
-            goblin.Kind == SiegeEnemyKind.Orc && attackable is not null ?
+            hall ??
+            (goblin.Kind == SiegeEnemyKind.Orc && attackable is not null ?
                 SettlementState.WallAttackPoint(attackable, goblin.X, goblin.Y) :
-            new Vector2(wall.X + 0.5f, wall.Y + 0.5f))) - position;
+            new Vector2(wall.X + 0.5f, wall.Y + 0.5f)))) - position;
         var forward = walking ? movement : towardWall;
         if (goblin.IsClimbing && siege.EnemyLadderFacing(goblin) is { } ladderFacing) forward = ladderFacing;
         if (forward.LengthSquared() < 0.000001f)
@@ -83,7 +86,7 @@ public static class SiegeMotion
         double distance = goblin.PreviousWalkDistance +
             (goblin.WalkDistance - goblin.PreviousWalkDistance) * fraction;
         float stride = walking ? (float)Math.Sin(distance * Math.Tau / 0.6 + goblin.Id * 0.7) : 0;
-        float attack = !scout && !walking && (hero is not null || (defender is null ? attackable is not null :
+        float attack = !scout && !walking && (hero is not null || (defender is null ? attackable is not null || hall is not null :
             towardWall.LengthSquared() <= Math.Pow(SettlementState.MeleeDistance(goblin), 2)))
             ? AttackSwing((goblin.Definition.AttackIntervalSeconds - goblin.AttackCooldown +
                 siege.InterpolationFraction * SettlementState.StepSeconds) / goblin.Definition.AttackIntervalSeconds) : 0;

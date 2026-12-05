@@ -306,6 +306,8 @@ public sealed class BuildingRegistry : TypeRegistry<BuildingType>
             text: "Recruits four soldiers who guard the gate and engage approaching Orcs; casualties replenish through upkeep"));
         if (retainLegacyLayout)
             foreach (var building in registry) building.RetainLegacyLayout();
+        registry.Register(Civic("Quarry", ServiceKind.None, "Q", 0xaaa79e, cost: 5_000, upkeep: 0,
+            text: "Staffed stone extraction from designated hills"));
         return registry;
     }
 

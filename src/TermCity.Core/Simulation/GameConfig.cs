@@ -27,6 +27,14 @@ public sealed record GameConfig
     public bool CaveScouting { get; init; }
     public bool GenerateRoads { get; init; } = true;
     public bool ManualStarterUtilities { get; init; }
+    public bool HallMaterialEconomy { get; init; }
+    public bool HallAssaults { get; init; }
+    public bool RoadsAtFinalMilestone { get; init; }
+
+    public GameConfig WithLateRoads() => this with { GenerateRoads = false, RoadsAtFinalMilestone = true };
+
+    public GameConfig WithHallEconomy(bool hero = true) => Scenario != CityScenario.Random || HeroPracticeCourse ? this :
+        WithSettlementDefaults(hero).WithLateRoads() with { HallMaterialEconomy = true, HallAssaults = true };
 
     /// <summary>Apply interactive defaults without changing missing-field semantics for saved configurations.</summary>
     public GameConfig WithSettlementDefaults(bool hero = true, bool fullSizeHousing = true)

@@ -13,16 +13,17 @@ public sealed partial class SettlementState
         (EnemyList.Any(e => e.Kind == SiegeEnemyKind.Orc && e.Health > 0 && e.Id <= FirstAssaultLastOrcId) ||
          AssaultRoster.Skip(AssaultReleased).Any(e => e.Kind == SiegeEnemyKind.Orc && e.Id <= FirstAssaultLastOrcId)) ? side : null;
     internal BaileyGateSide? DefenderStagingSide => ActiveRaidApproach ?? FirstOrcApproach ??
-        ReportedCaveApproach ?? ActiveFirstAssaultSide;
+        ThreatenedCaveApproach ?? ActiveFirstAssaultSide;
 
     private BaileyGateSide? ActiveRaidApproach => EnemyList.Where(e => e.Health > 0 && !IsCaveScout(e.Id))
         .GroupBy(e => ApproachSide(e.X, e.Y))
         .OrderByDescending(group => group.Sum(e => e.Definition.ThreatWeight)).ThenBy(group => group.Key)
         .Select(group => (BaileyGateSide?)group.Key).FirstOrDefault();
 
-    private BaileyGateSide? ReportedCaveApproach => ScoutMissions
-        .Where(mission => mission.Reported)
-        .OrderBy(mission => mission.PreparationSeconds).ThenBy(mission => mission.CaveId)
+    private BaileyGateSide? ThreatenedCaveApproach => ScoutMissions
+        .Where(mission => mission.Reported || mission.Discovered && mission.ScoutId.HasValue)
+        .OrderByDescending(mission => mission.Reported)
+        .ThenBy(mission => mission.PreparationSeconds).ThenBy(mission => mission.CaveId)
         .Select(mission => Caves.FirstOrDefault(cave => cave.Id == mission.CaveId))
         .OfType<SettlementCave>().Select(cave => (BaileyGateSide?)ApproachSide(cave.Mouth.X, cave.Mouth.Y))
         .FirstOrDefault();

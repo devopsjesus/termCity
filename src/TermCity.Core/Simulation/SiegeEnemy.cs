@@ -56,6 +56,7 @@ public sealed class SiegeEnemy
     public bool OrcAttacking { get; internal set; }
     public double OrcAttackSeconds { get; internal set; }
     internal double PreviousOrcAttackSeconds;
+    internal int? OrcDefenderTargetId;
 
     internal SiegeEnemy SnapshotCopy()
     {
@@ -98,5 +99,6 @@ public sealed class SiegeEnemy
         OrcAttacking = source.OrcAttacking;
         OrcAttackSeconds = source.OrcAttackSeconds;
         PreviousOrcAttackSeconds = source.PreviousOrcAttackSeconds;
+        OrcDefenderTargetId = source.OrcDefenderTargetId;
     }
 }

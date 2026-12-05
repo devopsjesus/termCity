@@ -480,7 +480,7 @@ public partial class Main
         _modalShield = new Control { Visible = false, MouseFilter = MouseFilterEnum.Stop };
         _modalShield.GuiInput += input =>
         {
-            if (Session.Prompt?.Title == "TermCity guide" &&
+            if ((Session.Prompt?.Title == "TermCity guide" || Session.Prompt?.IsActionOnly == true) &&
                 input is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } guideClick &&
                 !_modal.GetGlobalRect().HasPoint(guideClick.GlobalPosition))
             {
@@ -582,11 +582,15 @@ public partial class Main
         _hudWeek.AddThemeColorOverride("font_color", new Color(clockPaused ? "#ffe066" : "#70d7ff"));
         _hudSpeed.Text = Fmt.SpeedLabel(game.Speed);
         _hudSpeed.TooltipText = $"{game.Speed} speed ({_hudSpeed.Text}); 1/2/3 change speed";
-        _hudPopulation.Text = $"POP {game.Stats.Population:N0}";
-        _hudStats.Text = Fmt.CompactMoney(game.Money) +
+        _hudPopulation.Text = game.Config.HallAssaults && game.Settlement is { HallHealth: < SettlementState.HallMaxHealth } hall
+            ? $"HALL [{new string('=', (int)Math.Ceiling(hall.HallHealth * 6 / SettlementState.HallMaxHealth)).PadRight(6, '.')}]"
+            : game.Config.HallMaterialEconomy ? $"HALL {game.HallTier}" : $"POP {game.Stats.Population:N0}";
+        _hudStats.Text = game.Config.HallMaterialEconomy
+            ? $"W {game.Stockpile.Wood} | S {game.Stockpile.Stone} | {game.Workers}/{game.WorkerCapacity}"
+            : Fmt.CompactMoney(game.Money) +
             (game.Config.FullRules ? $" [{(game.Finance.Net > 0 ? "+" : "")}{Fmt.CompactMoney(game.Finance.Net)}]" : "") +
             (game.Money <= 0 ? " | COFFERS EMPTY" : "");
-        _hudStats.Modulate = game.Money <= 0 ? new Color("#ff7777") : new Color("#88ee99");
+        _hudStats.Modulate = !game.Config.HallMaterialEconomy && game.Money <= 0 ? new Color("#ff7777") : new Color("#88ee99");
         FitHeaderFonts();
         UpdateMenuSizeControls();
         long inspectorStarted = _options.CameraPerformanceTest ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -651,10 +655,10 @@ public partial class Main
         _panel.Refresh();
         if (_options.CameraPerformanceTest)
             CameraPanelMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(panelStarted).TotalMilliseconds;
-        if (_modal.Visible)
+        if (_modal.Visible && _modalError is { } modalError)
         {
-            _modalError.Text = Session.MessageVisible && Session.MessageKind == MessageKind.Error ? Session.Message : "";
-            _modalError.Visible = _modalError.Text.Length > 0;
+            modalError.Text = Session.MessageVisible && Session.MessageKind == MessageKind.Error ? Session.Message : "";
+            modalError.Visible = modalError.Text.Length > 0;
         }
     }
 
@@ -732,7 +736,9 @@ public partial class Main
             if (label == _hudCalendar || label == _hudWeek)
                 label.TooltipText = label.Text;
             else if (label == _hudPopulation) label.TooltipText = label.Text;
-            else if (label == _hudStats) label.TooltipText = $"{label.Text}\n{Fmt.Money(Session.Game.Money)}" +
+            else if (label == _hudStats) label.TooltipText = Session.Game.Config.HallMaterialEconomy
+                ? $"{Session.Game.Stockpile}\nWorkers {Session.Game.Workers}/{Session.Game.WorkerCapacity}\nOpen hall and materials"
+                : $"{label.Text}\n{Fmt.Money(Session.Game.Money)}" +
                 (Session.Game.Config.FullRules ? $" [{(Session.Game.Finance.Net > 0 ? "+" : "")}{Fmt.Money(Session.Game.Finance.Net)}]" : "") +
                 "\nOpen economy / budget";
             if (label == _hud) continue;

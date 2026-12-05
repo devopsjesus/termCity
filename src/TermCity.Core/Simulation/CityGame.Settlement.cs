@@ -91,7 +91,8 @@ public sealed partial class CityGame
         if (DebugSiegeError() is { } error) return ActionResult.Fail(error);
         if (swarmSize is < 1 or > SettlementState.MaximumEnemySwarm)
             return ActionResult.Fail($"Swarm size must be between 1 and {SettlementState.MaximumEnemySwarm}.");
-        if (HighestPopulation < 100) return ActionResult.Fail("Siege waves require the permanent 100-population milestone.");
+        if (!MeetsSiegeGate(100)) return ActionResult.Fail(Config.HallMaterialEconomy
+            ? "Siege waves require hall tier 2." : "Siege waves require the permanent 100-population milestone.");
         if (!Settlement!.SpawnWave(this, swarmSize))
             return ActionResult.Fail("Not enough reachable exterior dry land to place that swarm without overlapping.");
         NotifyStateChanged();
@@ -294,7 +295,7 @@ public sealed partial class CityGame
             result.Add((type, chosen.Value));
             if (wetLayout is not null) reachable = Flood(null);
         }
-        if (Config.StandardHousingPilot)
+        if (Config.StandardHousingPilot && !Config.HallMaterialEconomy)
             _settlementFoundingHomes[(bounds, gateSide)] = FindFoundingHomePlots(bounds, result, wetLayout!);
         return result;
     }
@@ -390,7 +391,7 @@ public sealed partial class CityGame
                 return "Towers and future wall upgrades need a clear two-cell corridor on both sides.";
         var starterBuildings = SettlementBuildings(bounds, gateSide);
         if (starterBuildings is null)
-            return Config.StandardHousingPilot
+            return Config.StandardHousingPilot && !Config.HallMaterialEconomy
                 ? Config.ManualStarterUtilities
                     ? "The enclosure needs a dry gate, a connected hall site and two complete 10x10 Stone Home plots with clear approaches and repair alleys."
                     : "The enclosure needs a dry gate, connected dry sites for its seat, well and woodlot, and two complete 10x10 Stone Home plots with clear approaches and repair alleys."
@@ -407,7 +408,7 @@ public sealed partial class CityGame
                 proposed.GroundBlocked(new(entrance.Feet.X, entrance.Feet.Z), HeroState.Radius))
                 return "Leave clear dry ground in front of the hall steps for the founder's rally point.";
         }
-        if (Config.StandardHousingPilot && SettlementFoundingHomePlots(bounds, gateSide).Count < 2)
+        if (Config.StandardHousingPilot && !Config.HallMaterialEconomy && SettlementFoundingHomePlots(bounds, gateSide).Count < 2)
             return "The enclosure needs two complete 10x10 Stone Home plots with walkable gate and starter access, clear hall steps and repair alleys. Try more clear land; 64x64 is a comfortable starting size.";
         if (Config.CaveScouting && Map.CaveFoundingPlacementError(bounds) is { } caveError)
             return caveError;
@@ -422,7 +423,7 @@ public sealed partial class CityGame
         var buildings = SettlementBuildings(bounds, gateSide)!;
         int wallCells = 2 * bounds.Width + 2 * bounds.Height - 4;
         int cost = wallCells * 20 + buildings.Sum(b => BuildingCostAt(b.Type, b.Area.X, b.Area.Y));
-        return new(wallCells, cost, 0);
+        return PricePlacement(wallCells, cost, 0);
     }
 
     public ActionResult FoundSettlement(CellRect bounds, BaileyGateSide gateSide = BaileyGateSide.Right)
@@ -432,23 +433,42 @@ public sealed partial class CityGame
         if (error is not null) return ActionResult.Fail(error);
         var buildings = SettlementBuildings(bounds, gateSide)!;
         var quote = QuoteSettlement(bounds, gateSide);
-        if (Money < quote.Cost) return ActionResult.Fail(Config.ManualStarterUtilities
+        if (Config.HallMaterialEconomy && CheckSpend(quote, "Founding") is { } failure) return failure;
+        if (!Config.HallMaterialEconomy && Money < quote.Cost) return ActionResult.Fail(Config.ManualStarterUtilities
             ? $"The enclosure and hall cost {quote.Cost:N0} gold."
             : $"The enclosure, seat, well and woodlot cost {quote.Cost:N0} gold.");
         var cavePlan = Config.PersistentEnemyCave && !Config.CaveScouting ? FoundingCavePlan(bounds, gateSide) : null;
         if (Config.PersistentEnemyCave && !Config.CaveScouting && cavePlan is null)
             return ActionResult.Fail("The cave approach changed; choose a reachable dry founding site.");
         // Validate the entire transaction before changing any layer, treasury or permanent milestone.
-        foreach (var b in buildings)
+        if (Config.HallMaterialEconomy)
         {
-            var result = PlaceBuilding(b.Type, b.Area);
-            if (!result.Success) throw new InvalidOperationException("Validated settlement placement failed: " + result.Message);
+            foreach (var b in buildings)
+            {
+                Map.SetBuildingFootprint(b.Type, b.Area);
+                if (b.Type.IsService)
+                    Map.BuildingEstablishedDays[Map.Index(b.Area.X, b.Area.Y)] = ElapsedDays;
+            }
+            SpendPlacement(quote);
         }
-        Money -= quote.Cells * 20;
+        else
+        {
+            foreach (var b in buildings)
+            {
+                var result = PlaceBuilding(b.Type, b.Area);
+                if (!result.Success) throw new InvalidOperationException("Validated settlement placement failed: " + result.Message);
+            }
+            Money -= quote.Cells * 20;
+        }
         foreach (var p in bounds.Cells()) Map.SetFeature(p.X, p.Y, null);
         foreach (var p in new CellRect(bounds.X - 2, bounds.Y - 2, bounds.Width + 4, bounds.Height + 4).Cells())
             if (WorldScale.FortificationReserved(bounds, p)) Map.SetFeature(p.X, p.Y, null);
         Settlement = new SettlementState(bounds, gateSide, terrain: Map, spacedFoundingTowers: true);
+        if (Config.HallMaterialEconomy)
+        {
+            HallTier = 1;
+            Workers = 6;
+        }
         if (Config.CaveScouting)
         {
             Settlement.InitializeCaveScouting(this);
@@ -468,8 +488,8 @@ public sealed partial class CityGame
         CreateFounder();
         Notify(roadsChanged: false, servicesChanged: true);
         return ActionResult.Ok(Config.ManualStarterUtilities
-            ? $"Founded the enclosure and hall for {quote.Cost:N0} gold. Place a well and woodlot when needed."
-            : $"Founded a walled settlement with a seat, well and woodlot for {quote.Cost:N0} gold.",
+            ? $"Founded the enclosure and hall for {PlacementPrice(quote)}. Place a well and woodlot when needed."
+            : $"Founded a walled settlement with a seat, well and woodlot for {PlacementPrice(quote)}.",
             quote.Cost, quote.Cells);
     }
 
@@ -499,8 +519,8 @@ public sealed partial class CityGame
             return "This section is too short for a safe weapon platform. Choose a longer span or tower.";
         if (wall.Defense == kind) return "This wall already has that defense.";
         var definition = WallDefenses.Get(kind);
-        if (HighestPopulation < definition.RequiredPopulation)
-            return $"{definition.Name} unlocks permanently at {definition.RequiredPopulation:N0} souls.";
+        if (ProgressionGateError(definition.RequiredPopulation) is { } requirement) return requirement;
+        if (Config.HallMaterialEconomy) return PlacementFundingError(PricePlacement(1, definition.Cost, 0), definition.Name);
         if (Money < definition.Cost) return $"{definition.Name} costs {definition.Cost:N0} gold.";
         return null;
     }
@@ -512,7 +532,8 @@ public sealed partial class CityGame
         if (error is not null) return ActionResult.Fail(error);
         var wall = wallId is { } id ? Settlement!.Walls.Single(w => w.Id == id) : Settlement!.WallAt(cell)!;
         var definition = WallDefenses.Get(kind);
-        Money -= definition.Cost;
+        var quote = PricePlacement(1, definition.Cost, 0);
+        SpendPlacement(quote);
         wall.Defense = kind;
         wall.DefenseFacing = facing;
         Settlement.InvalidateAttackGeometry();
@@ -522,7 +543,7 @@ public sealed partial class CityGame
         NotifyStateChanged();
         SiegeChanged?.Invoke();
         return ActionResult.Ok(kind == WallDefenseKind.None ? "Removed the mounted defense." :
-            $"Mounted {definition.Name} for {definition.Cost:N0} gold.", definition.Cost);
+            $"Mounted {definition.Name} for {PlacementPrice(quote)}.", quote.Cost);
     }
 
     public int WallUpgradeCost => Settlement is not { } settlement || settlement.Material == WallMaterial.ReinforcedStone
@@ -538,14 +559,17 @@ public sealed partial class CityGame
         if (settlement.UpgradeTargetMaterial is not null) return "The purchased wall upgrade is already under construction.";
         if (settlement.Material == WallMaterial.ReinforcedStone) return "The walls are fully upgraded.";
         int required = settlement.Material == WallMaterial.Wood ? 250 : 1_000;
-        if (HighestPopulation < required) return $"The next wall material unlocks at {required:N0} souls.";
+        if (ProgressionGateError(required) is { } requirement) return requirement;
+        if (Config.HallMaterialEconomy) return PlacementFundingError(PricePlacement(1, WallUpgradeCost, 0, true), "Wall upgrade");
         return Money < WallUpgradeCost ? $"The wall upgrade costs {WallUpgradeCost:N0} gold." : null;
     }
 
     public string? WallRepairError()
     {
         if (Settlement is null) return "Found a settlement first.";
+        if (Settlement.InteriorRaid is not null) return "Drive off the raiders before rebuilding the breached wall.";
         if (WallRepairCost == 0) return "The walls need no repairs.";
+        if (Config.HallMaterialEconomy) return PlacementFundingError(PricePlacement(1, WallRepairCost, 0, Settlement.Material != WallMaterial.Wood), "Wall repairs");
         return Money < WallRepairCost ? $"Wall repairs cost {WallRepairCost:N0} gold." : null;
     }
 
@@ -555,26 +579,26 @@ public sealed partial class CityGame
             return ActionResult.Fail("The purchased wall upgrade is already under construction.");
         if (WallUpgradeError() is { } error) return ActionResult.Fail(error);
         var settlement = Settlement!;
-        int cost = WallUpgradeCost;
-        Money -= cost;
+        var quote = PricePlacement(1, WallUpgradeCost, 0, true);
+        SpendPlacement(quote);
         settlement.BeginUpgrade();
         NotifyStateChanged();
         SiegeChanged?.Invoke();
-        return ActionResult.Ok($"Purchased {settlement.UpgradeTargetMaterial} walls for {cost:N0} gold; crews will upgrade one section at a time.", cost);
+        return ActionResult.Ok($"Purchased {settlement.UpgradeTargetMaterial} walls for {PlacementPrice(quote)}; crews will upgrade one section at a time.", quote.Cost);
     }
 
     public ActionResult RepairSettlementWalls()
     {
         if (WallRepairError() is { } error) return ActionResult.Fail(error);
         var settlement = Settlement!;
-        int cost = WallRepairCost;
-        Money -= cost;
+        var quote = PricePlacement(1, WallRepairCost, 0, settlement.Material != WallMaterial.Wood);
+        SpendPlacement(quote);
         foreach (var wall in settlement.Walls) wall.Health = wall.MaxHealth;
         settlement.ClearRepairCrew();
         settlement.Revision++;
         NotifyStateChanged();
         SiegeChanged?.Invoke();
-        return ActionResult.Ok($"Repaired the settlement walls for {cost:N0} gold.", cost);
+        return ActionResult.Ok($"Repaired the settlement walls for {PlacementPrice(quote)}.", quote.Cost);
     }
 }
 
@@ -642,9 +666,7 @@ public static partial class SettlementDebugSetup
                                 BaileyGateSide.Bottom => BaileyGateSide.Top,
                                 _ => BaileyGateSide.Bottom,
                             };
-                            if (game.SettlementPlacementError(bounds, approachGate) is not null ||
-                                game.QuoteSettlement(bounds, approachGate).Cost > game.Money ||
-                                siege && game.SettlementResidentialCapacity(bounds, approachGate) < 100) continue;
+                            if (!CanStageAt(bounds, approachGate)) continue;
                             chosen = bounds;
                             selectedGateSide = approachGate;
                             break;
@@ -662,9 +684,7 @@ public static partial class SettlementDebugSetup
                 for (int x = 1; x + width < game.Map.Width; x++)
                 {
                     var bounds = new CellRect(x, y, width, height);
-                    if (game.SettlementPlacementError(bounds, selectedGateSide) is not null) continue;
-                    if (game.QuoteSettlement(bounds, selectedGateSide).Cost > game.Money) continue;
-                    if (siege && game.SettlementResidentialCapacity(bounds, selectedGateSide) < 100) continue;
+                    if (!CanStageAt(bounds, selectedGateSide)) continue;
                     chosen = bounds;
                     break;
                 }
@@ -679,21 +699,30 @@ public static partial class SettlementDebugSetup
         if (siege)
         {
             var garrisons = GarrisonSites(game, area);
-            int remaining = 100;
-            var type = game.Map.Content.Buildings.ForZone(ZoneType.Residential)!;
-            int homeCount = (100 + type.Capacity - 1) / type.Capacity;
-            foreach (var plot in SpreadPlots(game, ZoneType.Residential, homeCount, garrisons.Select(g => g.Area).ToArray()))
+            if (game.Config.HallMaterialEconomy)
             {
-                if (remaining <= 0) break;
-                var home = game.Map.Content.Buildings.Find(CellHash.Pick(plot.X, plot.Y, 2) == 0 ? "Timber Home" : "Stone Home") ?? type;
-                game.Map.SetBuildingFootprint(home, plot);
-                int people = Math.Min(remaining, type.Capacity);
-                int adults = Math.Min(people, 4);
-                game.Map.SetHousehold(plot.X, plot.Y, new Household((byte)adults, (byte)(people - adults), 0));
-                remaining -= people;
+                game.HallTier = CityGame.TierForPopulationGate(100);
+                game.Workers = game.WorkerCapacity;
+                game.Stockpile = game.StorageCapacity;
             }
-            if (remaining != 0)
-                throw new DebugSettlementSiteUnavailableException("The debug enclosure cannot house 100 residents with both garrisons. Choose larger walls.");
+            else
+            {
+                int remaining = 100;
+                var type = game.Map.Content.Buildings.ForZone(ZoneType.Residential)!;
+                int homeCount = (100 + type.Capacity - 1) / type.Capacity;
+                foreach (var plot in SpreadPlots(game, ZoneType.Residential, homeCount, garrisons.Select(g => g.Area).ToArray()))
+                {
+                    if (remaining <= 0) break;
+                    var home = game.Map.Content.Buildings.Find(CellHash.Pick(plot.X, plot.Y, 2) == 0 ? "Timber Home" : "Stone Home") ?? type;
+                    game.Map.SetBuildingFootprint(home, plot);
+                    int people = Math.Min(remaining, type.Capacity);
+                    int adults = Math.Min(people, 4);
+                    game.Map.SetHousehold(plot.X, plot.Y, new Household((byte)adults, (byte)(people - adults), 0));
+                    remaining -= people;
+                }
+                if (remaining != 0)
+                    throw new DebugSettlementSiteUnavailableException("The debug enclosure cannot house 100 residents with both garrisons. Choose larger walls.");
+            }
             game.Touch();
             foreach (var garrison in garrisons)
             {
@@ -720,6 +749,15 @@ public static partial class SettlementDebugSetup
         }
         game.Paused = false;
         return new(area.X + area.Width / 2, area.Y + area.Height / 2);
+
+        bool CanStageAt(CellRect bounds, BaileyGateSide side)
+        {
+            var quote = game.QuoteSettlement(bounds, side);
+            if (quote.Cells == 0) return false;
+            return game.Config.HallMaterialEconomy
+                ? game.PlacementFundingError(quote, "Founding") is null
+                : quote.Cost <= game.Money && (!siege || game.SettlementResidentialCapacity(bounds, side) >= 100);
+        }
     }
 
     private static List<(BuildingType Type, CellRect Area)> GarrisonSites(CityGame game, CellRect bounds)

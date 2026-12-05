@@ -10,6 +10,8 @@ public enum QuaterniusHouseMode { Merged, Modules, Current }
 
 public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? CapturePath)
 {
+    public bool HarvestSmokeTest { get; init; }
+    public bool WaterSmokeTest { get; init; }
     public bool Load { get; init; }
     public bool HeroPlayground { get; init; }
     public bool QuaterniusBowTrial { get; init; }
@@ -113,9 +115,11 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
           --reduced-motion  Turn all visual effects off (the V key cannot turn them back on)
           --debug-starter   Debug only: well, woodlot and 18-20 full home plots near the spur; start unpaused
           --debug-settlement Debug only: 64x64 pre-drawn bailey; camera focused inside; start unpaused
-          --debug-siege     Debug only: 64x64, 100-settler bailey, guard/archer garrisons, goblin wave and siege controls
+          --debug-siege     Debug only: hall-economy bailey with founder, garrisons, returning scout and siege controls
           -h, --help        Show this help
           --smoke-test     Run engine integration checks and exit
+          --harvest-smoke-test  Verify harvest markers and their context menu
+          --water-smoke-test    Verify rendered river flow and water motion
           --building-smoke-test Verify building sprites at every zoom and exit
           --milestone-smoke-test Verify reached-only unlocks and narrow milestone dialogs
           --woodlot-smoke-test Verify fenced firewood yard, picking and model previews
@@ -160,6 +164,8 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
     {
         var config = new GameConfig { Seed = Random.Shared.Next() };
         bool smokeTest = false;
+        bool harvestSmokeTest = false;
+        bool waterSmokeTest = false;
         bool buildingSmokeTest = false;
         bool milestoneSmokeTest = false;
         bool woodlotSmokeTest = false;
@@ -506,6 +512,16 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
                 }
                 continue;
             }
+            if (argument == "--water-smoke-test")
+            {
+                waterSmokeTest = smokeTest = true;
+                continue;
+            }
+            if (argument == "--harvest-smoke-test")
+            {
+                harvestSmokeTest = smokeTest = true;
+                continue;
+            }
             if (argument == "--smoke-test")
             {
                 smokeTest = true;
@@ -805,7 +821,14 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
             throw new ArgumentException("Choose either the standard feature or its opt-out, not both.");
         if ((noHero || legacyHousing) && !normalSettlement && !help)
             throw new ArgumentException("--no-hero and --legacy-housing require a new normal settlement, not a save, scenario or diagnostic.");
-        if (normalSettlement) config = config.WithSettlementDefaults(hero: !noHero, fullSizeHousing: !legacyHousing);
+        if (normalSettlement) config = legacyHousing
+            ? config.WithSettlementDefaults(hero: !noHero, fullSizeHousing: false)
+            : config.WithHallEconomy(hero: !noHero);
+        if (debugSiege && !cameraPerformanceTest && !minimapTraversalTest)
+            config = config with { HeroPrototype = true, HallMaterialEconomy = true, HallAssaults = true, StandardHousingPilot = true };
+        if (!load && !smokeTest && !heroPlayground && !debugStarter && !depthComparison && mediumCheckpointsPath is null &&
+            !quaterniusTrial && !quaterniusBowTrial)
+            config = config.WithLateRoads();
         return new(config, smokeTest, capturePath)
         {
             QuaterniusHouseTrial = quaterniusTrial, QuaterniusHouseSmokeTest = quaterniusSmoke,
@@ -829,6 +852,8 @@ public sealed record GodotOptions(GameConfig Config, bool SmokeTest, string? Cap
             Load = load, LoadPath = loadPath, Help = help, DumpMap = dump, FramesPerSecond = fps, ReducedMotion = reducedMotion,
             RenderQuality = renderQuality,
             BuildingSmokeTest = buildingSmokeTest,
+            HarvestSmokeTest = harvestSmokeTest,
+            WaterSmokeTest = waterSmokeTest,
             MilestoneSmokeTest = milestoneSmokeTest,
             WoodlotSmokeTest = woodlotSmokeTest,
             PlacementSmokeTest = placementSmokeTest,

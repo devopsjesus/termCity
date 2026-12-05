@@ -58,6 +58,8 @@ public readonly record struct Demand(double Residential, double Commercial, doub
 
     public static int SupportedBuildings(CityStats stats, GameConfig config, ZoneType zone)
     {
+        if (config.HallMaterialEconomy)
+            return zone == ZoneType.Residential ? 0 : Math.Max(0, stats.Population - 6) / 4;
         if (zone == ZoneType.Residential) return int.MaxValue;
         int homes = SupportingHomes(stats, config);
         if (homes < config.MinResidentialCells) return 0;

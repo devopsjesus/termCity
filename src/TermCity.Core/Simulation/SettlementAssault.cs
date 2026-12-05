@@ -4,7 +4,7 @@ using TermCity.Core.Util;
 namespace TermCity.Core.Simulation;
 
 public sealed record QueuedAssailant(int Id, SiegeEnemyKind Kind, int Tier, int AppearanceSeed, int Lane,
-    double ReleaseSeconds, int CaveId = 0);
+    double ReleaseSeconds, int CaveId = 0, Pos? Rally = null);
 
 public sealed partial class SettlementState
 {
@@ -15,27 +15,34 @@ public sealed partial class SettlementState
     public bool CaveExitBlocked { get; internal set; }
     internal int AssaultReleased;
     internal double AssaultSeconds;
+    internal double RallySeconds;
+    internal bool RallyCharged;
     internal double CaveWarningSeconds;
     internal double CaveRetrySeconds;
 
     internal void ClearAssault()
     {
+        InteriorRaid = null;
+        ClearHallSearch();
+        ClearInteriorRoutes();
         AssaultRoster.Clear();
         AssaultReleased = 0;
         AssaultSeconds = 0;
+        RallySeconds = 0;
+        RallyCharged = false;
         CaveExitBlocked = false;
         CaveWarningSeconds = 0;
         CaveRetrySeconds = 0;
     }
 
-    private void WarnCaveBlocked(CityGame game, SettlementCave? origin = null)
+    private void WarnCaveBlocked(CityGame game, SettlementCave? origin = null, string? reason = null)
     {
         CaveExitBlocked = true;
         CaveRetrySeconds = .5;
         if (CaveWarningSeconds > 0) return;
         CaveWarningSeconds = 20;
         game.Report(new CityEvent(game.Week, EventKind.Raid,
-            "The cave mouth or its dry approach is blocked. The assault is waiting there; scouts report no other exit.",
+            reason ?? "The cave mouth or its dry approach is blocked. The assault is waiting there; scouts report no other exit.",
             (origin ?? Cave) is { } cave ? [game.Map.Index(cave.Mouth.X, cave.Mouth.Y)] : [], Bad: true));
     }
 
@@ -46,7 +53,7 @@ public sealed partial class SettlementState
         int wave = WaveNumber + 1;
         int count = Math.Min(MaximumEnemySwarm - EnemyList.Count(enemy => IsCaveScout(enemy.Id)),
             20 + wave * 4 + (tier - 1) * 8);
-        int orcs = game.HighestPopulation >= (game.Config.CaveScouting ? 100 : 250)
+        int orcs = game.MeetsSiegeGate(game.Config.CaveScouting ? 100 : 250)
             ? Math.Min(8, 3 + WaveNumber / 4) : 0;
         bool trolls = game.HighestPopulation >= 1_000 &&
             (TrollsIntroduced || PlannedTrollWave > 0 && wave >= PlannedTrollWave);
@@ -132,7 +139,10 @@ public sealed partial class SettlementState
         NextWaveSeconds = NextWaveIntervalSeconds;
         Revision++;
         game.Report(new CityEvent(game.Week, EventKind.Raid,
-            $"Siege wave {wave}: {count} attackers are emerging from the known cave in groups over 16 seconds.", [game.Map.Index(cave.Mouth.X, cave.Mouth.Y)], Bad: true));
+            game.Config.CaveScouting
+                ? $"Siege wave {wave}: {count} attackers are rushing the walls as they emerge from the cave."
+                : $"Siege wave {wave}: {count} attackers are emerging from the known cave in groups over 16 seconds.",
+            [game.Map.Index(cave.Mouth.X, cave.Mouth.Y)], Bad: true));
         game.BeginSiegeWave();
         ReleaseCaveGroup(game);
         return true;
@@ -142,9 +152,12 @@ public sealed partial class SettlementState
     {
         CaveWarningSeconds = Math.Max(0, CaveWarningSeconds - StepSeconds);
         CaveRetrySeconds = Math.Max(0, CaveRetrySeconds - StepSeconds);
-        if (QueuedEnemyCount <= 0) return;
-        AssaultSeconds = Math.Min(16, AssaultSeconds + StepSeconds);
-        ReleaseCaveGroup(game);
+        if (QueuedEnemyCount > 0)
+        {
+            AssaultSeconds = Math.Min(16, AssaultSeconds + StepSeconds);
+            ReleaseCaveGroup(game);
+        }
+        else AdvanceCaveRally(game);
     }
 
     private void ReleaseCaveGroup(CityGame game)
@@ -167,7 +180,9 @@ public sealed partial class SettlementState
                 X = cell.X + .5, Y = cell.Y + .5, PreviousX = cell.X + .5, PreviousY = cell.Y + .5,
                 Health = health, MaxHealth = health, MotionInitialized = true,
             };
-            var route = CaveRoute(game, cell, enemy.CollisionRadius);
+            var route = member.Rally is { } rally
+                ? RallyRoute(RallyPaths(game, cell, enemy.CollisionRadius, rally), rally)
+                : CaveRoute(game, cell, enemy.CollisionRadius);
             if (route is null || !EnemySpawnClear(game, enemy.X, enemy.Y, enemy.CollisionRadius) ||
                 EnemyList.Concat(prepared).Any(other => other.Health > 0 &&
                     Vector2.Distance(new((float)other.X, (float)other.Y), new((float)enemy.X, (float)enemy.Y)) <

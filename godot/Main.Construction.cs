@@ -145,7 +145,8 @@ public partial class Main
                     ToColor(b.Foreground),
                     ChoiceHelpContent.Building(game, b), Building: b)).ToArray()
             : service is { } kind
-            ? game.Map.Content.Buildings.Where(b => b.PlayerPlaceable && b.Service == kind)
+            ? game.Map.Content.Buildings.Where(b => b.PlayerPlaceable && b.Service == kind &&
+                (kind == ServiceKind.None && game.Config.HallMaterialEconomy ? b.Name == "Quarry" : b.Name != "Quarry"))
                 .OrderBy(CityProgression.RequiredPopulation).ThenBy(b => b.Cost)
                 .Select(b => new ConstructionChoice(b.Name, ToColor(b.Foreground),
                     ChoiceHelpContent.Building(game, b), Building: b)).ToArray()
@@ -433,14 +434,16 @@ public partial class Main
             {
                 string value = row.Name switch
                 {
-                    "Cost" when choice.Template is { } template => Fmt.Money(Session.Game.QuoteRoadTemplate(template, Session.Cursor).Cost) +
+                    "Cost" when choice.Template is { } template => Session.Game.PlacementPrice(Session.Game.QuoteRoadTemplate(template, Session.Cursor)) +
                         " (current plot)",
-                    "Cost" when choice.WallAction == WallAction.Upgrade => Fmt.Money(Session.Game.WallUpgradeCost),
-                    "Cost" when choice.WallAction == WallAction.Repair => Fmt.Money(Session.Game.WallRepairCost),
+                    "Cost" when choice.WallAction == WallAction.Upgrade => Session.Game.CatalogPrice(Session.Game.WallUpgradeCost, true),
+                    "Cost" when choice.WallAction == WallAction.Repair => Session.Game.CatalogPrice(Session.Game.WallRepairCost,
+                        Session.Game.Settlement?.Material != WallMaterial.Wood),
                     "Cost" when choice.WallAction is WallAction.Extend or WallAction.Gate or WallAction.Remove => row.Value,
-                    "Cost" when choice.Defense is { } defense => Fmt.Money(WallDefenses.Get(defense).Cost),
-                    "Cost" => Fmt.Money(choice.Building?.Cost ?? (int)Math.Round(
-                        Session.Game.Config.RoadCostPerCell * choice.Road!.CostMultiplier)),
+                    "Cost" when choice.Defense is { } defense => Session.Game.CatalogPrice(WallDefenses.Get(defense).Cost),
+                    "Cost" => Session.Game.CatalogPrice(choice.Building?.Cost ?? (int)Math.Round(
+                        Session.Game.Config.RoadCostPerCell * choice.Road!.CostMultiplier), choice.Road is { Rank: > 1 }),
+                    "Upkeep" when Session.Game.Config.HallMaterialEconomy => "None",
                     "Footprint" => row.Value.Replace(" cells", "", StringComparison.Ordinal),
                     _ => row.Value,
                 };
@@ -511,7 +514,8 @@ public partial class Main
             _ => choice.Defense is { } defense ? Session.WallDefensePurchaseError(defense) :
                 choice.Building is { Name: "Motte and Bailey" } && Session.Game.Settlement is not null
                     ? "A bailey is already founded; choose Extend walls to expand its perimeter."
-                    : choice.Building is { } building ? Session.BuildingPurchaseError(building) : null,
+                    : choice.Building is { } building ? Session.BuildingPurchaseError(building)
+                    : choice.Road is not null || choice.Template is not null ? Session.Game.RoadUnlockError : null,
         };
         _constructionAdd.Text = choice.WallAction?.ToString() ?? "Add";
         _constructionAdd.Disabled = error is not null;

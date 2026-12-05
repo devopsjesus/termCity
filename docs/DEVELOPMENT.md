@@ -149,6 +149,16 @@ and `CaveScouting` keep false defaults. Interactive defaults change only the
 fresh-normal boundary, not loaded cities, restarts or geographic/diagnostic
 fixtures. Manually built roads retain their optional speed bonuses.
 
+On scouting-enabled maps, scouts plan upcoming survey routes while moving.
+After a scout reports and a cave raid is due, attackers emerge in batches
+and immediately rush the walls at their own speeds. Near the walls, raiders
+look for open frontage before joining a lane claimed by a closer attacker.
+Raid routes and movement check body clearance against visible trees and rocks,
+including between waypoints, so raiders plan around them before contact.
+Raiders blocked at a shared waypoint can detour around each other. A blocked
+cave exit still delays emergence. In-progress raids saved under the old rules
+can finish their existing rally; new raids never create one.
+
 World caves are seeded independently of enclosure placement. The initial
 small/medium/large density guides are one, two-to-three and four-or-more caves,
 subject to suitable sites and measured reachability. Founding respects cave
@@ -4757,6 +4767,10 @@ godot --path godot -- --depth-comparison --capture /tmp/depth-study.png
 godot --path godot -- --depth-comparison-smoke-test --capture /tmp/depth-study.png
 ```
 
+The default 3D treatment applies a darker, less saturated world grade in both
+the strategy and founder views. The terminal UI, source textures, and lighting
+setup are unchanged.
+
 Compare a timber home, stone home, stone wall/tower/gate assembly, wooden
 wall/tower/gate assembly and the canonical Motte and Bailey palisade artwork.
 Keys **1–4** switch between original rendering,
@@ -5118,7 +5132,10 @@ or reducing the 100-resident population. Plain settlement debugging remains unch
 same-seed siege restarts recreate both garrisons.
 
 Desktop `--debug-settlement` and `--debug-siege` launches request exactly 64x64
-walls through `SettlementDebugSetup.DefaultWallSize`. `SettlementDebugSetup.Create`
+walls through `SettlementDebugSetup.DefaultWallSize`. Interactive `--debug-siege`
+stages a real cave scout sighting, then pauses with the camera on the returning
+scout before it reports. Camera and minimap performance diagnostics retain their
+existing siege fixture. `SettlementDebugSetup.Create`
 discards unsuitable maps and regenerates with consecutive seeds until the complete
 preset fits, rather than reporting a terrain placement error or shrinking the walls.
 Starter-site and housing-capacity checks use the same gate facing. Only placement
@@ -5126,6 +5143,10 @@ failures trigger retries; invalid dimensions, insufficient starting funds and pr
 that cannot fit even on clear land still report configuration errors. The clear-land
 feasibility check uses a disposable map, never the played terrain.
 Desktop generation runs off the UI thread and can be cancelled by closing the window.
+Graphical startup skips Godot's static splash. The cave and looping goblin run
+appear together on the first loading-screen frame while the initial city or
+debug settlement generates on a worker. The loading frame reports the current
+stage and disappears when the map UI is ready.
 The accepted seed is stored in the game and saves; regenerated starts log
 `TERMCITY_DEBUG_SETTLEMENT_REGENERATED` and show the seed and retry count in the UI.
 Explicit siege dimensions and restarts retain their requested/current dimensions.

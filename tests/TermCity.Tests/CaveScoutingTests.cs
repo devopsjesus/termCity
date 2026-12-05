@@ -32,6 +32,7 @@ public class CaveScoutingTests(ITestOutputHelper output)
         internal double WalkDistance, ExplorationDistance, ReturnDistance;
         internal double MovingSeconds, PlanningSeconds, YieldingSeconds, BlockedSeconds, IdleSeconds, WaitingSeconds;
         internal double StillSeconds, MaximumStillSeconds;
+        internal double SearchStillSeconds, MaximumSearchStillSeconds;
         internal int PeakVisited, PeakSurveyed, PeakSectors, PeakSearchNodes, PeakYieldNodes;
         internal int GoalChanges, RepeatedGoals, TraceCount;
         internal Pos? Goal;
@@ -206,6 +207,51 @@ public class CaveScoutingTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void OrcsRouteAroundTreesBeforeLeavingTheCave()
+    {
+        var game = ScoutCity();
+        var state = game.Settlement!;
+        game.HighestPopulation = game.HighestMilestone = 100;
+        Until(game, () => state.ScoutMissions[0].Reported);
+        var start = state.Cave!.Lane(0);
+        double radius = SiegeEnemies.Orc.CollisionRadius(1);
+        Until(game, () => state.CaveRoute(game, start, radius) is not null);
+        var openRoute = state.CaveRoute(game, start, radius)!;
+        var tree = openRoute[openRoute.Count / 2];
+        game.Map.SetFeature(tree.X, tree.Y, game.Map.Content.Features.Get("Tree"));
+        Assert.True(TerrainSprite.NaturalFeatureVisible(game, tree.X, tree.Y));
+
+        Until(game, () => state.WaveNumber == 1);
+        var orcs = state.Enemies.Where(enemy => enemy.Kind == SiegeEnemyKind.Orc).ToArray();
+        Assert.Equal(3, orcs.Length);
+        foreach (var orc in orcs)
+        {
+            for (int i = 1; i < orc.Route.Count; i++)
+                for (int sample = 0; sample <= 8; sample++)
+                {
+                    var from = orc.Route[i - 1];
+                    var to = orc.Route[i];
+                    AssertClear(from.X + .5 + (to.X - from.X) * sample / 8d,
+                        from.Y + .5 + (to.Y - from.Y) * sample / 8d, orc.CollisionRadius);
+                }
+        }
+        for (int tick = 0; tick < 180; tick++)
+        {
+            state.Advance(game, SettlementState.StepSeconds);
+            foreach (var orc in orcs) AssertClear(orc.X, orc.Y, orc.CollisionRadius);
+        }
+        Assert.All(orcs, orc => Assert.True(orc.WalkDistance > 20));
+
+        void AssertClear(double x, double y, double bodyRadius)
+        {
+            double dx = Math.Max(0, Math.Max(tree.X - x, x - tree.X - 1));
+            double dy = Math.Max(0, Math.Max(tree.Y - y, y - tree.Y - 1));
+            Assert.True(dx * dx + dy * dy >= bodyRadius * bodyRadius - 1e-8,
+                $"Orc path clips the tree at {tree} from ({x:F2}, {y:F2}).");
+        }
+    }
+
+    [Fact]
     public void FirstRaidNeedsReportPermanentMilestoneAndPreparationAndUsesLongDryRoutes()
     {
         var game = ScoutCity();
@@ -220,6 +266,8 @@ public class CaveScoutingTests(ITestOutputHelper output)
         Assert.Equal(3, state.AssaultRoster.Count(member => member.Kind == SiegeEnemyKind.Orc));
         Assert.Equal(21, state.AssaultRoster.Count(member => member.Kind == SiegeEnemyKind.ArmoredGoblin));
         Assert.All(state.AssaultRoster, member => Assert.Equal(1, member.CaveId));
+        Assert.False(state.CaveRaidRallying);
+        Assert.All(state.AssaultRoster, member => Assert.Null(member.Rally));
         Assert.Contains(state.Enemies, enemy => enemy.Route.Count > 64);
         foreach (var enemy in state.Enemies)
         {
@@ -230,9 +278,65 @@ public class CaveScoutingTests(ITestOutputHelper output)
                     Math.Abs(enemy.Route[i].Y - enemy.Route[i - 1].Y));
         }
         var saved = SaveGameStore.Serialize(game);
-        Assert.Equal(saved, SaveGameStore.Serialize(SaveGameStore.Deserialize(saved)));
+        var loaded = SaveGameStore.Deserialize(saved);
+        Assert.Equal(saved, SaveGameStore.Serialize(loaded));
+        var fork = game.CreateSimulationSnapshot();
+        loaded.Settlement!.Advance(loaded, 5);
+        fork.Settlement!.Advance(fork, 5);
+        Assert.Equal(SaveGameStore.Serialize(loaded), SaveGameStore.Serialize(fork));
+        Assert.False(loaded.Settlement.CaveRaidRallying);
+        Assert.True(loaded.Settlement.QueuedEnemyCount > 0);
+        Assert.All(loaded.Settlement.Enemies, enemy =>
+            Assert.True(enemy.WalkDistance > 5, "The first group must rush before later batches emerge."));
+        // A temporary obstruction must defer the next batch without changing its origin or count.
+        var lane = state.Cave!.Lane(state.QueuedAssailants[0].Lane);
+        var originalTerrain = game.Map.TerrainAt(lane.X, lane.Y);
+        game.Map.SetTerrain(lane.X, lane.Y, game.Map.Content.Terrains.Get("Water"));
+        state.Advance(game, 6);
+        Assert.True(state.CaveExitBlocked);
+        Assert.Equal(18, state.QueuedEnemyCount);
+        game.Map.SetTerrain(lane.X, lane.Y, originalTerrain);
+        Until(game, () => state.QueuedEnemyCount == 0, limit: 50);
+        Assert.Equal(0, state.QueuedEnemyCount);
+        Assert.Equal(24, state.Enemies.Count);
+        // A breach ends this fixture's assault early; isolate frontage selection from wall durability.
+        foreach (var wall in state.Walls) wall.Health = wall.MaxHealth = 10_000;
+        var frontage = new HashSet<int>();
+        var attackers = new HashSet<int>();
+        for (int tick = 0; tick < 420 && attackers.Count < 24; tick++)
+        {
+            state.Advance(game, .1);
+            foreach (var enemy in state.Enemies)
+                if (state.AttackableWall(enemy) is { } wall)
+                {
+                    frontage.Add(wall.Id);
+                    attackers.Add(enemy.Id);
+                }
+        }
+        Assert.True(attackers.Count == 24 && frontage.Count >= 16,
+            $"Expected the raiders to spread across the wall, saw {attackers.Count} attackers on {frontage.Count} sections.");
         output.WriteLine($"home report={reported:F1}s, raid-clock={raid:F1}s, preparation={SettlementState.CavePreparationSeconds:F1}s, " +
             $"raid={state.Enemies.Count}+{state.QueuedEnemyCount}, longest released route={state.Enemies.Max(enemy => enemy.Route.Count)}");
+    }
+
+    [Fact]
+    public void SecondWaveRushesWithoutWaitingForRallySpaceOutsideWeaponRange()
+    {
+        var game = ScoutCity(new(88, 60, 32, 32));
+        var state = game.Settlement!;
+        game.HighestPopulation = game.HighestMilestone = 100;
+        Until(game, () => state.WaveNumber == 1);
+        var wall = state.Walls.Where(w => !w.IsGate && !w.IsGateWing).MinBy(w =>
+            Vector2.DistanceSquared(w.Center, new Vector2(63.5f, 76.5f)))!;
+        state.EnemyList.Clear();
+        state.ClearAssault();
+        game.HighestPopulation = game.HighestMilestone = 1_000;
+        wall.Defense = WallDefenseKind.Trebuchet;
+        state.NextWaveSeconds = 0;
+        Until(game, () => state.WaveNumber == 2, limit: 45);
+        Assert.False(state.CaveRaidRallying);
+        Assert.NotEmpty(state.Enemies);
+        Assert.All(state.AssaultRoster, member => Assert.Null(member.Rally));
     }
 
     [Fact]
@@ -439,8 +543,20 @@ public class CaveScoutingTests(ITestOutputHelper output)
     {
         var game = ScoutCity();
         var state = game.Settlement!;
-        Until(game, () => state.ScoutMissions[0].ExplorationSearch is { Expanded: > 0 } search &&
-            search.Expanded < search.Nodes.Count);
+        var mission = state.ScoutMissions[0];
+        var goal = new Pos(84, 34);
+        var water = game.Map.Content.Terrains.Get("Water");
+        for (int y = 16; y <= 52; y++)
+            for (int x = 66; x <= 102; x++)
+                game.Map.SetTerrain(x, y, water);
+        Until(game, () => mission.Emerged == true);
+        mission.SurveyGoal = goal;
+        mission.SurveySector = new(1, 0);
+        mission.ExplorationRoute.Clear();
+        mission.ExplorationIndex = 0;
+        mission.ExplorationSearch = null;
+        Until(game, () => mission.ExplorationSearch is { GoalResolved: false, GoalProbe: > 0 });
+        var scout = Assert.Single(state.Enemies);
         string saved = SaveGameStore.Serialize(game);
         var loaded = SaveGameStore.Deserialize(saved);
         var fork = game.CreateSimulationSnapshot();
@@ -449,7 +565,9 @@ public class CaveScoutingTests(ITestOutputHelper output)
         Assert.NotSame(state.ScoutMissions[0].Surveyed, fork.Settlement.ScoutMissions[0].Surveyed);
         for (int step = 0; step < 100; step++)
         {
+            double walked = scout.WalkDistance;
             state.Advance(game, .1);
+            Assert.True(scout.WalkDistance > walked, $"Scout idled at route handoff {step} while exploring clear ground.");
             loaded.Settlement!.Advance(loaded, .1);
             fork.Settlement.Advance(fork, .1);
         }
@@ -645,7 +763,7 @@ public class CaveScoutingTests(ITestOutputHelper output)
         const double stepSeconds = .1, limit = 2400;
         double clock = 0;
         output.WriteLine($"OBSERVATION_ONLY size=480 seed=1 site={site} checkpoint=600 limit={limit:0} " +
-            "completion-is-not-a-600s-behavior-pass=true algorithm-unchanged=true");
+            "completion-is-not-a-600s-behavior-pass=true");
         for (int step = 1; step <= limit / stepSeconds; step++)
         {
             state.Advance(game, stepSeconds);
@@ -675,6 +793,9 @@ public class CaveScoutingTests(ITestOutputHelper output)
                 observation.StillSeconds = actor is not null && moved <= .000001
                     ? observation.StillSeconds + stepSeconds : 0;
                 observation.MaximumStillSeconds = Math.Max(observation.MaximumStillSeconds, observation.StillSeconds);
+                observation.SearchStillSeconds = !mission.Discovered && actor is not null &&
+                    mission.Emerged == true && moved <= .000001 ? observation.SearchStillSeconds + stepSeconds : 0;
+                observation.MaximumSearchStillSeconds = Math.Max(observation.MaximumSearchStillSeconds, observation.SearchStillSeconds);
                 observation.PeakVisited = Math.Max(observation.PeakVisited, mission.Visited.Count);
                 observation.PeakSurveyed = Math.Max(observation.PeakSurveyed, mission.Surveyed.Count);
                 observation.PeakSectors = Math.Max(observation.PeakSectors, mission.SurveyedSectors.Count);
@@ -756,6 +877,7 @@ public class CaveScoutingTests(ITestOutputHelper output)
                     $"goal-changes={observation.GoalChanges} repeated-goals={observation.RepeatedGoals} " +
                     $"moving={observation.MovingSeconds:F1} planning={observation.PlanningSeconds:F1} yielding={observation.YieldingSeconds:F1} " +
                     $"blocked={observation.BlockedSeconds:F1} idle={observation.IdleSeconds:F1} max-still={observation.MaximumStillSeconds:F1} " +
+                    $"max-search-still={observation.MaximumSearchStillSeconds:F1} " +
                     $"peak-search-nodes={observation.PeakSearchNodes} peak-yield-nodes={observation.PeakYieldNodes} expeditions={mission.Expeditions}");
             }
         }

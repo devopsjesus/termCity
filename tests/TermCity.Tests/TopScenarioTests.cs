@@ -41,9 +41,10 @@ public class TopScenarioTests
         Assert.False(game.Settlement.WallNetwork.Contains(new System.Numerics.Vector2(4, 4)));
         Assert.All(game.Map.BuildingFootprints.Values, area =>
             Assert.True(TopSettlementScenario.TownBounds.Contains(new(area.X, area.Y))));
-        Assert.True(game.Indicators.Happiness >= 65, $"TOP happiness is {game.Indicators.Happiness:0.0}, not content. " +
-            $"Complaints: {string.Join(", ", game.Indicators.Complaints.Select(reason => $"{reason.Reason}={reason.Points:0.0}"))} " +
-            $"Power={game.Services.Power.Ratio}, water={game.Services.Water.Ratio}, jobs={game.Indicators.Jobs}, workers={game.Indicators.Workers}");
+        Assert.Empty(game.Map.RoadCells);
+        Assert.Equal(1, game.Services.Power.Ratio);
+        Assert.Equal(1, game.Services.Water.Ratio);
+        Assert.Null(game.RoadUnlockError);
         Assert.All(game.Map.Content.Buildings, building => Assert.Equal(5, building.ModelScale));
         var loaded = SaveGameStore.Deserialize(SaveGameStore.Serialize(game));
         Assert.Equal(CityScenario.Top, loaded.Config.Scenario);

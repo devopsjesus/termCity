@@ -12,6 +12,23 @@ Everything is deterministic for a seed. Nothing in `TermCity.Core` knows about t
 
 ### Residential construction
 
+Fresh normal games now use a hall-only workforce. Founding grants six workers
+and arrivals stop at the current hall's capacity. There is no residential
+zoning or household growth. The household rules below describe legacy and
+diagnostic games, not the new opening.
+
+The starting stockpile pays for the **Motte and Bailey**, a **Town Well**,
+a **Woodlot**, and a **Quarry**. Once the supporting building is complete,
+right-click forest trees or rocky hillsides to start harvesting. Workers harvest reachable
+designations automatically. Woodlots store wood and still supply fuel;
+Quarries extract stone from hills within 24 cells. Roads are optional,
+but water crossings need a bridge.
+
+Click the stockpile in the top bar to see storage, staffing, production, and
+the next hall upgrade. Wood and stone pay for construction, repairs, and hall
+upgrades instead of gold. Hall upgrades increase worker capacity and replace
+population-based unlocks. There are no taxes, loans, or routine upkeep.
+
 Fresh normal settlements use the approved full-size pack-native Stone Home
 and persistent founder by default. The home plot is 10x10 rather than 5x5.
 Founding proves a joint fit for the hall and at least two complete

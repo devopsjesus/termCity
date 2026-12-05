@@ -71,7 +71,8 @@ public sealed record PlacementPreview(
     private static (CityGame, int, int, int, int?) RoadPlanKey(CityGame game) =>
         (game, game.MapVersion, game.Map.NavigationVersion, game.Map.TerrainVersion, game.Settlement?.Revision);
 
-    public string Summary => $"{Name}: {Quote.Cells} valid, {Quote.Skipped} blocked, {Fmt.Money(Quote.Cost)}";
+    public string Summary => $"{Name}: {Quote.Cells} valid, {Quote.Skipped} blocked, " +
+        (Quote.MaterialCost != default ? Quote.MaterialCost.ToString() : Fmt.Money(Quote.Cost));
 }
 
 /// <summary>One selectable row of a prompt. With table columns, <see cref="Label"/> fills the first and <see cref="Cells"/> the rest.</summary>
@@ -92,6 +93,7 @@ public sealed class SessionPrompt(
     public string? Input { get; set; } = input;
     public string? Footer { get; } = footer;
     public bool IsSaveDialog { get; init; }
+    public bool IsActionOnly { get; init; }
 
     /// <summary>When set, the choices are drawn as a table with these column headers (the first heads the choice label).</summary>
     public IReadOnlyList<TableColumn>? Columns { get; } = columns;
@@ -142,7 +144,8 @@ public sealed partial class GameSession
         get
         {
             if (SettlementToolActive)
-                return _settlementAnchor is null ? null : Game.SettlementPlacementError(Preview!.Area, SettlementGateSide);
+                return _settlementAnchor is null ? null : Game.SettlementPlacementError(Preview!.Area, SettlementGateSide) ??
+                    (Game.Config.HallMaterialEconomy ? Game.PlacementFundingError(Preview.Quote, "Founding") : null);
             if (WallDefenseToolActive)
                 return Game.WallDefensePlacementError(Cursor, Preview!.Defense, SelectedWallComponent?.Id);
             if (WallToolActive)
@@ -151,14 +154,12 @@ public sealed partial class GameSession
                     : Preview.WallPlan?.Error;
             if (Preview?.Template is not { } template) return BuildingPlacementError;
             if (Game.RoadTemplatePlacementError(template, new(Preview.Area.X, Preview.Area.Y)) is { } error) return error;
-            return Preview.Quote.Cost > Game.Money
-                ? $"Not enough gold: {template.Name} costs {Fmt.Money(Preview.Quote.Cost)}; you have {Fmt.Money(Game.Money)}."
-                : null;
+            return Game.PlacementFundingError(Preview.Quote, template.Name);
         }
     }
     public string? FixedPlacementWarning => WallToolActive ? WallPlacementHint : SettlementToolActive
         ? _settlementAnchor is null ? "Motte and Bailey: click the first corner of the enclosure."
-            : $"{Preview!.Area.Width}x{Preview.Area.Height} bailey, {Fmt.Money(Preview.Quote.Cost)}; click or Enter to found; Esc resets the first corner."
+            : $"{Preview!.Area.Width}x{Preview.Area.Height} bailey, {Game.PlacementPrice(Preview.Quote)}; click or Enter to found; Esc resets the first corner."
         : WallDefenseToolActive ? $"{Preview!.Name}: choose an intact wall top; R flips a new wall's defended face; Enter mounts; Esc cancels."
         : Preview?.Template is not null ? Preview.Summary + "; click or Enter to place."
         : BuildingPlacementWarning;
@@ -253,6 +254,7 @@ public sealed partial class GameSession
 
     public void PreviewRoad(RoadType? road = null)
     {
+        if (Game.RoadUnlockError is { } locked) { SetMessage(locked, MessageKind.Error); return; }
         HasCursor = true;
         _previewMenu = CaptureMenu() ?? _selectedMenu;
         road ??= Game.DefaultRoad;
@@ -275,6 +277,7 @@ public sealed partial class GameSession
 
     public void PreviewRoadTemplate(RoadTemplate template)
     {
+        if (Game.RoadUnlockError is { } locked) { SetMessage(locked, MessageKind.Error); return; }
         _previewMenu = CaptureMenu() ?? _selectedMenu;
         HasCursor = true;
         Anchor = null;
@@ -312,6 +315,8 @@ public sealed partial class GameSession
 
     public string? BuildingPurchaseError(BuildingType building)
     {
+        if (Game.Config.HallMaterialEconomy)
+            return CityProgression.IsUnlocked(Game, building) ? null : CityProgression.BuildingLock(Game, building);
         if (!CityProgression.IsUnlocked(Game, building))
             return $"{building.Name} is locked until City Grew! at {CityProgression.RequiredPopulation(building):N0} souls.";
         return building.Cost > Game.Money
@@ -383,6 +388,7 @@ public sealed partial class GameSession
 
     public void BeginRoadLine(RoadType? road = null)
     {
+        if (Game.RoadUnlockError is { } locked) { SetMessage(locked, MessageKind.Error); return; }
         HasCursor = true;
         _previewMenu = CaptureMenu() ?? _selectedMenu;
         RoadToolActive = true;
@@ -629,8 +635,24 @@ public sealed partial class GameSession
         Changed?.Invoke();
     }
 
+    private bool _hallDefeatShown;
+
+    private void ShowHallDefeatIfNeeded()
+    {
+        if (Game.Settlement?.HallDestroyed != true) { _hallDefeatShown = false; return; }
+        if (_hallDefeatShown) return;
+        _hallDefeatShown = true;
+        ClearPreview();
+        _promptHistory.Clear();
+        Prompt = null;
+        ShowPrompt("Settlement lost", "The raiders destroyed the founding hall. This settlement can no longer be played.",
+            [new("Load", ShowLoadMenu), new("Restart", () => RequestNewCity(restart: true)),
+             new("New City", () => RequestNewCity(restart: false))]);
+    }
+
     public void CancelPrompt()
     {
+        if (Game.Settlement?.HallDestroyed == true && Prompt?.Title == "Settlement lost") return;
         Prompt = _promptHistory.TryPop(out var parent) ? parent : null;
         Changed?.Invoke();
     }
@@ -684,7 +706,7 @@ public sealed partial class GameSession
             var config = Game.Config with { Seed = restart ? Game.Config.Seed : Random.Shared.Next(), StartingYear = null };
             if (!restart)
             {
-                try { config = config.WithSettlementDefaults(); }
+                try { config = config.WithHallEconomy().WithLateRoads(); }
                 catch (ArgumentException error)
                 {
                     SetMessage(error.Message, MessageKind.Error);
@@ -800,6 +822,11 @@ public sealed partial class GameSession
 
     public void ShowGuide(int tab = 0)
     {
+        if (Game.Config.HallMaterialEconomy)
+        {
+            ShowHallTutorial(tab);
+            return;
+        }
         var choices = new List<SessionChoice> { new("Close", CancelPrompt, ["Return to the previous menu"]) };
         if (GuideVisible)
         {

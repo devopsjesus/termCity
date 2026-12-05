@@ -66,7 +66,7 @@ Game options follow Godot's `--` separator:
 | `--reduced-motion` | Disable all terminal effects (sprites, shakes, ambient life) |
 | `--dump-map` | Print the generated/loaded map as text and exit; works headlessly |
 | `--debug-settlement` | Debug build only: 64x64 pre-drawn bailey, focused camera and natural immigration |
-| `--debug-siege` | Debug build only: 64x64 bailey with 100 residents, a Guard Post, Archer Barracks and the first goblin attack |
+| `--debug-siege` | Debug build only: paused 64x64 bailey with a tier-2 hall, wood and stone, a playable founder, garrisons and a scout returning to the cave |
 | `--persistent-residency` | Debug-only opt-in native terrain/building residency; unchanged cache targets and artwork, not a certified performance default |
 | `-h`, `--help` | Print game options and exit; works headlessly |
 
@@ -207,14 +207,29 @@ resolution. Terminal styling is intentional for the surrounding UI only.
 
 ### Found and defend a settlement
 
-Fresh normal settlements now use the approved full-size Stone Home and founder
-controls without opt-in flags:
+Fresh normal settlements use a founding hall and a wood-and-stone economy
+without residential buildings, gold, or routine upkeep:
 
 ```bash
 godot --path godot -- --seed 42
 ```
 
-Stone Homes take 10x10 plots without shrinking their
+Found the Motte and Bailey, then place a Town Well, Woodlot and Quarry using
+the starting stockpile. The skippable founding tutorial opens on a new map.
+Use **Find a site** to preview a suggested enclosure, or press **F6** to reopen
+the tutorial later. Right-click forest trees to **Collect wood** or a rocky
+hillside to **Mine stone**. The wood action unlocks when a Woodlot is complete; the stone action
+unlocks when a Quarry is complete. Right-click within a selection to apply the order across matching terrain.
+Workers take harvest jobs automatically. Woodlots
+store harvested wood and supply fuel; Quarries extract from hills within 24
+cells. Click the stockpile in the top bar to see outputs and buy hall upgrades.
+Upgrades expand the workforce and unlock new buildings and services.
+Right-clicking empty terrain opens nothing. Press **M** or **Enter** for the Area menu.
+New playable maps, including Debug Siege, start without roads. Roads and road
+templates unlock at hall tier 8 (or the final Great City milestone in population-based modes).
+Existing saves keep their roads. Foot travel and settlement footbridges do not require the road unlock.
+
+In legacy housing games, Stone Homes take 10x10 plots without shrinking their
 doors or rooms. Automatic normal-play housing, including redevelopment and
 zoned growth, is limited to the approved pack homes; unapproved procedural
 grades do not appear. Existing saved houses are not removed.
@@ -430,7 +445,41 @@ do not repeat that forecast. Automatic archers stage along the warned wall and
 its corners; guards stage on nearby interior ground. They retain that preference
 until the first assault's Orcs are destroyed. Later live Orc approaches can also
 redirect idle staging, without overriding weighted combat targets or player orders.
-After fighting ends, troops return to their ordinary patrol policy.
+Before a cave scout spots the bailey, idle defenders spread out as usual.
+Once a scout starts back to its cave, automatic archers and guards favor the
+wall facing that cave. They keep that preference after the scout reports and
+between raids. If the scout is stopped before reporting and no other cave
+threat remains, defenders spread out again. Live raids and announced Orc
+approaches take priority, and player orders still override automatic patrols.
+In new hall games, raiders search toward the center after a breach. They
+explore reachable passages and can break through inner walls, but they don't
+know the hall's position until one of them sees it. Automatic guards cover the
+breach, then defend the hall; manual orders still take priority. The hall's
+health appears in the top bar when damaged. Losing it ends the game.
+Raiders first move through a breach to clear ground inside the walls, then
+start searching for the hall. If a crowd blocks the approach, nearby raiders
+look for another clear lane that still leads inward, including a short detour
+around a stalled raider. If they cannot get
+through, nearby raiders can widen the opening, but they stop attacking the
+wall if the way through clears.
+Raiders between waypoints can rejoin a nearby approach even if their current
+cell center is too close to the wall for their body to fit.
+Raid route searches reuse terrain clearance checks until the map or wall
+layout changes. Moving units are still checked on every step.
+Raiders who run out of time withdraw on foot; wall repairs resume after the
+fight. Older hall saves keep the loot-and-retreat rules.
+
+Gather extra wood and stone before buying hall tier 2 so you can build a Guard
+Post and Archer Barracks as soon as they unlock. The first cave raid requires a
+scout's report and a preparation countdown. Buying tier 2 starts that countdown
+again for caves that have already received a report.
+
+Raiders weigh travel time and congestion at each opening against the time to
+finish a nearby damaged wall. Wider raiders can choose a different breach from
+goblins. Raiders keep a viable breach assignment instead of switching with
+every change in the queue. They can step aside when blocked, but must make
+forward progress before yielding again.
+
 Position garrisons and move defenders before the assault:
 troops must physically reach the threatened sector, and distant garrisons cannot
 protect it instantly. Existing goblin health and attack damage are unchanged.
@@ -569,17 +618,20 @@ seed is reported and saved. Debug Siege restarts also regenerate unsuitable maps
 while retaining the selected wall dimensions. Invalid dimensions or impossible
 preset settings still report an error rather than retrying forever.
 
-**Debug Siege map controls:** `--debug-siege` adds a terminal-framed strip at the map's
-top edge. Set a swarm size from **1 to 120**, then choose **START WAVE** (or press
+**Debug Siege map controls:** `--debug-siege` opens paused with the camera on a scout
+that has sighted the bailey and is returning to its cave. Press **P** to resume and
+let it report. The opening raid is not yet active. The siege controls are in a
+terminal-framed strip with compact 16-point text at the map's top edge. Set a swarm
+size from **1 to 120**, then choose **START WAVE** (or press
 Enter in the size field) to replace the current attackers with that exact count.
 **REMOVE GOBLINS** clears all attackers and projectiles and restarts the wave countdown.
 **REPAIR ALL** restores walls, gates, towers and mounted defenses for free; ordinary
 town buildings do not have siege hit points. **RESTART GAME** offers save/continue/cancel,
-then restores the same seed's fresh bailey, 100 residents, Guard Post,
-Archer Barracks and first wave.
+then restores the same seed's fresh bailey, tier-2 hall, material stockpile, Guard Post,
+Archer Barracks, playable founder and returning scout, paused again.
 The **Walls width x height** inputs choose the starting enclosure for that restart.
 Each dimension must be 12-160 cells and fit the map with exterior space; the exact
-rectangle must have affordable wall clearance and reachable dry room for 100 residents. Invalid or
+rectangle must have affordable wall clearance and reachable dry room for the hall and garrisons. Invalid or
 unplaceable sizes leave the current game untouched, never silently shrinking the walls.
 These controls are absent from ordinary gameplay and Release builds.
 
@@ -756,8 +808,8 @@ Building placement hides the yellow cursor highlight, leaving only green/red pla
 During building placement, **[ / ]** rotates the building 90° left/right, including its footprint.
 The placed building keeps its facing through save/load. Outside placement, these keys rotate the map.
 Map controls remain available while placing: use **+ / - / 0**, the minimap zoom buttons,
-Ctrl/Command-wheel, or pinch to zoom; **ROTATE** or **Shift+[ / Shift+]** to turn the camera;
-and **TILT** to change its angle. Middle-drag, trackpad/wheel scrolling, minimap clicks/drags,
+the mouse wheel, or pinch to zoom; **ROTATE** or **Shift+[ / Shift+]** to turn the camera;
+and **TILT** to change its angle. Middle-drag, trackpad pan gestures, minimap clicks/drags,
 overlays, and enabled edge scrolling also work without cancelling the placement tool.
 Camera controls preserve the preview's plot and building facing until the placement cursor moves.
 The icon rail has one shared double-line outer border and a single white outline around each icon.
@@ -1085,8 +1137,8 @@ This prototype is hidden and cannot be placed in Release builds.
 | Pause/resume / speed | Space/P / `1`, `2`, `3` |
 | Zoom / reset zoom | `+` or `=`, `-`, / `0` |
 | Rotate map left / right | `[` / `]` (90-degree steps) |
-| Mouse/trackpad zoom | Ctrl/Command+wheel or scroll; pinch |
-| Horizontal wheel/trackpad pan | Shift/Alt modifier; tilt wheels |
+| Mouse/trackpad zoom | Wheel up/down; pinch; Ctrl/Command+trackpad scroll |
+| Horizontal wheel pan | Shift/Alt+wheel; tilt wheels |
 | Minimap navigation | Click/drag |
 | Edge scrolling | `E` toggles hover scrolling; selection drags always edge-scroll |
 | Help / font settings | F1 or `?` / F3 |

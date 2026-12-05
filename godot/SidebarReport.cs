@@ -43,6 +43,7 @@ public static class SidebarReport
         if (siege.QueuedEnemyCount > 0)
             return new(game.Config.CaveScouting ? $"Raid: {siege.QueuedEnemyCount} emerging"
                 : $"Cave assault: {siege.QueuedEnemyCount} still emerging", BadColor);
+        if (siege.CaveRaidRallying) return new("Raid: rallying", BadColor);
         if (game.Config.CaveScouting && siege.WaveNumber == 0)
         {
             var scouts = siege.CaveScouts;
@@ -58,12 +59,12 @@ public static class SidebarReport
             }
             if (double.IsPositiveInfinity(preparation))
                 return new(returning ? "Scout returning" : searching ? "Scouts searching" : "Scouts pending", NoneColor);
-            if (game.HighestPopulation < 100) return new("Report: needs 100", WarningColor);
+            if (!game.MeetsSiegeGate(100)) return new(game.Config.HallMaterialEconomy ? "Report: needs hall tier 2" : "Report: needs 100", WarningColor);
             if (preparation <= 0) return new("Raid route pending", WarningColor);
             int remaining = (int)Math.Ceiling(preparation);
             return new($"Raid prep {remaining / 60}:{remaining % 60:00}", BadColor);
         }
-        if (siege.WaveNumber == 0) return new("Attacks at 100 souls", NoneColor);
+        if (siege.WaveNumber == 0) return new(game.Config.HallMaterialEconomy ? "Attacks at hall tier 2" : "Attacks at 100 souls", NoneColor);
         if (siege.TrollApproachExpected)
             return new(game.Config.CaveScouting ? "Trolls incoming" : "First trolls approaching", BadColor);
         if (siege.FirstOrcApproach is { } side)

@@ -125,8 +125,8 @@ public sealed partial class SettlementState
             (ignoreFeatures || FeatureClear(point));
         bool FeatureClear(Vector2 point)
         {
-            for (int y = (int)MathF.Floor(point.Y - (float)radius); y <= (int)MathF.Floor(point.Y + (float)radius); y++)
-                for (int x = (int)MathF.Floor(point.X - (float)radius); x <= (int)MathF.Floor(point.X + (float)radius); x++)
+            for (int y = (int)Math.Floor(point.Y - (float)radius); y <= (int)Math.Floor(point.Y + (float)radius); y++)
+                for (int x = (int)Math.Floor(point.X - (float)radius); x <= (int)Math.Floor(point.X + (float)radius); x++)
                     if (game.Map.InBounds(x, y) && game.Map.FeatureAt(x, y) is not null &&
                         TerrainSprite.NaturalFeatureVisible(game, x, y)) return false;
             return true;

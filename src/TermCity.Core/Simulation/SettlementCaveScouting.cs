@@ -174,7 +174,7 @@ public sealed partial class SettlementState
             }
             AdvanceCaveScout(game, cave, mission, scout);
         }
-        if (WaveNumber == 0 && game.HighestPopulation >= 100) SpawnWave(game);
+        if (WaveNumber == 0 && game.MeetsSiegeGate(100)) SpawnWave(game);
     }
 
     private void LaunchCaveScout(CityGame game, SettlementCave cave, CaveScoutMission mission)
@@ -227,8 +227,8 @@ public sealed partial class SettlementState
                 [game.Map.Index((int)scout.X, (int)scout.Y)], Bad: true));
         }
         var target = scout.Route[scout.RouteIndex];
-        var destination = new Vector2(target.X + .5f, target.Y + .5f);
-        float distance = Vector2.Distance(point, destination);
+        double dx = target.X + .5 - scout.X, dy = target.Y + .5 - scout.Y;
+        double distance = Math.Sqrt(dx * dx + dy * dy);
         if (distance > .00001f)
         {
             var fromCell = scout.Route[0];
@@ -237,10 +237,19 @@ public sealed partial class SettlementState
                 WarnScoutRouteBlocked(game, mission, target);
                 return;
             }
+            if (movementBudget <= 1e-8) return;
+            if (mission.Emerged == true && !mission.Blocked && !mission.YieldTo.HasValue &&
+                movementBudget == SiegeEnemies.Goblin.MovementSpeed(1) * ScoutSpeedMultiplier * StepSeconds &&
+                mission.ExplorationRoute.Count > 0 &&
+                (mission.Discovered ? mission.ExplorationRoute[^1] != cave.Lane(2) :
+                    mission.ExplorationRoute.Count - mission.ExplorationIndex <= 16))
+                ScoutFrontierStep(game, mission, cave, scout, mission.ExplorationRoute[^1],
+                    returning: mission.Discovered, lookahead: true);
             double movement = Math.Min(distance, movementBudget);
-            var next = point + (destination - point) / distance * (float)movement;
+            double fraction = movement / distance;
+            double nextX = scout.X + dx * fraction, nextY = scout.Y + dy * fraction;
             double walked = scout.WalkDistance, beforeX = scout.X, beforeY = scout.Y;
-            MoveCrowdMember(game, scout, next.X, next.Y);
+            MoveCrowdMember(game, scout, nextX, nextY);
             double accepted = Math.Sqrt(Math.Pow(scout.X - beforeX, 2) + Math.Pow(scout.Y - beforeY, 2));
             scout.WalkDistance = walked + accepted;
             mission.StalledSeconds = accepted > .000001 ? 0 : Math.Min(1, mission.StalledSeconds + StepSeconds);
@@ -252,11 +261,12 @@ public sealed partial class SettlementState
             if (mission.YieldSearch is not null || mission.StalledSeconds >= 1 - 1e-8)
             {
                 mission.StalledSeconds = 0;
-                if (!TryYieldCaveScout(game, mission, scout, next)) WarnScoutRouteBlocked(game, mission, target);
+                if (!TryYieldCaveScout(game, mission, scout, new((float)nextX, (float)nextY)))
+                    WarnScoutRouteBlocked(game, mission, target);
                 return;
             }
             if (movementBudget > movement + 1e-8 &&
-                Math.Abs(scout.X - destination.X) + Math.Abs(scout.Y - destination.Y) < .00001)
+                Math.Abs(scout.X - target.X - .5) + Math.Abs(scout.Y - target.Y - .5) < .00001)
                 AdvanceCaveScout(game, cave, mission, scout, movementBudget - movement);
             return;
         }
@@ -291,8 +301,13 @@ public sealed partial class SettlementState
         if (nextCell is null && !mission.Discovered)
         {
             var frontier = ScoutFrontierStep(game, mission, cave, scout, target);
-            if (frontier.Pending) return;
-            nextCell = frontier.Next;
+            if (frontier.Pending && mission.ExplorationSearch is null && mission.Emerged == true &&
+                ScoutExplorationWorkLastStep < ScoutExplorationNodesPerStep)
+                frontier = ScoutFrontierStep(game, mission, cave, scout, target);
+            nextCell = frontier.Pending && mission.Emerged == true
+                ? ScoutSurveyWhilePlanning(game, mission, target, scout.CollisionRadius)
+                : frontier.Next;
+            if (frontier.Pending && nextCell is null) return;
             if (nextCell is { } next)
             {
                 RecordScoutTrail(mission, next);
@@ -300,15 +315,33 @@ public sealed partial class SettlementState
         }
         if (nextCell is null && mission.Discovered)
         {
+            // Start walking the known trail while planning a shortcut from farther down it.
+            if (mission.ExplorationIndex >= mission.ExplorationRoute.Count &&
+                mission.ExplorationSearch is null && mission.Trail.Count > 1 &&
+                mission.Trail[^1] == target)
+            {
+                mission.ExplorationRoute.Clear();
+                mission.ExplorationIndex = 0;
+                var previous = target;
+                for (int i = mission.Trail.Count - 2; i >= 0 && mission.ExplorationRoute.Count < 128 &&
+                    ScoutExplorationWorkLastStep < ScoutExplorationNodesPerStep; i--)
+                {
+                    ScoutExplorationWorkLastStep++;
+                    var step = mission.Trail[i];
+                    if (!CaveEdgeClear(game, previous, step, scout.CollisionRadius)) break;
+                    mission.ExplorationRoute.Add(step);
+                    previous = step;
+                }
+            }
             var home = ScoutFrontierStep(game, mission, cave, scout, target, returning: true);
             if (home.Pending) return;
             nextCell = home.Next;
-            if (nextCell is { } next) RecordScoutTrail(mission, next);
-            else
+            if (nextCell is null)
             {
                 WarnScoutRouteBlocked(game, mission, cave.Lane(2));
                 return;
             }
+            RecordScoutTrail(mission, nextCell.Value);
         }
         if (nextCell is null && !mission.Discovered && mission.Trail.Count > 1)
         {

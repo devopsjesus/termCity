@@ -760,8 +760,12 @@ public partial class PerspectiveCity
             if (PalisadeArtwork.IsTexturedColor(color)) TimberWallPartsDrawn++;
             var center = origin + basis * new Vector3(fragment.Center.X, fragment.Center.Y, fragment.Center.Z);
             var localSize = new Vector3(fragment.Size.X, fragment.Size.Y, fragment.Size.Z);
-            var transform = SiegeBox(wall.IsOriginal ? batches : _extensionWallBatches, center, localSize, color, orientation: basis);
-            RecordWallTop(transform, color, !wall.IsOriginal);
+            // A founding gate's deck overlaps the ends of the adjacent catwalks.
+            // Give their shared plane one owner, just like a gate inserted in an extension.
+            bool clipTop = !wall.IsOriginal || wall.IsGate && fragment.Kind == WallFragmentKind.Body &&
+                Math.Abs(fragment.Center.Y + fragment.Size.Y / 2 - WallDamageLayout.WalkHeight(wall)) < .0001f;
+            var transform = SiegeBox(clipTop ? _extensionWallBatches : batches, center, localSize, color, orientation: basis);
+            RecordWallTop(transform, color, clipTop);
             highlight.Add(transform);
             var worldSize = basis.X.Abs() * localSize.X + basis.Y.Abs() * localSize.Y + basis.Z.Abs() * localSize.Z;
             _siegePickTransforms[_siegePickBoxes.Count] = transform;

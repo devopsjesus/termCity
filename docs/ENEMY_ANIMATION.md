@@ -207,6 +207,23 @@ for export, sampling, rendering and validation commands.
   against the same target, not continuously changing targets. Completing a
   safe grid alignment and adding the turn waypoint fixed it; extra facing
   smoothing or target-locking alone would only hide the symptom.
+- In guard melee, keep the same defender while they remain reachable and
+  visible, so a closer flanker does not restart the combo. Apply contacts
+  to that defender and reset the combo if a new target is needed.
+- Against guards, if a straight backstep is blocked, try a clear angled step
+  that increases separation from the target. Keep the existing swing clearance
+  and contact timing.
+- When widening a breach, finish the current combo against a still-reachable
+  wall before taking a newly clear route. Other bodies can block damage at a
+  contact without resetting the combo or changing its facing.
+- The first breach ends the approach tick so the next tick can order raiders
+  for entry. Further wall breaks during the raid end the swing at the destroyed
+  target but don't skip the other raiders' updates. An Orc switching to a detour
+  or waiting for a new route leaves the attack pose rather than holding a
+  stale mid-swing frame.
+- Inside the walls, a stalled raider can take a short, collision-checked step
+  before rejoining the waypoint grid. Do not send it back to an occupied cell
+  center just because that is where the grid route starts.
 - Vary seeded, body-clear approach depths to stagger wave arrivals and real
   combo starts. Respect routes, first-assault side/warnings, crowd spacing and
   wave counts. If a desired depth has no free slot, use a reachable alternative;

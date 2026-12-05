@@ -101,15 +101,10 @@ public class SanFranciscoTests
         }
         var park = At(map, 36, 66);
         Assert.Equal(ZoneType.None, map.ZoneAt(park.X, park.Y));
-        Assert.True(map.FeatureAt(park.X, park.Y) is not null || map.HasRoad(park.X, park.Y));
+        Assert.NotNull(map.FeatureAt(park.X, park.Y));
         var strait = At(map, 32, 34);
-        Assert.True(map.HasRoad(strait.X, strait.Y));
         Assert.False(map.TerrainAt(strait.X, strait.Y).Buildable);
-        Assert.True(game.Network.IsConnected(map, strait.X, strait.Y));
-        var bayBridge = At(map, 65, 55);
-        Assert.Contains(new CellRect(bayBridge.X - 2, bayBridge.Y - 2, 5, 5).Cells(),
-            p => map.HasRoad(p.X, p.Y) && !map.TerrainAt(p.X, p.Y).Buildable &&
-                game.Network.IsConnected(map, p.X, p.Y));
+        Assert.Empty(map.RoadCells);
     }
 
     [Fact]

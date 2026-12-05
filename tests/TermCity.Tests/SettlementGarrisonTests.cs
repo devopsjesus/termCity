@@ -498,6 +498,38 @@ public class SettlementGarrisonTests
         Assert.All(state.Defenders, u => Assert.Equal(0, u.Elevation));
     }
 
+    [Fact]
+    public void ReturningCaveScoutRedirectsIdleArchersAndGuardsBeforeReporting()
+    {
+        var game = Founded();
+        PlaceGarrison(game, "Archer Barracks");
+        PlaceGarrison(game, "Guard Post");
+        var state = game.Settlement!;
+        state.Cave = new(new(state.Bounds.X - 8, state.Bounds.Y + state.Bounds.Height / 2),
+            BaileyGateSide.Right, 0, Id: 1);
+        var scout = new CaveScoutMission { CaveId = 1, ScoutId = 100 };
+        state.ScoutMissions.Add(scout);
+
+        Assert.Null(state.DefenderStagingSide);
+        for (int i = 0; i < 80; i++) state.AdvanceDefenders(game, .1);
+        Assert.Contains(state.Defenders, unit => unit.Kind == DefenderKind.Archer &&
+            state.Walls.Any(wall => wall.Id == unit.PatrolWallId && !state.OnApproachSide(wall, BaileyGateSide.Left)));
+
+        scout.Discovered = true;
+        for (int i = 0; i < 80; i++) state.AdvanceDefenders(game, .1);
+        Assert.Equal(8, state.Defenders.Count);
+        Assert.All(state.Defenders, unit =>
+        {
+            var post = Assert.Single(state.Walls, wall => wall.Id == unit.PatrolWallId);
+            Assert.True(state.OnApproachSide(post, BaileyGateSide.Left));
+        });
+
+        scout.ScoutId = null;
+        Assert.Null(state.DefenderStagingSide);
+        scout.Reported = true;
+        Assert.Equal(BaileyGateSide.Left, state.DefenderStagingSide);
+    }
+
     [Theory]
     [InlineData(BaileyGateSide.Top)]
     [InlineData(BaileyGateSide.Bottom)]

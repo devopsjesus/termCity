@@ -64,6 +64,11 @@ public static class SaveGameStore
             View = view,
             Config = game.Config,
             Money = game.Money,
+            Stockpile = game.Stockpile,
+            HallTier = game.HallTier,
+            Workers = game.Workers,
+            ForestHarvest = [.. game.ForestHarvest.Order()],
+            HillHarvest = [.. game.HillHarvest.Order()],
             CityName = game.CityName,
             Week = game.Week,
             Day = game.Day,
@@ -307,6 +312,9 @@ public static class SaveGameStore
         var game = new CityGame(config, map, new GameRandom(data.RngState))
         {
             Money = data.Money,
+            Stockpile = data.Stockpile,
+            HallTier = data.HallTier,
+            Workers = data.Workers,
             CityName = data.CityName,
             Week = data.Week,
             Day = data.Day,
@@ -320,6 +328,17 @@ public static class SaveGameStore
             LoadedFromSave = true,
             SimulationStarted = data.SimulationStarted,
         };
+
+        if (config.HallMaterialEconomy)
+        {
+            if (data.Stockpile.Wood < 0 || data.Stockpile.Stone < 0 || data.Money != 0 ||
+                data.HallTier is < 0 or > CityGame.FinalHallTier || data.Workers < 0 || data.Workers > game.WorkerCapacity ||
+                (data.HallTier == 0) != (data.Settlement is null) || data.ForestHarvest is null || data.HillHarvest is null ||
+                data.ForestHarvest.Concat(data.HillHarvest).Any(i => i < 0 || i >= map.Width * map.Height))
+                throw new InvalidDataException("Invalid hall economy state.");
+            game.ForestHarvest.UnionWith(data.ForestHarvest);
+            game.HillHarvest.UnionWith(data.HillHarvest);
+        }
 
         if (data.ResidentialConstruction is null)
             throw new InvalidDataException("Residential construction records cannot be null.");
@@ -581,6 +600,11 @@ public static class SaveGameStore
         public required GameConfig Config { get; set; }
 
         public required int Money { get; set; }
+        public Materials Stockpile { get; set; }
+        public int HallTier { get; set; }
+        public int Workers { get; set; }
+        public int[] ForestHarvest { get; set; } = [];
+        public int[] HillHarvest { get; set; } = [];
         public required string CityName { get; set; }
 
         public required int Week { get; set; }

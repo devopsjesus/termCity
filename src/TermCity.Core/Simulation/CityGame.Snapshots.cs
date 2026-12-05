@@ -59,7 +59,7 @@ public sealed partial class CityGame
         if (!double.IsFinite(elapsedSeconds) || elapsedSeconds < 0)
             throw new ArgumentOutOfRangeException(nameof(elapsedSeconds));
         if (elapsedSeconds == 0 || Paused || Settlement is not { } settlement) return false;
-        if (settlement.WaveNumber == 0) return HighestPopulation >= 100;
+        if (settlement.WaveNumber == 0) return MeetsSiegeGate(100);
         double seconds = Math.Min(elapsedSeconds, MaxSecondsPerUpdate) *
             Config.MediumSecondsPerWeek / Config.SecondsPerWeek(Speed);
         return settlement.Accumulator + seconds + 1e-9 >= SettlementState.StepSeconds;
@@ -127,6 +127,17 @@ public sealed partial class CityGame
         bool retainNetwork = _network is not null && _networkVersion == _roadVersion &&
             _roadVersion == source._roadVersion;
         Money = source.Money;
+        Stockpile = source.Stockpile;
+        HallTier = source.HallTier;
+        Workers = source.Workers;
+        ForestHarvest.Clear();
+        ForestHarvest.UnionWith(source.ForestHarvest);
+        HillHarvest.Clear();
+        HillHarvest.UnionWith(source.HillHarvest);
+        LastMaterialOutput = source.LastMaterialOutput;
+        HarvestWorkers = source.HarvestWorkers;
+        HarvestStatus = source.HarvestStatus;
+        _harvestRoutes = null;
         CityName = source.CityName;
         Week = source.Week;
         Day = source.Day;

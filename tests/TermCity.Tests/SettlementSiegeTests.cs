@@ -365,6 +365,158 @@ public class SettlementSiegeTests(ITestOutputHelper output)
         Assert.All(attackers, g => Assert.Equal(120, g.Health));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void HallRaidUsesTheBreachAndOnlySurvivorsCanLoot(bool defended)
+    {
+        var game = TestCity.Flat(config: new GameConfig
+        {
+            HallMaterialEconomy = true, ManualStarterUtilities = true, GenerateRoads = false,
+        });
+        var bounds = new CellRect(40, 35, 40, 40);
+        Assert.True(game.FoundSettlement(bounds).Success);
+        var state = game.Settlement!;
+        game.HallTier = 2;
+        game.Stockpile = new(450, 180);
+        var woodlot = game.Map.Content.Buildings.Get("Woodlot");
+        Assert.True(game.PlaceBuilding(woodlot, new(48, 41, 1, 1)).Success);
+        var wall = state.Walls.First(w => w.Cell == new Pos(52, 35) && !w.IsTower && !w.IsGateWing);
+        wall.Health = 1;
+        var enemy = Attacker(1, wall.Cell, wall.Cell.X + .5, wall.Cell.Y - .5,
+            SiegeEnemies.Goblin.MaxHealth(1, 1));
+        state.NextEnemyId = 2;
+        state.WaveNumber = 1;
+        state.NextWaveSeconds = 120;
+        Attackers(state).Clear();
+        Attackers(state).Add(enemy);
+        var before = game.Stockpile;
+
+        state.Advance(game, SettlementState.StepSeconds);
+        Assert.Equal(0, wall.Health);
+        Assert.Contains(enemy, state.Enemies);
+        Assert.Equal(before, game.Stockpile);
+        Assert.NotNull(state.InteriorRaid);
+
+        SiegeEnemy? straggler = null;
+        if (!defended)
+        {
+            var southWall = new Pos(52, bounds.Bottom);
+            straggler = Attacker(2, southWall, 52.5, bounds.Bottom + 2.5, SiegeEnemies.Goblin.MaxHealth(1, 1));
+            straggler.Route = [southWall.Offset(0, 1), southWall];
+            state.NextEnemyId = 3;
+            Attackers(state).Add(straggler);
+        }
+        bool entered = false, withdrew = false;
+        for (int step = 0; step < 1000 && state.Enemies.Count > 0; step++)
+        {
+            if (!defended) state.ProjectileList.Clear();
+            state.Advance(game, SettlementState.StepSeconds);
+            entered |= state.EstablishedAt(new((int)enemy.X, (int)enemy.Y));
+            if (!withdrew && state.InteriorRaid?.Withdrawing == true)
+            {
+                withdrew = true;
+                Assert.Equal(new Materials(before.Wood - 40, before.Stone), game.Stockpile);
+                var loaded = TermCity.Core.Persistence.SaveGameStore.Deserialize(
+                    TermCity.Core.Persistence.SaveGameStore.Serialize(game));
+                Assert.Equal(state.InteriorRaid, loaded.Settlement!.InteriorRaid);
+            }
+        }
+        Assert.True(entered);
+        Assert.Empty(state.Enemies);
+        Assert.Same(woodlot, game.Map.BuildingAt(48, 41));
+        if (defended)
+        {
+            Assert.False(withdrew);
+            Assert.Equal(before, game.Stockpile);
+            return;
+        }
+        Assert.True(withdrew, $"Enemy at {enemy.X:F2},{enemy.Y:F2}, hp={enemy.Health}, raid={state.InteriorRaid}.");
+        Assert.False(state.EstablishedAt(new((int)enemy.X, (int)enemy.Y)));
+        Assert.True(straggler!.Y >= bounds.Bottom + 6.5 - .001,
+            "The cut-off raider should retreat on its own side instead of waiting at the wall or circling to the breach.");
+    }
+
+    [Fact]
+    public void OrcTakesTheWiderBreachInsteadOfFollowingGoblinsThroughANarrowGap()
+    {
+        var game = TestCity.Flat(config: new GameConfig
+        {
+            HallMaterialEconomy = true, ManualStarterUtilities = true, GenerateRoads = false,
+        });
+        Assert.True(game.FoundSettlement(new(40, 35, 40, 40)).Success);
+        var state = game.Settlement!;
+        game.HallTier = 2;
+        state.WaveNumber = 1;
+        state.NextWaveSeconds = 120;
+        foreach (var wall in state.Walls.Where(w => w.Cell.Y == 35 && !w.IsTower))
+        {
+            wall.SharedSection = null;
+            wall.Health = wall.MaxHealth;
+        }
+        var narrow = state.Walls.Single(w => w.Cell == new Pos(52, 35));
+        narrow.Health = 0;
+        for (int x = 64; x <= 66; x++) state.Walls.Single(w => w.Cell == new Pos(x, 35)).Health = 0;
+        var goblin = Attacker(1, narrow.Cell, 52.5, 33.5);
+        var orc = Attacker(2, narrow.Cell, 57.5, 33.5);
+        orc.Kind = SiegeEnemyKind.Orc;
+        state.EnemyList.AddRange([goblin, orc]);
+        state.NextEnemyId = 3;
+        state.BeginInteriorRaid(game, narrow);
+        Assert.False(state.GroundBlocked(new(65.5f, 35.5f), orc.CollisionRadius, allowGates: false));
+        Assert.True(state.GroundBlocked(new(52.5f, 35.5f), orc.CollisionRadius, allowGates: false));
+
+        // A stale obstruction timer from the wall approach must not trigger a
+        // sidestep when the newly selected route is already clear.
+        orc.BlockedSeconds = .6;
+        state.ProjectileList.Clear();
+        state.Advance(game, SettlementState.StepSeconds);
+        Assert.True(Math.Abs(orc.X - 57.5) < .001 && orc.Y < 33.5,
+            $"Expected the orc to start toward the wider breach, got ({orc.X}, {orc.Y}).");
+
+        double? goblinEntry = null, orcEntry = null;
+        var trace = new List<string>();
+        for (int i = 0; i < 250 && (goblinEntry is null || orcEntry is null); i++)
+        {
+            state.ProjectileList.Clear();
+            state.Advance(game, SettlementState.StepSeconds);
+            if (i % 10 == 0) trace.Add($"{orc.X:F2}/{orc.Y:F2}/{orc.OrcAttacking}");
+            if (goblin.Y >= 35.5) goblinEntry ??= goblin.X;
+            if (orc.Y >= 35.5) orcEntry ??= orc.X;
+        }
+        Assert.InRange(Assert.IsType<double>(goblinEntry), 52, 53);
+        Assert.True(orcEntry is >= 64 and <= 67,
+            $"Orc crossed at {orcEntry}; {string.Join(", ", trace)}; raid {state.InteriorRaid}.");
+    }
+
+    [Fact]
+    public void AutomaticGuardsLeaveTheirPostsToCoverTheInsideOfTheBreach()
+    {
+        var game = TestCity.Flat(config: new GameConfig
+        {
+            HallMaterialEconomy = true, ManualStarterUtilities = true, GenerateRoads = false,
+        });
+        var bounds = new CellRect(40, 35, 40, 40);
+        Assert.True(game.FoundSettlement(bounds).Success);
+        game.HallTier = 2;
+        game.Stockpile = new(450, 180);
+        SettlementGarrisonTests.PlaceGarrison(game, "Guard Post");
+        var state = game.Settlement!;
+        state.EnemyList.Clear();
+        state.AdvanceDefenders(game, .1);
+        var guard = Assert.Single(state.Defenders);
+        var wall = state.Walls.First(w => w.Cell == new Pos(52, 35) && !w.IsTower && !w.IsGateWing);
+        Assert.NotEqual(wall.Id, guard.PatrolWallId);
+        wall.Health = 0;
+        state.BeginInteriorRaid(game, wall);
+        state.AdvanceDefenders(game, .1);
+        Assert.Equal(wall.Id, guard.PatrolWallId);
+        var post = Assert.IsType<Pos>(guard.PathTarget);
+        Assert.True(state.EstablishedAt(post));
+        Assert.InRange(Math.Abs(post.X - wall.Cell.X) + Math.Abs(post.Y - wall.Cell.Y), 1, 8);
+        Assert.NotEmpty(guard.Path);
+    }
+
     [Fact]
     public void BreachHasExplicitLossesAndRepairAndUpgradeArePaidAndLocked()
     {

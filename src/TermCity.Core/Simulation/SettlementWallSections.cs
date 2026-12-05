@@ -70,14 +70,14 @@ public sealed partial class SettlementState
         }
     }
 
-    internal WallComponent? AttackableWall(SiegeEnemy goblin, bool checkCrowd = true)
+    internal WallComponent? AttackableWall(SiegeEnemy goblin, bool checkCrowd = true, int? sectionId = null)
     {
         WallComponent? result = null;
         double reach = goblin.Kind == SiegeEnemyKind.Orc ? OrcCombatAnimation.WallReach : goblin.CollisionRadius + .35;
         double closest = reach * reach;
         foreach (var wall in WallsNear(new((float)goblin.X, (float)goblin.Y), (float)reach + .05f))
             {
-                if (wall.Health <= 0 || wall.IsGateWing) continue;
+                if (wall.Health <= 0 || wall.IsGateWing || sectionId.HasValue && wall.SectionId != sectionId.Value) continue;
                 var contact = WallAttackPoint(wall, goblin.X, goblin.Y);
                 double ax = contact.X, ay = contact.Y;
                 double distance = Math.Pow(goblin.X - ax, 2) + Math.Pow(goblin.Y - ay, 2);

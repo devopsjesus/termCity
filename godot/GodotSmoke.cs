@@ -2435,7 +2435,7 @@ internal static class GodotSmoke
         GD.Print("TERMCITY_ZONES_EXCLUDE_ROADS_OK");
     }
 
-    private static async Task VerifyWaterFlowMotion(Main host, string? capturePath)
+    internal static async Task VerifyWaterFlowMotion(Main host, string? capturePath)
     {
         var session = host.Session;
         var map = session.Game.Map;
@@ -3732,8 +3732,8 @@ internal static class GodotSmoke
             (MouseButton.WheelDown, GameSession.ThreeQuarterZoom), (MouseButton.WheelDown, -1d),
             (MouseButton.WheelUp, GameSession.ThreeQuarterZoom), (MouseButton.WheelUp, 0d), (MouseButton.WheelUp, 1d) })
         {
-            Pointer(new InputEventMouseButton { ButtonIndex = button, Pressed = true, CtrlPressed = true, Position = pointer });
-            Require(session.ZoomLevel == zoom, "Ctrl/Command-wheel zoom must work during placement.");
+            Pointer(new InputEventMouseButton { ButtonIndex = button, Pressed = true, Position = pointer });
+            Require(session.ZoomLevel == zoom, "Unmodified mouse-wheel zoom must work during placement.");
             Stable();
         }
         Pointer(new InputEventPanGesture { Position = pointer, Delta = new(0, 1), CtrlPressed = true });
@@ -3768,10 +3768,12 @@ internal static class GodotSmoke
         Stable();
         Require(Camera().DistanceTo(camera) > 0.05f, "Middle-drag must pan instead of moving or placing the building ghost.");
         camera = Camera();
+        double beforeWheelPanZoom = session.ZoomLevel;
         for (int step = 0; step < 4; step++)
-            Pointer(new InputEventMouseButton { ButtonIndex = MouseButton.WheelDown, Pressed = true, Position = pointer });
+            Pointer(new InputEventMouseButton { ButtonIndex = MouseButton.WheelDown, Pressed = true, ShiftPressed = true, Position = pointer });
         Stable();
-        Require(Camera().DistanceTo(camera) > 0.05f, "Unmodified wheel scrolling must still pan during placement.");
+        Require(session.ZoomLevel == beforeWheelPanZoom && Camera().DistanceTo(camera) > 0.05f,
+            "Shift-wheel must pan without zooming during placement.");
         var minimapTarget = plot.Offset(12, 10);
         var minimapPoint = host.Minimap.ScreenPoint(minimapTarget);
         host.Minimap.EmitSignal(Control.SignalName.GuiInput,
@@ -6995,6 +6997,192 @@ internal static class GodotSmoke
         }
         Require(host.MusicSkips == zoomSkips, "Music skipped while zooming and scrolling.");
         if (File.Exists(session.SavePath)) File.Delete(session.SavePath);
+        await VerifyHarvestUi(host);
+    }
+
+    internal static async Task VerifyHarvestUi(Main host, string? capturePath = null)
+    {
+        var session = host.Session;
+        bool headless = DisplayServer.GetName() == "headless";
+        async Task Frames()
+        {
+            for (int i = 0; i < 3; i++)
+                await host.ToSignal(host.GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+        session.NewGame(new GameConfig { MapWidth = 160, MapHeight = 160, Seed = 42 }.WithHallEconomy());
+        Require(session.Prompt?.Tabs?.Select(tab => tab.Title).SequenceEqual(["Settle", "Build", "Harvest", "Defend"]) == true,
+            "New hall games must open the four-step tutorial.");
+        session.SelectPrompt(0);
+        Require(session.SettlementToolActive && session.Preview is { Quote.Cells: > 0 } &&
+            session.FixedPlacementError is null, "Find a site must preview a valid, affordable enclosure.");
+        session.CancelPreview();
+        session.ShowGuide();
+        int skip = session.Prompt!.Choices.ToList().FindIndex(choice => choice.Label == "Skip tutorial");
+        Require(skip >= 0, "The tutorial must be skippable.");
+        session.SelectPrompt(skip);
+        Require(session.Prompt is null && session.Game.GuideDismissed, "Skipping must dismiss the opening tutorial.");
+        session.ShowBudgetMenu();
+        await Frames();
+        Require(session.Prompt?.Title == "Hall and materials" && session.Prompt.Text.Contains("Stockpile:") &&
+            Descendants(host).OfType<Label>().Single(label => label.Name == "Budget").Text.Contains("W 450"),
+            "The normal hall economy must show materials in the HUD and its economy popup.");
+        var hallDialog = Descendants(host).OfType<TerminalFrame>()
+            .Single(frame => frame.Name == "CityDialog" && frame.IsVisibleInTree());
+        VerifyMapCenteredDialog(host, hallDialog);
+        VerifyDialogButtonBorders(hallDialog);
+        session.ClosePrompt();
+        var game = session.Game;
+        var cells = new CellRect(0, 0, game.Map.Width, game.Map.Height);
+        var woodCell = cells.Cells().First(p => game.CanHarvest(p, false));
+        var stoneCell = cells.Cells().First(p => game.CanHarvest(p, true));
+        string previousMessage = session.Message;
+        Require(!session.TryShowHarvestContext(woodCell, false) && session.Prompt is null &&
+            !game.DesignateHarvest(CellRect.Single(woodCell), false).Success,
+            "Wood harvesting must be unavailable before a Woodlot is complete.");
+        Require(!session.TryShowHarvestContext(stoneCell, true) && session.Prompt is null &&
+            !game.DesignateHarvest(CellRect.Single(stoneCell), true).Success,
+            "Stone harvesting must be unavailable before a Quarry is complete.");
+        Require(session.Message == previousMessage, "Unavailable harvest actions must not post feedback.");
+        AddSupport("Woodlot");
+        Require(game.HasHarvestSupport(false) && !game.HasHarvestSupport(true),
+            "A completed Woodlot must unlock wood, not stone.");
+        AddSupport("Quarry");
+        session.ShowAreaMenu();
+        Require(session.Prompt is { Title: "Area menu" } areaMenu &&
+            areaMenu.Choices.All(choice => choice.Label != "Harvest"),
+            "Harvest must not appear in the area menu, even with both supporting buildings complete.");
+        session.ClosePrompt();
+        foreach (bool stone in new[] { false, true })
+        {
+            var cell = new CellRect(0, 0, session.Game.Map.Width, session.Game.Map.Height).Cells()
+                .First(p => session.Game.CanHarvest(p, stone) && !session.Game.CanHarvest(p, !stone));
+            string start = stone ? "Mine stone" : "Collect wood";
+            string stop = stone ? "Stop mining stone" : "Stop collecting wood";
+            session.PrepareContextMenuAt(cell);
+            Require(session.TryShowHarvestContext(cell) &&
+                session.Prompt is { IsActionOnly: true, Title: "", Text: "" } prompt &&
+                prompt.Choices.Select(choice => choice.Label).SequenceEqual([start]),
+                "A resource tile must show only its applicable harvest action.");
+            await Frames();
+            var popup = Descendants(host).OfType<TerminalFrame>()
+                .Single(frame => frame.Name == "CityDialog" && frame.IsVisibleInTree());
+            Require(Descendants(popup).OfType<Button>().Select(button => button.Text).SequenceEqual([start]) &&
+                !Descendants(popup).OfType<Label>().Any() && popup.Size.X < 260,
+                "The compact terminal frame must contain only the action button.");
+            session.SelectPrompt(0);
+            Require(session.Game.IsHarvestDesignated(cell, stone), "The harvest action must designate the clicked tile.");
+            Require(session.TryShowHarvestContext(cell) && session.Prompt!.Choices[0].Label == stop,
+                "An active harvest marker must offer the matching stop action.");
+            session.SelectPrompt(0);
+            Require(!session.Game.IsHarvestDesignated(cell, stone), "Stopping must clear the harvest designation.");
+        }
+        if (!headless)
+        {
+            var grove = new CellRect(0, 0, session.Game.Map.Width, session.Game.Map.Height).Cells()
+                .First(p => session.Game.CanHarvest(p, stone: false));
+            session.CenterOn(grove);
+            host.Map.SetPerspective(false);
+            await Frames();
+            await RenderedFrame(host);
+            var origin = session.ScreenToMap(0, 0);
+            var scale = new Vector2(host.Map.Grid.PixelWidth, host.Map.Grid.PixelHeight) / session.Stride;
+            var point = session.ViewRect.Cells()
+                .Where(p => game.Map.InBounds(p) && game.Map.BuildingAt(p.X, p.Y) is null &&
+                    !game.CanHarvest(p, false) && !game.CanHarvest(p, true))
+                .Select(p => new Vector2(p.X - origin.X + .5f, p.Y - origin.Y + .5f) * scale)
+                .First(p => new Rect2(Vector2.Zero, host.Map.Size).HasPoint(p));
+            var cursor = session.Cursor;
+            RightClick(point);
+            await Frames();
+            Require(session.Prompt is null && session.Cursor == cursor,
+                "Right-clicking empty terrain must neither open a menu nor move the selection.");
+            await CheckResource(grove, false, false);
+            host.Map.SetPerspective(true);
+            await Frames();
+            await CheckResource(grove, false, true);
+            host.Map.Perspective!.Rotate(30);
+            host.Map.ZoomBy(-1);
+            await Frames();
+            var outcrop = cells.Cells().First(p => game.CanHarvest(p, true) &&
+                game.Map.FeatureAt(p.X, p.Y)?.Name == "Rock");
+            session.CenterOn(outcrop);
+            await CheckResource(outcrop, true, true);
+            if (capturePath is not null)
+            {
+                using var image = host.GetViewport().GetTexture().GetImage();
+                Require(image.SavePng(capturePath) == Error.Ok, "The harvest capture could not be saved.");
+            }
+        }
+        session.NewGame(new GameConfig { MapWidth = 160, MapHeight = 160, Seed = 42 }.WithHallEconomy());
+        session.SelectPrompt(0);
+        Require(session.SettlementToolActive && session.ConfirmPreview().Success,
+            "The defeat UI fixture must found a real hall.");
+        var defeatedGame = session.Game;
+        var hallHealth = typeof(SettlementState).GetProperty(nameof(SettlementState.HallHealth))!;
+        hallHealth.SetValue(defeatedGame.Settlement, 0d);
+        defeatedGame.Touch();
+        await Frames();
+        Require(session.Prompt?.Title == "Settlement lost" &&
+            session.Prompt.Choices.Select(choice => choice.Label).SequenceEqual(["Load", "Restart", "New City"]),
+            "A fallen hall must offer load, restart, and new city.");
+        var defeatDialog = Descendants(host).OfType<TerminalFrame>()
+            .Single(frame => frame.Name == "CityDialog" && frame.IsVisibleInTree());
+        VerifyDialogButtonBorders(defeatDialog);
+        VerifyMapCenteredDialog(host, defeatDialog);
+        session.CancelPrompt();
+        Require(session.Prompt?.Title == "Settlement lost", "Escape must not dismiss the defeat screen.");
+        session.ClosePrompt();
+        GD.Print("TERMCITY_HALL_MATERIALS_UI_OK");
+
+        void AddSupport(string name)
+        {
+            var building = game.Map.Content.Buildings.Get(name);
+            var anchor = cells.Cells().First(p => game.CanPlaceBuilding(building, p.X, p.Y));
+            game.Map.SetBuildingFootprint(building, building.FootprintAt(anchor.X, anchor.Y));
+            game.Touch();
+        }
+
+        async Task CheckResource(Pos target, bool stone, bool perspective)
+        {
+            host.Map.RefreshCells();
+            if (perspective)
+            {
+                var view = host.Map.Perspective!;
+                view.Sync(session, host.Map.Size);
+                await view.AwaitObjectPrefetch();
+            }
+            host.Map.QueueRedraw();
+            await RenderedFrame(host);
+            Vector2 point;
+            if (perspective)
+            {
+                var view = host.Map.Perspective!;
+                var center = view.ScreenPoint(new(target.X + .5f,
+                    TerrainSprite.Elevation(game.Map, target.X, target.Y), target.Y + .5f));
+                var positions = Enumerable.Range(0, 9).SelectMany(y => Enumerable.Range(0, 7)
+                    .Select(x => center + new Vector2((x - 3) * 3, (y - 7) * 3)));
+                point = positions.First(p => host.Map.TryPickFeature(p, out var owner) &&
+                    game.CanHarvest(owner, stone) && game.Map.FeatureAt(owner.X, owner.Y)?.Name == (stone ? "Rock" : "Tree"));
+            }
+            else
+            {
+                var origin = session.ScreenToMap(0, 0);
+                var scale = new Vector2(host.Map.Grid.PixelWidth, host.Map.Grid.PixelHeight) / session.Stride;
+                point = new Vector2(target.X - origin.X + .5f, target.Y - origin.Y + .5f) * scale;
+            }
+            RightClick(point);
+            await Frames();
+            Require(session.Prompt?.Choices.Select(choice => choice.Label).SequenceEqual([stone ? "Mine stone" : "Collect wood"]) == true,
+                "Right-clicking a natural resource must open the short, resource-specific menu.");
+            session.ClosePrompt();
+        }
+
+        void RightClick(Vector2 point) => host.Map.EmitSignal(Control.SignalName.GuiInput, new InputEventMouseButton
+        {
+            ButtonIndex = MouseButton.Right,
+            Pressed = true,
+            Position = point,
+        });
     }
 
     /// <summary>Drives the effect pipeline through the real scene: build, demolish, toggle, drain. Draw checks only apply when the engine draws.</summary>
@@ -7716,10 +7904,16 @@ internal static class GodotSmoke
         {
             ButtonIndex = MouseButton.WheelDown,
             Pressed = true,
-            CtrlPressed = true,
             Position = pointer,
         });
-        Require(session.ZoomLevel == GameSession.ThreeQuarterZoom, "Mouse wheel zoom failed.");
+        Require(session.ZoomLevel == GameSession.ThreeQuarterZoom, "Unmodified wheel down must zoom out.");
+        host.Map.EmitSignal(Control.SignalName.GuiInput, new InputEventMouseButton
+        {
+            ButtonIndex = MouseButton.WheelUp,
+            Pressed = true,
+            Position = pointer,
+        });
+        Require(session.ZoomLevel == 0, "Unmodified wheel up must zoom back in.");
         session.SetZoom(0);
         var center = new Pos(map.Width / 2, map.Height / 2);
         session.PlaceCursor(center);

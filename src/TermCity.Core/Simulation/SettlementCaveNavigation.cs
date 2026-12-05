@@ -76,11 +76,6 @@ public sealed partial class SettlementState
         var point = new Vector2(cell.X + .5f, cell.Y + .5f);
         clear = game.Map.InBounds(cell) && !EstablishedAt(cell) &&
             EnemyGroundClear(game, point.X, point.Y, radius);
-        if (clear)
-            for (int y = (int)Math.Floor(point.Y - radius); y <= (int)Math.Floor(point.Y + radius); y++)
-                for (int x = (int)Math.Floor(point.X - radius); x <= (int)Math.Floor(point.X + radius); x++)
-                    if (game.Map.InBounds(x, y) && game.Map.FeatureAt(x, y) is not null &&
-                        TerrainSprite.NaturalFeatureVisible(game, x, y)) clear = false;
         _caveGround[(cell, radius)] = clear;
         return clear;
     }
@@ -226,20 +221,34 @@ public sealed partial class SettlementState
     private void RerouteCaveRaider(CityGame game, SiegeEnemy enemy)
     {
         var cell = new Pos((int)enemy.X, (int)enemy.Y);
+        Pos? rally = CaveRaidRallying ? RallyMember(enemy)?.Rally : null;
         foreach (var start in Neighbors(cell).Prepend(cell))
         {
             double dx = start.X + .5 - enemy.X, dy = start.Y + .5 - enemy.Y;
             if (Math.Abs(dx) + Math.Abs(dy) > 1.000001 ||
                 Math.Abs(dx) > 1e-6 && Math.Abs(dy) > 1e-6 ||
                 !CaveCellClear(game, start, enemy.CollisionRadius)) continue;
-            var route = PreparedCaveRoute(game, start, enemy.CollisionRadius);
-            if (route is null || enemy.Kind == SiegeEnemyKind.Orc && enemy.Id <= FirstAssaultLastOrcId &&
+            var route = rally is { } spot
+                ? RallyRoute(RallyPaths(game, start, enemy.CollisionRadius, spot), spot)
+                : PreparedCaveRoute(game, start, enemy.CollisionRadius);
+            if (route is null || RallyMember(enemy) is null && enemy.Kind == SiegeEnemyKind.Orc && enemy.Id <= FirstAssaultLastOrcId &&
                 FirstAssaultSide is { } side && SideOf(route[^1]) != side) continue;
             bool clear = true;
             for (int sample = 1; sample <= 8; sample++)
                 if (!EnemyGroundClear(game, enemy.X + dx * sample / 8, enemy.Y + dy * sample / 8,
                     enemy.CollisionRadius)) { clear = false; break; }
             if (!clear) continue;
+            // Stalled units need a different first move, not the same route reset.
+            if (enemy.BlockedSeconds >= .6 - 1e-8)
+            {
+                var next = AtRally(enemy, start) && route.Count > 1 ? route[1] : start;
+                if (next == enemy.Route[enemy.RouteIndex]) continue;
+                double nx = next.X + .5 - enemy.X, ny = next.Y + .5 - enemy.Y;
+                double length = Math.Sqrt(nx * nx + ny * ny);
+                double step = Math.Min(length, SiegeApproachSpeed(game, enemy, rally.HasValue) * StepSeconds);
+                if (length <= 1e-8 || !CrowdStepIsFree(enemy, enemy.X + nx * step / length, enemy.Y + ny * step / length))
+                    continue;
+            }
             enemy.Route = route;
             enemy.RouteIndex = 0;
             return;
